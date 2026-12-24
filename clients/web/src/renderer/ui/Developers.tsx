@@ -28,11 +28,7 @@ export function EveryoneOff(props: { projectId: string }) {
 export function DevelopersView(props: { project: TeamsProjectSnapshot; /** The server refused the list. */ unread: boolean; edit: DeveloperControls | null; now: number }) {
   const { project, developers: list } = props.project;
   return <>
-    <PageHead crumbs={[
-      { label: "Overview", href: routeHref({ view: "overview" }) },
-      { label: cleanLine(project.name, 120) || "Unnamed Project", href: routeHref({ view: "board", projectId: project.id, attentionOnly: false }) },
-      { label: "Developers" },
-    ]} />
+    <PageHead crumbs={[{ label: "Developers" }]} />
     <h2 className="visually-hidden">Developers</h2>
     {props.unread ? <div className="page-body"><StatePanel title="The developers could not be read" /></div>
       : !list?.onlyEnabled ? <div className="page-body"><StatePanel title="Works for everyone's pull requests" /></div>
@@ -83,7 +79,7 @@ function DeveloperList(props: { list: DeveloperListResult; edit: DeveloperContro
   const shown = [...order].flatMap((key) => key.includes(words) ? byKey.get(key) ?? [] : []);
   return <>
     {developers.length >= SEARCHED ? <input
-      type="search" className="follow-search developers-search" aria-label="Find a developer" placeholder="Find a developer" value={search}
+      type="search" className="setup-select developers-search" aria-label="Find a developer" placeholder="Find a developer" value={search}
       onChange={(event) => setSearch(event.target.value)}
       onKeyDown={(event) => { if (event.key === "Escape" && search) { event.preventDefault(); setSearch(""); } }}
     /> : null}

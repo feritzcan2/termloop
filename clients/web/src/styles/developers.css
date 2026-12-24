@@ -22,7 +22,5 @@
 @media (max-width: 820px) {
   .developer-row { grid-template-columns: minmax(0, 1fr) auto; padding-block: .5714rem; }
   .developer-row > .row-fact { grid-column: 1; }
-  /* The bar at the bottom leads there. */
-  .page-tools > .board-workflow { display: none; }
   .developer-row > :last-child { grid-column: 2; grid-row: 1 / span 3; min-width: 4.5rem; }
 }

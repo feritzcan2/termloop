@@ -74,6 +74,12 @@ describe("the work page", () => {
     expect(page(false)).toContain("Only an admin can ask agents for work");
   });
 
+  it("asks for the chosen Project first", () => {
+    const page = (projectId: string | null) => renderToStaticMarkup(createElement(NewWorkView, { snapshot: SNAPSHOT, access: { port, admin: true, connected: true }, projectId }));
+    expect(page("proj-mobile")).toContain('<option value="proj-mobile" selected="">');
+    expect(page(null)).toContain('<option value="proj-payments" selected="">');
+  });
+
   it("offers only agents that may write, and warns about who reads the request", () => {
     const html = form(SNAPSHOT);
     expect(html).toContain("Code Fixer");

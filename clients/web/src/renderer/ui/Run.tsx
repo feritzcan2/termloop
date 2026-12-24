@@ -3,6 +3,7 @@ import type { AgentRunGetResult } from "@termloop/contract/current";
 import { formatTimestamp } from "../model/duration.js";
 import { runDetailView, type RunDetailView, type RunReference } from "../model/run-model.js";
 import type { AgentWorkPort } from "../state/agent-work.js";
+import { runsRoute } from "../state/project-choice.js";
 import { routeHref } from "../state/route.js";
 import type { RunKey } from "../state/runs.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
@@ -12,7 +13,7 @@ import { StatusIcon } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Crumb, type Loaded } from "./parts.js";
 import type { RunsAccess } from "./Runs.js";
 
-const RUNS_CRUMB: Crumb = { label: "Runs", href: routeHref({ view: "runs", filter: {} }) };
+const runsCrumb = (projectId: string): Crumb => ({ label: "Runs", href: routeHref(runsRoute(projectId)) });
 
 /** One run, read again whenever the server reports a change. `work` is null
     for a device that may only look. */
@@ -31,10 +32,10 @@ export function RunPage(props: { run: RunKey; snapshot: TeamsSnapshot; access: R
   }, [port, connected, projectId, kind, id, snapshot.observedAtEpochMs, again]);
   if (detail.kind !== "ready") {
     return <>
-      <PageHead crumbs={[RUNS_CRUMB, { label: "Run" }]} />
+      <PageHead crumbs={[runsCrumb(projectId), { label: "Run" }]} />
       <div className="page-body">{!port ? <StatePanel title="Not available here"><p>This source lists no runs.</p></StatePanel>
         : detail.kind === "loading" ? <StatePanel busy title="Reading the run…" />
-          : <StatePanel title="This run cannot be shown"><p>{detail.message}</p><p><a href={routeHref({ view: "runs", filter: {} })}>Back to the runs</a></p></StatePanel>}</div>
+          : <StatePanel title="This run cannot be shown"><p>{detail.message}</p><p><a href={routeHref(runsRoute(projectId))}>Back to the runs</a></p></StatePanel>}</div>
     </>;
   }
   const run = runDetailView(detail.value, snapshot, props.now);
@@ -47,7 +48,7 @@ export function RunDetail(props: { run: RunDetailView; actions?: ReactNode }) {
   const { projectId } = run.key;
   const change = (taskId: string, label: string) => <a href={routeHref({ view: "change", projectId, taskId })}>{label}</a>;
   return <article className="detail run-detail" aria-labelledby="run-title">
-    <PageHead crumbs={[RUNS_CRUMB, { label: run.title }]}>{props.actions}</PageHead>
+    <PageHead crumbs={[runsCrumb(projectId), { label: run.title }]}>{props.actions}</PageHead>
     <div className="detail-layout">
       <header className="detail-head">
         <h2 id="run-title">{run.title}</h2>

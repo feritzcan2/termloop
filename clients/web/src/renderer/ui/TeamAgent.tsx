@@ -19,7 +19,7 @@ export type TeamAccess = Readonly<{
   connected: boolean;
 }>;
 
-const AGENTS_CRUMB: Crumb = { label: "Agents", href: routeHref({ view: "teamAgents" }) };
+export const AGENTS_CRUMB: Crumb = { label: "Agents", href: routeHref({ view: "teamAgents" }) };
 
 /** One agent: its settings, the steps it works at and what it did. */
 export function TeamAgentView(props: { agent: TeamAgentDto; snapshot: TeamsSnapshot; access: TeamAccess; runs: RunsAccess; now: number }) {

@@ -3,6 +3,7 @@ import type { AgentRunDto } from "@termloop/contract/current";
 import { RESULT_LABELS, runAgentChoices, runDays, runView, type RunView } from "../model/run-model.js";
 import { formatTimestamp } from "../model/duration.js";
 import { cleanLine } from "../model/untrusted.js";
+import { runsRoute } from "../state/project-choice.js";
 import { routeHref } from "../state/route.js";
 import { RUN_RESULTS, withNewest, withOlder, type LoadedRuns, type RunFilter, type RunsPort } from "../state/runs.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
@@ -50,7 +51,7 @@ function useRuns(access: RunsAccess, filter: RunFilter, limit: number, changed: 
   return { runs, error, busy, older };
 }
 
-/** Every run of an agent, in every Project. */
+/** Every run of an agent, in one Project or in all. */
 export function RunsView(props: { snapshot: TeamsSnapshot; access: RunsAccess; filter: RunFilter; canAsk: boolean; now: number }) {
   const { snapshot, access, filter, now } = props;
   return <>
@@ -71,8 +72,8 @@ function FilteredRuns(props: { snapshot: TeamsSnapshot; access: RunsAccess; filt
   return <>
     {error ? <p className="access-error runs-error" role="alert">{error}</p> : null}
     {!runs ? error ? null : <p className="quiet runs-note" role="status">Reading the runs…</p>
-      : runs.current.length || runs.entries.length ? <RunRows runs={runs} snapshot={snapshot} now={now} />
-        : Object.keys(filter).length ? <StatePanel title="No runs like that"><p>No kept run matches these filters.</p><p><a href={routeHref({ view: "runs", filter: {} })}>Show every run</a></p></StatePanel>
+      : runs.current.length || runs.entries.length ? <RunRows runs={runs} snapshot={snapshot} now={now} oneProject={filter.projectId !== undefined} />
+        : filter.agentId || filter.taskId || filter.result ? <StatePanel title="No runs like that"><p>No kept run matches these filters.</p><p><a href={routeHref(runsRoute(filter.projectId ?? null))}>Show every run</a></p></StatePanel>
           : <StatePanel title="No runs yet"><p>Every time an agent checks, fixes or does something, it is listed here.</p></StatePanel>}
     {runs?.next ? <p className="runs-more"><button type="button" className="button" disabled={busy || !access.connected} aria-busy={busy || undefined} onClick={older}>{busy ? "Reading…" : "Show older runs"}</button></p> : null}
   </>;
@@ -91,7 +92,8 @@ export function RecentRuns(props: { snapshot: TeamsSnapshot; access: RunsAccess;
   </>;
 }
 
-/** Each choice is a link of its own, so the back button undoes it. */
+/** Each choice is a link of its own, so the back button undoes it. The Project
+    is chosen in the menu. */
 function RunFilters(props: { snapshot: TeamsSnapshot; filter: RunFilter }) {
   const { snapshot, filter } = props;
   const id = useId();
@@ -99,7 +101,7 @@ function RunFilters(props: { snapshot: TeamsSnapshot; filter: RunFilter }) {
     const chosen = Object.fromEntries(Object.entries({ ...filter, ...change }).filter(([, value]) => value));
     window.location.hash = routeHref({ view: "runs", filter: chosen as RunFilter });
   };
-  const select = (name: "agentId" | "projectId" | "result", label: string, all: string, options: readonly Readonly<{ id: string; name: string }>[]) => <>
+  const select = (name: "agentId" | "result", label: string, all: string, options: readonly Readonly<{ id: string; name: string }>[]) => <>
     <label className="visually-hidden" htmlFor={`${id}-${name}`}>{label}</label>
     <select id={`${id}-${name}`} className="setup-select" value={filter[name] ?? ""} onChange={(event) => choose({ [name]: event.target.value })}>
       <option value="">{all}</option>
@@ -109,7 +111,6 @@ function RunFilters(props: { snapshot: TeamsSnapshot; filter: RunFilter }) {
   const change = filter.taskId ? snapshot.projects.flatMap((project) => project.tasks).find((task) => task.id === filter.taskId)?.title : undefined;
   return <div className="runs-filters" role="group" aria-label="Which runs">
     {select("agentId", "Agent", "All agents", runAgentChoices(snapshot, filter))}
-    {select("projectId", "Project", "All Projects", snapshot.projects.map(({ project }) => ({ id: project.id, name: cleanLine(project.name, 120) || "Unnamed Project" })))}
     {select("result", "Result", "All results", RUN_RESULTS.map((result) => ({ id: result, name: RESULT_LABELS[result] })))}
     {filter.taskId ? <button type="button" className="button runs-change" title="Show the runs of every change" onClick={() => choose({ taskId: "" })}>
       <span className="visually-hidden">Only the runs of </span><span className="chip-text">{cleanLine(change, 120) || "One change"}</span><Glyph name="close" /><span className="visually-hidden">Remove this filter</span>
@@ -117,10 +118,11 @@ function RunFilters(props: { snapshot: TeamsSnapshot; filter: RunFilter }) {
   </div>;
 }
 
-/** Those not over first, then the others by day. */
-export function RunRows(props: { runs: LoadedRuns; snapshot: TeamsSnapshot; now: number }) {
+/** Those not over first, then the others by day. Runs of `oneProject` need
+    not name it. */
+export function RunRows(props: { runs: LoadedRuns; snapshot: TeamsSnapshot; now: number; oneProject?: boolean }) {
   const { runs, snapshot, now } = props;
-  const view = (run: AgentRunDto) => runView(run, snapshot, now);
+  const view = (run: AgentRunDto) => ({ ...runView(run, snapshot, now), ...(props.oneProject ? { projectName: "" } : {}) });
   return <div className="runs">
     {runs.current.length ? <RunGroup label="Now" runs={runs.current.map(view)} /> : null}
     {runDays(runs.entries.map(view), now).map((day) => <RunGroup key={day.day} label={<>{day.label}<span className="runs-zone"> UTC</span></>} runs={day.runs} />)}

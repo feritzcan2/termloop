@@ -7,7 +7,7 @@ import { OFF_WORDS } from "../model/off-change.js";
 import { nextActor } from "../model/next-actor.js";
 import { routeHref } from "../state/route.js";
 import { Glyph, StatusIcon } from "./icons.js";
-import { developersHref, EveryoneOff } from "./Developers.js";
+import { EveryoneOff } from "./Developers.js";
 import { LineStates } from "./LineStates.js";
 import { AttentionNote, Elapsed, FixChip, GateBadge, NextActorCell, PageHead, PullRequestRef, StatePanel, VerdictBadge } from "./parts.js";
 
@@ -29,13 +29,8 @@ export function BoardView(props: { board: ProjectBoard; attentionOnly: boolean; 
   };
   const hasChanges = board.pipelineName !== null && props.board.changeCount > 0;
   return <div className="board-view calm">
-    <PageHead crumbs={[{ label: "Overview", href: routeHref({ view: "overview" }) }, { label: board.name }]}>
-      <SourceStatus sources={board.sources} now={now} />
-      <a className="button quiet board-workflow" href={routeHref({ view: "workflow", projectId: board.projectId })}>Workflow</a>
-      <a className="button quiet" href={developersHref(board.projectId)}>Developers</a>
-      <a className="button quiet" href={routeHref({ view: "projectSettings", projectId: board.projectId })}>Settings</a>
-    </PageHead>
-    <h2 className="visually-hidden">{board.name}</h2>
+    <PageHead crumbs={[{ label: "Changes" }]}><SourceStatus sources={board.sources} now={now} /></PageHead>
+    <h2 className="visually-hidden">Changes</h2>
     {board.everyoneOff ? <EveryoneOff projectId={board.projectId} /> : null}
     {hasChanges ? <div className="view-bar">
       <nav className="segmented" aria-label="Layout">
