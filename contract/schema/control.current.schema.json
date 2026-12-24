@@ -4875,7 +4875,7 @@
     "containerCapacityReasonCode": {
       "x-codegen": true,
       "x-codegen-name": "ContainerCapacityReasonCode",
-      "description": "killedForMemory: the engine stopped something in count runs because it was out of memory. waitedForMemory: count runs waited, waitedMs together. limitTooLow: a Project's runs reach their memory limit, limitMb, and need neededMb. runDoesNotFit: one run needs neededMb. diskLow: freeDiskMb is left where the engine keeps its data. More values may follow.",
+      "description": "killedForMemory: count runs lost something to the engine's memory running out, while they had room below their own limit. limitTooLow: count runs reached their Project's own limit limitMb, killedCount of them were killed there; it should be about neededMb, and the engine need not be larger for that. runDoesNotFit: one run, which needs neededMb, does not fit the engine. waitedForMemory: count runs waited, waitedMs together. diskLow: the engine has freeDiskMb left. More values may follow.",
       "type": "string",
       "enum": [
         "killedForMemory",
@@ -4923,6 +4923,12 @@
           "minimum": 0,
           "x-rust-type": "u64"
         },
+        "killedCount": {
+          "description": "Of count, how many were killed for memory at their own limit. Only for limitTooLow, and absent when none was.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
         "waitingNow": {
           "description": "How many wait at this moment.",
           "type": "integer",
@@ -4935,6 +4941,7 @@
           "x-rust-type": "u32"
         },
         "neededMb": {
+          "description": "What one run needs, or for limitTooLow the limit it should have. The 512 MB kept free for the engine itself are not inside: an engine that is just large enough has neededMb + 512.",
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u32"
