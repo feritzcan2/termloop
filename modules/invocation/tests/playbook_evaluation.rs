@@ -1128,9 +1128,8 @@ fn the_no_exit_section_tells_a_no_from_a_missing_source() {
 /// one of them is told, whether or not its no leads anywhere.
 #[test]
 fn an_unattended_evaluator_tells_a_no_from_not_yet() {
-    let rule = include_str!(
-        "../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md"
-    );
+    let rule =
+        include_str!("../../../resources/prompts/builtin.agent.playbook-evaluator-headless.md");
     assert!(rule.contains("- `blocked` is no:"));
     assert!(rule.contains("- `pending` is not yet, which is no answer:"));
     assert!(rule.contains("`waitingOn` kind `connector`"));
