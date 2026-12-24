@@ -21,9 +21,12 @@ import { GitHubAppView, type GitHubAppAccess } from "./GitHubApp.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
 import { ProjectSettingsView, type SettingsControls } from "./ProjectSettings.js";
 import type { RunEnvironmentAccess } from "./RunEnvironment.js";
+import { RequestPage } from "./Request.js";
+import { RequestsView, type RequestsAccess } from "./Requests.js";
 import { RunPage } from "./Run.js";
 import { RunsView, type RunsAccess } from "./Runs.js";
 import { Shell } from "./Shell.js";
+import { SlackView } from "./Slack.js";
 import { TeamView } from "./Team.js";
 import type { TeamAccess } from "./TeamAgent.js";
 import { WorkflowView, type WorkflowAccess } from "./Workflow.js";
@@ -50,15 +53,16 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     mainRef.current?.focus({ preventScroll: false });
   }, [placeKey]);
 
-  // Escape walks back up: a followed change → all, change, workflow or settings → board → overview, agent → agents, run → runs.
+  // Escape walks back up: a followed change → all, change, requests, workflow or settings → board → overview, agent → agents, run → runs, request → requests.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       if (route.view === "teamAgent") window.location.hash = routeHref({ view: "teamAgents" });
       else if (route.view === "run" || route.view === "newWork") window.location.hash = routeHref({ view: "runs", filter: {} });
-      else if (route.view === "addProject" || route.view === "github" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
+      else if (route.view === "addProject" || route.view === "github" || route.view === "slack" || route.view === "runs" || isTeamRoute(route)) window.location.hash = routeHref({ view: "overview" });
       else if (route.view === "workflow" && route.taskId) window.location.hash = workflowPlace(route);
-      else if (route.view === "change" || route.view === "projectSettings" || route.view === "developers" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
+      else if (route.view === "request") window.location.hash = routeHref({ view: "requests", projectId: route.projectId });
+      else if (route.view === "requests" || route.view === "change" || route.view === "projectSettings" || route.view === "developers" || route.view === "workflow") window.location.hash = routeHref({ view: "board", projectId: route.projectId, attentionOnly: false });
       else if (route.view === "board") window.location.hash = routeHref({ view: "overview" });
     };
     window.addEventListener("keydown", onKey);
@@ -74,7 +78,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
       </div> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} terminals={props.terminals ?? null} />
+        <Content state={state} route={route} now={now} decide={decisionControlsFor(props.source, state)} setup={setupFor(props.source, state)} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={{ ...team, port: props.source.runEnvironment ?? null }} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} />
       </main>
     </div></Shell>
   </>;
@@ -132,7 +136,7 @@ export function teamAccessFor(source: ProjectionSource, state: ProjectionState):
   };
 }
 
-function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; terminals: TerminalViewerPort | null }) {
+function Content(props: { state: ProjectionState; route: Route; now: number; decide: DecisionControls | null; setup: ProjectSetupPort | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; work: AgentWorkAccess; runs: RunsAccess; team: TeamAccess; github: GitHubAppAccess; githubReturn: PendingGitHubReturn | null; workflow: WorkflowAccess; requests: RequestsAccess; terminals: TerminalViewerPort | null }) {
   const { state, route, now } = props;
   if (route.view === "addProject") {
     if (!props.setup) {
@@ -144,6 +148,7 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
     return <AddProjectView key={route.repository ?? ""} initialRepository={route.repository ?? ""} setup={props.setup} github={props.github} workflow={props.workflow} connected={state.phase === "live"} teamAgents={state.snapshot?.teamAgents?.agents} />;
   }
   if (route.view === "github") return <GitHubAppView access={props.github} returned={props.githubReturn} />;
+  if (route.view === "slack") return <SlackView access={{ port: props.requests.slack, admin: props.requests.admin, connected: props.requests.connected }} projects={state.snapshot?.projects ?? null} />;
   if (!state.snapshot) {
     if (state.phase === "unavailable") {
       return <PanelPage crumbs={OVERVIEW_CRUMBS}><StatePanel tone="error" title="Can't reach the TermLoop server">
@@ -157,10 +162,10 @@ function Content(props: { state: ProjectionState; route: Route; now: number; dec
   if (route.view === "runs") return <RunsView snapshot={state.snapshot} access={props.runs} filter={route.filter} canAsk={props.work.admin && props.work.port !== null} now={now} />;
   if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} now={now} />;
   if (route.view === "newWork") return <NewWorkView snapshot={state.snapshot} access={props.work} />;
-  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} canAdd={props.setup !== null} terminals={props.terminals} team={props.team} />;
+  return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} requests={props.requests} canAdd={props.setup !== null} terminals={props.terminals} team={props.team} />;
 }
 
-function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
+function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { view: "addProject" } | { view: "github" } | { view: "slack" } | { view: "runs" } | { view: "run" } | { view: "newWork" } | TeamRoute>; now: number; decide: DecisionControls | null; settings: SettingsControls | null; developers: DeveloperControls | null; runEnvironment: RunEnvironmentAccess; github: GitHubAppAccess; workflow: WorkflowAccess; requests: RequestsAccess; canAdd: boolean; terminals: TerminalViewerPort | null; team: TeamAccess }) {
   const { snapshot, route, now } = props;
   const model = useMemo(() => overview(snapshot), [snapshot]);
   if (route.view === "overview") return <OverviewView overview={model} now={now} canAdd={props.canAdd} />;
@@ -174,6 +179,9 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} />;
   if (route.view === "projectSettings") return <ProjectSettingsView project={project} edit={props.settings} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} now={now} />;
   if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
+  const requests = { project, access: props.requests, changed: snapshot.observedAtEpochMs, now };
+  if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} />;
+  if (route.view === "request") return <RequestPage key={route.requestId} {...requests} requestId={route.requestId} />;
   if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {

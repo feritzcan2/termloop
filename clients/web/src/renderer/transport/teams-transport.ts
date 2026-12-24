@@ -5,7 +5,9 @@ import type { DevelopersPort } from "../state/developers.js";
 import type { GitHubAppPort } from "../state/github-app.js";
 import type { ProjectSettingsPort } from "../state/project-settings.js";
 import type { ProjectSetupPort } from "../state/project-setup.js";
+import type { RequestsPort } from "../state/requests.js";
 import type { RunEnvironmentPort } from "../state/run-environment.js";
+import type { SlackPort } from "../state/slack.js";
 import type { TeamPort } from "../state/team.js";
 import type { WorkflowPort } from "../state/workflow.js";
 import type { TeamsProjectSnapshot, TeamsSnapshot } from "../state/teams-snapshot.js";
@@ -47,7 +49,7 @@ export type TeamsTransportListener = (event: TeamsTransportEvent) => void;
       `settings` and `developers` send on the same terms. So do the writes of
       `github`, whose status anyone reads, and the save of
       `runEnvironment`, the two writes of `work` and the three of
-      `workflow`, which anyone reads. */
+      `workflow`, `slack` and `requests`, which anyone reads. */
 export interface TeamsTransport {
   subscribe(listener: TeamsTransportListener): () => void;
   decide?(decision: PositionDecision): Promise<DecisionOutcome>;
@@ -60,4 +62,6 @@ export interface TeamsTransport {
   team?: TeamPort;
   github?: GitHubAppPort;
   workflow?: WorkflowPort;
+  slack?: SlackPort;
+  requests?: RequestsPort;
 }
