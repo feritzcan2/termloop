@@ -1905,6 +1905,38 @@
       "params": { "$ref": "#/$defs/workflowAssistantParams" },
       "result": { "$ref": "#/$defs/workflowAssistantResult" }
     },
+    "containerEngine.capacity": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/containerEngineCapacityResult" }
+    },
+    "containerEngine.get": {
+      "params": { "$ref": "#/$defs/containerEngineGetParams" },
+      "result": { "$ref": "#/$defs/containerEngineGetResult" }
+    },
+    "containerAssistant.get": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/containerAssistantGetResult" }
+    },
+    "containerAssistant.send": {
+      "params": { "$ref": "#/$defs/containerAssistantSendParams" },
+      "result": { "$ref": "#/$defs/containerAssistantResult" }
+    },
+    "containerAssistant.cancel": {
+      "params": { "$ref": "#/$defs/containerAssistantTurnParams" },
+      "result": { "$ref": "#/$defs/containerAssistantResult" }
+    },
+    "containerAssistant.apply": {
+      "params": { "$ref": "#/$defs/containerAssistantProposalParams" },
+      "result": { "$ref": "#/$defs/containerAssistantResult" }
+    },
+    "containerAssistant.discard": {
+      "params": { "$ref": "#/$defs/containerAssistantProposalParams" },
+      "result": { "$ref": "#/$defs/containerAssistantResult" }
+    },
+    "containerAssistant.clear": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/containerAssistantResult" }
+    },
     "request.list": {
       "params": { "$ref": "#/$defs/requestListParams" },
       "result": { "$ref": "#/$defs/requestListResult" }
@@ -2994,6 +3026,14 @@
         "workflowAssistant.apply",
         "workflowAssistant.discard",
         "workflowAssistant.clear",
+        "containerEngine.capacity",
+        "containerEngine.get",
+        "containerAssistant.get",
+        "containerAssistant.send",
+        "containerAssistant.cancel",
+        "containerAssistant.apply",
+        "containerAssistant.discard",
+        "containerAssistant.clear",
         "request.list",
         "request.get",
         "request.decide",
@@ -3397,6 +3437,13 @@
         "playbook_change_submit",
         "workflow_assistant_read",
         "workflow_assistant_reply",
+        "container_help_read",
+        "container_projects_read",
+        "container_runs_read",
+        "container_run_read",
+        "container_timeline_read",
+        "container_warnings_read",
+        "container_help_reply",
         "request_reply",
         "request_define",
         "outside_action_report",
@@ -3418,6 +3465,7 @@
         "playbookEvaluator",
         "playbookFixer",
         "workflowAssistant",
+        "containerAssistant",
         "productOwner",
         "outsideAction"
       ]
@@ -3489,7 +3537,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 50,
+          "maxItems": 57,
           "uniqueItems": true
         }
       }
@@ -4212,6 +4260,7 @@
         "branchNotTracked",
         "alreadyWarming",
         "evaluationCapacity",
+        "engineMemory",
         "containerRuntimeUnavailable"
       ]
     },
@@ -4483,6 +4532,7 @@
         "tooManyOpen",
         "projectLimit",
         "evaluationCapacity",
+        "engineMemory",
         "baseBranchNotTracked",
         "teamAgentMissing",
         "teamAgentUnavailable",
@@ -4651,6 +4701,824 @@
       "description": "agentUnavailable: the Product Owner cannot run on this server. agentCouldNotStart: its checkout or its process could not be started. signInMissing: it showed no sign of work, usually because nobody is signed in to its account. agentStopped: its process failed. noAnswer: it ended without an answer that keeps the rules. timedOut: it took too long. serverRestarted: a restart ended it.",
       "type": "string",
       "enum": ["agentUnavailable", "agentCouldNotStart", "signInMissing", "agentStopped", "noAnswer", "timedOut", "serverRestarted"]
+    },
+    "containerEngineKind": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineKind",
+      "description": "dockerDesktop: its memory is set in Docker Desktop. virtualMachine: another virtual machine, such as Colima, OrbStack, or a Podman machine. nativeLinux: it has the computer's own memory, so nothing can be set. More values may follow.",
+      "type": "string",
+      "enum": [
+        "dockerDesktop",
+        "virtualMachine",
+        "nativeLinux",
+        "unknown"
+      ]
+    },
+    "containerSizingBasis": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerSizingBasis",
+      "description": "measured: from the memory runs of the Project really used. projectSize: a guess from the languages and the size of the repository. runLimit: a guess from the memory limit a run has, while nothing else is known.",
+      "type": "string",
+      "enum": [
+        "measured",
+        "projectSize",
+        "runLimit"
+      ]
+    },
+    "containerSizingReasonCode": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerSizingReasonCode",
+      "description": "What the numbers come from. language: name is a language found. packages, crates, modules: count of them in the repository. sourceSize: mb of source files. measuredPeak: mb is the highest peak of count runs. runLimit: mb a run may use. proxy: mb of the proxy that holds a run to its hosts. computerLimit: mb the computer can give while the server and its agents work. More values may follow.",
+      "type": "string",
+      "enum": [
+        "language",
+        "packages",
+        "crates",
+        "modules",
+        "sourceSize",
+        "measuredPeak",
+        "runLimit",
+        "proxy",
+        "computerLimit"
+      ]
+    },
+    "containerSizingReasonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerSizingReasonDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/containerSizingReasonCode"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "mb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "containerSizingDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerSizingDto",
+      "description": "What the container engine should have. Deterministic; no agent is asked. All memory is in MB of 1024 KB.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "basis",
+        "perRunMb",
+        "engineKind",
+        "runsAtOnce",
+        "oneRunMb",
+        "allRunsMb",
+        "largerComputerNeeded",
+        "reasons"
+      ],
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/containerSizingBasis"
+        },
+        "perRunMb": {
+          "description": "What one run needs, with a margin and its proxy.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "engineKind": {
+          "$ref": "#/$defs/containerEngineKind"
+        },
+        "engineMemoryMb": {
+          "description": "What the engine has. Absent while it does not answer.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "engineCpus": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "computerMemoryMb": {
+          "description": "What the server's computer has.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "runsAtOnce": {
+          "description": "How many runs the server lets work at once.",
+          "type": "integer",
+          "minimum": 1,
+          "x-rust-type": "u32"
+        },
+        "oneRunMb": {
+          "description": "What the engine should have for one run at a time.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "allRunsMb": {
+          "description": "What it should have for runsAtOnce runs. It may be more than the computer can give.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "recommendedMb": {
+          "description": "What to set the engine to. Absent when it has enough, when its memory cannot be set, and when the computer cannot give it more.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "runsThatFit": {
+          "description": "How many runs fit at once with recommendedMb, or with what the engine has when that is absent. 0 says that not even one does. Absent while neither is known.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "largerComputerNeeded": {
+          "description": "The computer cannot give what runsAtOnce runs need: fewer work at once, or it needs more memory.",
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/containerSizingReasonDto"
+          }
+        }
+      }
+    },
+    "containerCapacityState": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerCapacityState",
+      "description": "tooSmall: a run does not fit, or was stopped for want of memory the engine does not have. tight: runs wait for memory, a limit is too low, or the engine's disk is nearly full. unknown: no Project uses containers, or the engine did not say.",
+      "type": "string",
+      "enum": [
+        "ok",
+        "tight",
+        "tooSmall",
+        "unknown"
+      ]
+    },
+    "containerCapacityReasonCode": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerCapacityReasonCode",
+      "description": "killedForMemory: the engine stopped something in count runs because it was out of memory. waitedForMemory: count runs waited, waitedMs together. limitTooLow: a Project's runs reach their memory limit, limitMb, and need neededMb. runDoesNotFit: one run needs neededMb. diskLow: freeDiskMb is left where the engine keeps its data. More values may follow.",
+      "type": "string",
+      "enum": [
+        "killedForMemory",
+        "waitedForMemory",
+        "limitTooLow",
+        "runDoesNotFit",
+        "diskLow"
+      ]
+    },
+    "containerCapacityReasonDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerCapacityReasonDto",
+      "description": "One of the last seven days, for the engine as large as it is now.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "code",
+        "projectIds"
+      ],
+      "properties": {
+        "code": {
+          "$ref": "#/$defs/containerCapacityReasonCode"
+        },
+        "projectIds": {
+          "type": "array",
+          "maxItems": 100,
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 256
+          }
+        },
+        "count": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "lastAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "waitedMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "waitingNow": {
+          "description": "How many wait at this moment.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "limitMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "neededMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "freeDiskMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        }
+      }
+    },
+    "containerCapacityDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerCapacityDto",
+      "description": "Whether the container engine is big enough for the Projects that use it. It clears by itself.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "state",
+        "reasons"
+      ],
+      "properties": {
+        "state": {
+          "$ref": "#/$defs/containerCapacityState"
+        },
+        "reasons": {
+          "description": "The gravest first. Empty for ok and unknown.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/containerCapacityReasonDto"
+          }
+        },
+        "sizing": {
+          "description": "For the Project that needs the most. Absent while no Project uses containers.",
+          "$ref": "#/$defs/containerSizingDto"
+        }
+      }
+    },
+    "containerEngineCapacityResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineCapacityResult",
+      "description": "For admins. Changes arrive as an invalidation of the project topic.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "capacity"
+      ],
+      "properties": {
+        "capacity": {
+          "$ref": "#/$defs/containerCapacityDto"
+        }
+      }
+    },
+    "containerEngineGetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineGetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "span"
+      ],
+      "properties": {
+        "span": {
+          "type": "string",
+          "enum": [
+            "day",
+            "week"
+          ]
+        }
+      }
+    },
+    "containerEnginePointDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEnginePointDto",
+      "description": "A few minutes with the highest value in them.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "atEpochMs",
+        "memoryUsedMb",
+        "runCount"
+      ],
+      "properties": {
+        "atEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "memoryUsedMb": {
+          "description": "Of all containers this server runs, without file cache the engine can take back.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "runCount": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "engineMemoryMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        }
+      }
+    },
+    "containerEngineProjectDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineProjectDto",
+      "description": "A Project whose run environment is on.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "projectId",
+        "limitMb",
+        "expectedMb",
+        "sizing",
+        "measuredRunCount"
+      ],
+      "properties": {
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "limitMb": {
+          "description": "What one run may use.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "expectedMb": {
+          "description": "What the server keeps free for the next run, its proxy included.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "measuredRunCount": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "highestPeakMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "sizing": {
+          "$ref": "#/$defs/containerSizingDto"
+        }
+      }
+    },
+    "containerRunKind": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerRunKind",
+      "description": "run: an agent's run. cacheWarmUp and setUp belong to the Project. More values may follow.",
+      "type": "string",
+      "enum": [
+        "run",
+        "cacheWarmUp",
+        "setUp"
+      ]
+    },
+    "containerRunDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerRunDto",
+      "description": "Something that had a container. Measured from outside every few seconds; what is not known is left out and never zero.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "kind",
+        "projectId",
+        "startedAtEpochMs",
+        "commandCount"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "kind": {
+          "$ref": "#/$defs/containerRunKind"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "run": {
+          "description": "The run as agentRun.get knows it, with projectId.",
+          "$ref": "#/$defs/serverHealthRunDto"
+        },
+        "title": {
+          "description": "The change or work it was about. Untrusted.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 400
+        },
+        "startedAtEpochMs": {
+          "description": "When it got its place.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "finishedAtEpochMs": {
+          "description": "Absent while it runs.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "outcome": {
+          "description": "In its own word: that of agentRunOutcome for a run, of projectRunCacheWarmUpOutcome for a cacheWarmUp, of projectRunEnvironmentSetUpState for a setUp. Absent when unknown.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "memoryLimitMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "expectedMb": {
+          "description": "What was kept free for it.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "memoryPeakMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "cpuLimit": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "cpuPeakPercent": {
+          "description": "100 is one CPU.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "cpuAveragePercent": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "killedForMemory": {
+          "description": "Something in it was stopped because it was at its memory limit.",
+          "type": "boolean"
+        },
+        "diskPeakMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "diskLimitMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "engineMemoryMb": {
+          "description": "What the engine had then.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "waitedMs": {
+          "description": "How long it waited for its place.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "waitReason": {
+          "description": "evaluationCapacity or engineMemory, the last one it waited for.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "commandCount": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        },
+        "failedCommandCount": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
+        }
+      }
+    },
+    "containerEngineGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerEngineGetResult",
+      "description": "Everything about the container engine for an admin's page. nowEpochMs is the server's clock.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "nowEpochMs",
+        "capacity",
+        "points",
+        "projects",
+        "runs"
+      ],
+      "properties": {
+        "nowEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "capacity": {
+          "$ref": "#/$defs/containerCapacityDto"
+        },
+        "points": {
+          "description": "Oldest first. None while nothing ran; the last of a stretch is zero.",
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/containerEnginePointDto"
+          }
+        },
+        "projects": {
+          "type": "array",
+          "maxItems": 500,
+          "items": {
+            "$ref": "#/$defs/containerEngineProjectDto"
+          }
+        },
+        "runs": {
+          "description": "Those at work first, then the newest.",
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/containerRunDto"
+          }
+        }
+      }
+    },
+    "containerAssistantSendParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAssistantSendParams",
+      "description": "Asks the server's Docker setup agent. It reads what the server measured and answers later; it changes nothing.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "text"
+      ],
+      "properties": {
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "x-utf8-max-bytes": 4096
+        }
+      }
+    },
+    "containerAssistantTurnParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAssistantTurnParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "turnId"
+      ],
+      "properties": {
+        "turnId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "containerAssistantProposalParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAssistantProposalParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "proposalId"
+      ],
+      "properties": {
+        "proposalId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "containerProposalKind": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerProposalKind",
+      "description": "limits: other numbers for one Project's runs. warmCache: prepare the Project's dependency cache again. setUp: look at the repository and set the environment up again; applying it changes nothing, it leads to the Project's own setup with its button. More values may follow.",
+      "type": "string",
+      "enum": [
+        "limits",
+        "warmCache",
+        "setUp"
+      ]
+    },
+    "containerRunLimitsDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerRunLimitsDto",
+      "description": "Only the numbers that change.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [],
+      "properties": {
+        "memoryMb": {
+          "type": "integer",
+          "minimum": 256,
+          "maximum": 65536,
+          "x-rust-type": "u32"
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "x-rust-type": "u32"
+        },
+        "commandTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 10,
+          "maximum": 3600,
+          "x-rust-type": "u32"
+        },
+        "totalSeconds": {
+          "type": "integer",
+          "minimum": 300,
+          "maximum": 7200,
+          "x-rust-type": "u32"
+        },
+        "diskMb": {
+          "type": "integer",
+          "minimum": 1024,
+          "maximum": 524288,
+          "x-rust-type": "u32"
+        }
+      }
+    },
+    "containerProposalDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerProposalDto",
+      "description": "The newest proposal. Only an admin's apply carries it out.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id",
+        "title",
+        "kind",
+        "projectId",
+        "state",
+        "stale"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "title": {
+          "description": "Untrusted display text.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "kind": {
+          "$ref": "#/$defs/containerProposalKind"
+        },
+        "projectId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "state": {
+          "$ref": "#/$defs/workflowProposalState"
+        },
+        "stale": {
+          "description": "The Project's run environment changed since, so it can no longer be applied.",
+          "type": "boolean"
+        },
+        "limits": {
+          "description": "Present exactly for limits.",
+          "$ref": "#/$defs/containerRunLimitsDto"
+        },
+        "before": {
+          "description": "The same numbers as they were when it was made.",
+          "$ref": "#/$defs/containerRunLimitsDto"
+        }
+      }
+    },
+    "containerAssistantDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAssistantDto",
+      "description": "The server's one conversation about its container engine, oldest message first. No message has a subject.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "messages"
+      ],
+      "properties": {
+        "messages": {
+          "type": "array",
+          "maxItems": 60,
+          "items": {
+            "$ref": "#/$defs/workflowAssistantMessageDto"
+          }
+        },
+        "turn": {
+          "$ref": "#/$defs/workflowAssistantTurnDto"
+        },
+        "proposal": {
+          "$ref": "#/$defs/containerProposalDto"
+        }
+      }
+    },
+    "containerAssistantGetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAssistantGetResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "assistant"
+      ],
+      "properties": {
+        "assistant": {
+          "$ref": "#/$defs/containerAssistantDto"
+        }
+      }
+    },
+    "containerAssistantRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAssistantRefusal",
+      "description": "busy: one message is answered at a time. agentUnavailable: no agent on the server can answer. notRunning: that turn is over. notOpen: that proposal was applied, discarded, or replaced. movedOn: the Project's run environment changed since it was made. invalid: it cannot be done, for the reason in detail.",
+      "type": "string",
+      "enum": [
+        "busy",
+        "agentUnavailable",
+        "notRunning",
+        "notOpen",
+        "movedOn",
+        "invalid"
+      ]
+    },
+    "containerAssistantResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ContainerAssistantResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "accepted",
+        "assistant"
+      ],
+      "properties": {
+        "accepted": {
+          "type": "boolean"
+        },
+        "refusal": {
+          "$ref": "#/$defs/containerAssistantRefusal"
+        },
+        "detail": {
+          "description": "With invalid: what is wrong. For warmCache a value of projectRunCacheWarmRefusal.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2048
+        },
+        "setUpProjectId": {
+          "description": "After a setUp proposal was applied: the Project whose setup the admin goes on with.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "assistant": {
+          "$ref": "#/$defs/containerAssistantDto"
+        }
+      }
     },
     "workflowAssistantParams": {
       "x-codegen": true,
@@ -5061,9 +5929,9 @@
     "agentRunKind": {
       "x-codegen": true,
       "x-codegen-name": "AgentRunKind",
-      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow. request: it took one turn of a request. More values may follow.",
+      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow. request: it took one turn of a request. containerHelp: it answered in the server's Docker setup chat, which belongs to no Project; projectId is the one it ran under. More values may follow.",
       "type": "string",
-      "enum": ["check", "fix", "action", "work", "request"]
+      "enum": ["check", "fix", "action", "work", "request", "containerHelp"]
     },
     "agentRunResult": {
       "x-codegen": true,
@@ -5497,6 +6365,7 @@
       "enum": [
         "projectLimit",
         "evaluationCapacity",
+        "engineMemory",
         "baseBranchNotTracked",
         "teamAgentMissing",
         "teamAgentUnavailable",
@@ -5699,6 +6568,10 @@
           "items": {
             "$ref": "#/$defs/projectRunEnvironmentSetUpNote"
           }
+        },
+        "sizing": {
+          "description": "What the container engine should have for this Project. It is advice and no part of the hash.",
+          "$ref": "#/$defs/containerSizingDto"
         }
       }
     },
@@ -5892,12 +6765,13 @@
     "projectRunEnvironmentSetUpRefusal": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentSetUpRefusal",
-      "description": "proposalChanged: the repository, the server or the environment is no longer what was shown; ask again. alreadyRunning: for this Project. serverBusy: another Project is being set up, or no place for a container is free. notEnoughDisk. notPossible: there is no proposal any more. notRunning: nothing to cancel, or too late.",
+      "description": "proposalChanged: the repository, the server or the environment is no longer what was shown; ask again. alreadyRunning: for this Project. serverBusy: another Project is being set up, or no place for a container is free. engineMemory: the container engine has no memory left for it now. notEnoughDisk. notPossible: there is no proposal any more. notRunning: nothing to cancel, or too late.",
       "type": "string",
       "enum": [
         "proposalChanged",
         "alreadyRunning",
         "serverBusy",
+        "engineMemory",
         "notEnoughDisk",
         "notPossible",
         "notRunning"
@@ -21681,7 +22555,7 @@
           "anyOf": [
             {
               "type": "string",
-              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "outsideToolNotAllowed", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"]
+              "enum": ["noUnambiguousTaskAgent", "forkUnsupported", "forkUnavailable", "evaluatorUnavailable", "evaluationCapacity", "engineMemory", "noEvaluatorAgent", "teamAgentMissing", "teamAgentUnavailable", "outsideToolNotAllowed", "runEnvironmentMissing", "containerRuntimeUnavailable", "runImageMissing", "runContainerFailed", "runDiskLimit", "runCacheMissing", "runNetworkUnavailable", "runProxyImageMissing", "runProxyFailed"]
             },
             { "type": "null" }
           ]
@@ -21740,6 +22614,7 @@
       "type": "string",
       "enum": [
         "evaluationCapacity",
+        "engineMemory",
         "teamAgentMissing",
         "teamAgentUnavailable",
         "fixerCannotWrite",
