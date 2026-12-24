@@ -34,14 +34,14 @@ describe("what is wrong, with the numbers", () => {
     expect(said({ code: "waitedForMemory", waitingNow: 2 }).text).toBe("Commands of 2 runs wait for memory now.");
     expect(said({ code: "runDoesNotFit", neededMb: 9.2 * GB }).text).toBe("The heaviest command of Payments API needs about 9.2 GB, and Docker has 7.8 GB.");
     expect(said({ code: "runDoesNotFit", neededMb: 7.5 * GB }).text).toBe("The heaviest command of Payments API needs about 7.5 GB. Docker has 7.8 GB, and keeps 512 MB of it for itself.");
-    expect(said({ code: "limitTooLow", count: 3, killedCount: 2, limitMb: 2 * GB, neededMb: 3 * GB })).toEqual({ text: "The memory per run of Payments API is too low: 2 runs were stopped at their limit of 2 GB. It should be about 3 GB.", fix: { label: "Change the limit", href: "#/projects/proj-payments/settings/run-environment" } });
+    expect(said({ code: "limitTooLow", count: 3, killedCount: 2, limitMb: 2 * GB, neededMb: 3 * GB })).toEqual({ text: "The memory per job is too low: 2 runs of Payments API were stopped at their limit of 2 GB. It should be about 3 GB.", byLimits: true });
     expect(said({ code: "diskLow", projectIds: [], freeDiskMb: 3 * GB }).text).toContain("Docker has 3 GB of disk space left.");
     // A Project this client does not know, and a word of a later server.
     expect(said({ projectIds: ["gone"], count: 1 }).text).toBe("Docker ran out of memory in 1 run of A removed Project.");
     expect(said({ code: "later" as never }).text).toBe("later of Payments API.");
   });
 
-  it("does not ask for a larger Docker when only a Project's own limit is too low", () => {
+  it("does not ask for a larger Docker when only the limit of a job is too low", () => {
     const capacity = fixtureCapacity("limit", NOW);
     expect(capacity.sizing!.recommendedMb).toBeDefined();
     expect(dockerFinding(capacity, SNAPSHOT, NOW)).toMatchObject({ others: [], advice: null, steps: [] });
@@ -108,7 +108,7 @@ describe("the numbers below it", () => {
 
   it("shows a proposal as what is now and what would be", () => {
     const proposal = { id: "p", title: "Raise it", kind: "limits", projectId: "proj-payments", state: "open", stale: false, limits: { memoryMb: 4 * GB, totalSeconds: 3_600 }, before: { memoryMb: 2 * GB } } as const;
-    expect(dockerProposal(proposal, SNAPSHOT)).toMatchObject({ does: "Payments API. Nothing changes until you apply it.", act: "Apply", numbers: [{ label: "Memory per run", before: "2 GB", after: "4 GB" }, { label: "Time per run", before: null, after: "1h" }] });
+    expect(dockerProposal(proposal, SNAPSHOT)).toMatchObject({ does: "For every Project's jobs. Nothing changes until you apply it.", act: "Apply", numbers: [{ label: "Memory per job", before: "2 GB", after: "4 GB" }, { label: "Time per job", before: null, after: "1h" }] });
   });
 });
 
@@ -165,9 +165,9 @@ describe("asking the server", () => {
 
   it("sends nothing for a viewer", async () => {
     const { call, port } = live("viewer");
-    for (const ask of [port.capacity(), port.get("day"), port.resize(1), port.resizeCancel("x"), port.assistant(), port.send("x"), port.cancel("x"), port.apply("x"), port.discard("x"), port.clear()]) expect(await ask).toMatchObject({ ok: false, message: "Only an admin can see this." });
+    for (const ask of [port.capacity(), port.get("day"), port.resize(1), port.resizeCancel("x"), port.setLimits({} as never), port.assistant(), port.send("x"), port.cancel("x"), port.apply("x"), port.discard("x"), port.clear()]) expect(await ask).toMatchObject({ ok: false, message: "Only an admin can see this." });
     expect(call).not.toHaveBeenCalled();
-    expect(DOCKER_ADMIN_METHODS).toHaveLength(10);
+    expect(DOCKER_ADMIN_METHODS).toHaveLength(11);
   });
 
   it("says why it was refused, and how things stand", async () => {
@@ -281,7 +281,7 @@ describe("in the dashboard", () => {
     await open(admin("tooSmall"));
     await ask("Help");
     await answered();
-    expect(chat().querySelector(".docker-proposal dl")!.textContent).toBe("Memory per run5.8 GB → 4 GBTime per command10m → 20m");
+    expect(chat().querySelector(".docker-proposal dl")!.textContent).toBe("Memory per job5.8 GB → 4 GBJobs at once4 → 3");
     await press("Apply");
     expect(chat().querySelector(".docker-proposal")).toBeNull();
     expect(chat().querySelector(".message-proposal")!.textContent).toContain("Applied");
@@ -318,6 +318,54 @@ describe("in the dashboard", () => {
     expect(chat().textContent).toContain("This needs a running Docker.");
     expect(button("Set Docker to 16 GB")).toBeUndefined();
     expect(button("Discard")).toBeDefined();
+  });
+
+  it("shows and changes the one setting for every Project's jobs", async () => {
+    const source = admin("tight");
+    const setLimits = vi.spyOn(source.docker!, "setLimits");
+    await open(source);
+    const limits = () => main().querySelector<HTMLElement>("section[aria-labelledby=docker-limits]")!;
+    const input = (name: string) => limits().querySelector<HTMLInputElement>(`input[name=${name}]`)!;
+    const type = (name: string, value: string) => act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input(name), value); input(name).dispatchEvent(new Event("input", { bubbles: true })); });
+    const save = async () => { act(() => limits().querySelector("form")!.requestSubmit()); await settle(0); };
+    expect(limits().querySelector("dl")!.textContent).toBe("Memory per job5.8 GBCPUs per job4Disk per job40 GBTime per command30mTime per job1hJobs at once4");
+    // What is wrong with the limit leads to it.
+    act(() => finding().querySelector<HTMLElement>("button.link-button")!.click());
+    expect(document.activeElement).toBe(input("memoryMb"));
+    type("memoryMb", "7");
+    await save();
+    expect(limits().querySelector("[role=alert]")!.textContent).toBe("Memory per job: from 256 MB to 6 GB.");
+    expect([input("memoryMb").getAttribute("aria-invalid"), setLimits.mock.calls.length]).toEqual(["true", 0]);
+    type("memoryMb", "5.75");
+    type("jobsAtOnce", "2");
+    await save();
+    // The memory reads the same, so not a megabyte of it moved.
+    expect(setLimits).toHaveBeenCalledExactlyOnceWith({ memoryMb: 5_888, cpus: 4, diskMb: 40_960, commandTimeoutSeconds: 1_800, totalSeconds: 3_600, jobsAtOnce: 2 });
+    expect(limits().querySelector("dl")!.textContent).toContain("Jobs at once2");
+    expect(document.activeElement!.textContent).toBe("Change");
+    expect(main().querySelectorAll(".need-row a, .docker-finding a[href*=settings]")).toHaveLength(0);
+  });
+
+  it("keeps the form and says why when the server refuses", async () => {
+    const source = admin("ok");
+    vi.spyOn(source.docker!, "setLimits").mockResolvedValue({ ok: false, message: "Saving the limits failed: too much" });
+    await open(source);
+    const limits = main().querySelector<HTMLElement>("section[aria-labelledby=docker-limits]")!;
+    act(() => limits.querySelector("button")!.click());
+    act(() => limits.querySelector("form")!.requestSubmit());
+    await settle(0);
+    expect(limits.querySelector("[role=alert]")!.textContent).toBe("Saving the limits failed: too much");
+    act(() => { limits.querySelector("input")!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })); });
+    expect(limits.querySelector("form")).toBeNull();
+    expect(window.location.hash).toBe("#/docker");
+  });
+
+  it("shows no limits for a server that says none", async () => {
+    const source = admin("ok");
+    const get = source.docker!.get;
+    vi.spyOn(source.docker!, "get").mockImplementation(async (span) => { const answer = await get(span); if (!answer.ok) return answer; const { limits: _limits, ...value } = answer.value; return { ok: true, value }; });
+    await open(source);
+    expect(main().querySelector("#docker-limits")).toBeNull();
   });
 
   it("notices by itself that Docker runs again", async () => {

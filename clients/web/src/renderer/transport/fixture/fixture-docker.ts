@@ -1,12 +1,12 @@
-import type { ContainerEngineChangeDto, ContainerEngineResizeDto, ContainerAssistantDto, ContainerCapacityDto, ContainerEngineGetResult, ContainerEnginePointDto, ContainerEngineProjectDto, ContainerProposalDto, ContainerRunDto, ContainerSizingDto } from "@termloop/contract/current";
+import type { ContainerEngineChangeDto, ContainerEngineResizeDto, ContainerAssistantDto, ContainerCapacityDto, ContainerEngineGetResult, ContainerEngineLimitsDto, ContainerEnginePointDto, ContainerEngineProjectDto, ContainerProposalDto, ContainerRunDto, ContainerSizingDto, SharedRunLimitsDto } from "@termloop/contract/current";
 import { dockerRefusal, type DockerAnswer, type DockerPort, type ResizeAnswer, resizeRefusal } from "../../state/docker.js";
 import type { HealthSpan } from "../../state/health.js";
 import { FIXTURE_ADMIN } from "./fixture-data.js";
 
 /** What the fixture's container engine is like, chosen with `?docker=`:
     - `ok` (default): enough for four heavy commands.
-    - `tight`: commands wait, and one Project's limit is too low.
-    - `limit`: Docker is big enough, and one Project's own limit is too low.
+    - `tight`: commands wait, and the limit of a job is too low.
+    - `limit`: Docker is big enough, and only the limit of a job is too low.
     - `tooSmall`: it ran out of memory.
     - `smallComputer`: too small, and the computer has little more to give.
     - `colima`: too small, in a virtual machine of another kind.
@@ -66,7 +66,7 @@ export function fixtureCapacity(kind: FixtureDocker, now: number): ContainerCapa
     case "missing": case "stopped": return { state: "unknown", reasons: [], sizing, runtime: DOWN[kind] };
     case "ok": case "resized": return { state: "ok", reasons: [], sizing };
     case "tight": return { state: "tight", sizing, reasons: reasons({ ...waited, projectIds: [...waited.projectIds] }, { code: "limitTooLow", projectIds: ["proj-mobile"], count: 3, limitMb: 2 * GB, neededMb: 3_174, lastAtEpochMs: now - 5 * HOUR }, { code: "diskLow", projectIds: [], freeDiskMb: 3_170 }) };
-    case "limit": return { state: "tight", sizing, reasons: reasons({ code: "limitTooLow", projectIds: ["proj-payments"], count: 3, killedCount: 2, limitMb: 5_888, neededMb: 7_168, lastAtEpochMs: now - 2 * HOUR }) };
+    case "limit": return { state: "tight", sizing, reasons: reasons({ code: "limitTooLow", projectIds: ["proj-payments"], count: 3, killedCount: 2, limitMb: 4 * GB, neededMb: 5.5 * GB, lastAtEpochMs: now - 2 * HOUR }) };
     case "smallComputer": return { state: "tooSmall", sizing, reasons: reasons({ code: "runDoesNotFit", projectIds: ["proj-payments"], neededMb: 4_710 }) };
     default: return { state: "tooSmall", sizing, reasons: reasons({ code: "killedForMemory", projectIds: ["proj-payments"], count: 2, lastAtEpochMs: now - 2 * HOUR }, { ...waited, projectIds: [...waited.projectIds] }) };
   }
@@ -104,7 +104,7 @@ function runsOf(kind: FixtureDocker, now: number): ContainerRunDto[] {
     run("c-01", "Retry webhook delivery with jitter", 3 * MINUTE, null, 1_920, undefined),
     run("c-02", "Deep-link push notifications to the order screen", 11 * MINUTE, null, 1_434, undefined, { projectId: "proj-mobile", memoryLimitMb: 2_048, run: { kind: "fix", id: "run-02" }, ...(waits ? { waitingSinceEpochMs: now - 2 * MINUTE, waitedMs: 5 * MINUTE + 20_000, waitReason: "engineMemory" } : {}) }),
     run("c-03", "Expose payout schedule in the merchant API", 25 * MINUTE, 4 * MINUTE + 12_000, 2_610, "blocked", { run: { kind: "check", id: "run-03" }, ...(waits ? { waitedMs: 2 * MINUTE, waitReason: "engineMemory" } : {}) }),
-    run("c-04", "Charge cross-border fees per transaction", 2 * HOUR, 2 * MINUTE, kind === "limit" ? 5_888 : small ? 4_940 : 2_310, "passed", { ...(small ? { killedForMemory: true } : {}) }),
+    run("c-04", "Charge cross-border fees per transaction", 2 * HOUR, 2 * MINUTE, kind === "limit" ? 4 * GB : small ? 4_940 : 2_310, "passed", { ...(small ? { killedForMemory: true } : {}), ...(kind === "limit" ? { memoryLimitMb: 4 * GB } : {}) }),
     { id: "c-05", kind: "cacheWarmUp", projectId: "proj-payments", startedAtEpochMs: now - 3 * HOUR, finishedAtEpochMs: now - 3 * HOUR + 42_000, outcome: "succeeded", image, memoryLimitMb: 5_888, memoryPeakMb: 640, commandCount: 2 },
     run("c-06", "Queue order edits while offline", 3 * HOUR + 10 * MINUTE, 51_000, 1_980, "passed", { projectId: "proj-mobile", memoryLimitMb: 2_048, run: { kind: "check", id: "run-06" }, ...(waits ? { waitedMs: 40_000, waitReason: "engineMemory" } : {}) }),
     { id: "c-07", kind: "setUp", projectId: "proj-checkout", startedAtEpochMs: now - 6 * HOUR, finishedAtEpochMs: now - 6 * HOUR + 8 * MINUTE, outcome: "failed", image, memoryLimitMb: 6_144, memoryPeakMb: 1_210, commandCount: 5 },
@@ -127,19 +127,19 @@ export function fixtureEngine(kind: FixtureDocker, span: HealthSpan, now: number
   return {
     nowEpochMs: now, capacity, points: points(kind, span, now, sizing.engineMemoryMb!), runs: runsOf(kind, now),
     projects: [
-      project("proj-checkout", 4 * GB, guess, 0), project("proj-payments", 5_888, sizing, 12),
-      project("proj-mobile", 2 * GB, fixtureSizing({ basis: "measured", perRunMb: kind === "tight" ? 3_174 : 1_843, reasons: [{ code: "measuredPeak", mb: kind === "tight" ? 2_046 : 1_434, count: 7 }] }), 7),
+      project("proj-checkout", 5_888, guess, 0), project("proj-payments", 5_888, sizing, 12),
+      project("proj-mobile", 5_888, fixtureSizing({ basis: "measured", perRunMb: kind === "tight" ? 3_174 : 1_843, reasons: [{ code: "measuredPeak", mb: kind === "tight" ? 2_046 : 1_434, count: 7 }] }), 7),
     ],
   };
 }
 
-const LIMITS: ContainerProposalDto = { id: "docker-limits", title: "Lower the memory limit of Payments API", kind: "limits", projectId: "proj-payments", state: "open", stale: false, limits: { memoryMb: 4 * GB, commandTimeoutSeconds: 1_200 }, before: { memoryMb: 5_888, commandTimeoutSeconds: 600 } };
+const LIMITS: ContainerProposalDto = { id: "docker-limits", title: "Lower the memory limit of a job", kind: "limits", projectId: "proj-payments", state: "open", stale: false, limits: { memoryMb: 4 * GB, jobsAtOnce: 3 }, before: { memoryMb: 5_888, jobsAtOnce: 4 } };
 const WARM: ContainerProposalDto = { id: "docker-warm", title: "Fill the dependency cache of Payments API again", kind: "warmCache", projectId: "proj-payments", state: "open", stale: false };
 const SET_UP: ContainerProposalDto = { id: "docker-setup", title: "Set up Checkout again", kind: "setUp", projectId: "proj-checkout", state: "open", stale: false };
 const RESIZE: ContainerProposalDto = { id: "docker-resize", title: "Give Docker 16 GB", kind: "resizeEngine", projectId: "proj-payments", state: "open", stale: false, engineMemoryBeforeMb: 8 * GB, engineMemoryMb: 16 * GB };
 const MOVED: ContainerProposalDto = { ...LIMITS, id: "docker-moved" };
 
-const REPLY = "Docker has 7.8 GB, and the heaviest command of Payments API needs 3.4 GB: the highest peak in 12 measured runs was 2.6 GB. Two of them fit at once, so in the last week commands of five runs waited, 12 minutes in all.\n\nSetting Docker to 16 GB ends that. Until then, a lower limit for Payments API keeps one command from using what another needs.\n\nI could not see what else runs on this computer.";
+const REPLY = "Docker has 7.8 GB, and the heaviest command of Payments API needs 3.4 GB: the highest peak in 12 measured runs was 2.6 GB. Two of them fit at once, so in the last week commands of five runs waited, 12 minutes in all.\n\nSetting Docker to 16 GB ends that. Until then, a lower limit for every job keeps one command from using what another needs.\n\nI could not see what else runs on this computer.";
 
 /** Containers of others in `foreign`. */
 const FOREIGN = ["postgres-dev", "redis-cache"];
@@ -194,12 +194,16 @@ function fixtureResize(kind: FixtureDocker, now: () => number) {
 
 /** The agent answers everything the same way and proposes limits; "cache" and
     "set up" in the question get the other two proposals, "docker" one
-    that sets its memory, "moved" one that is refused because the Project
+    that sets its memory, "moved" one that is refused because the limits
     changed since, and "fail" no answer. */
 export function fixtureDocker(kind: FixtureDocker, now: () => number, answerAfterMs = 2_500): DockerPort {
   let talk: ContainerAssistantDto = { messages: [] };
   let next = 1;
   const resize = fixtureResize(kind, now);
+  let limits: SharedRunLimitsDto = { memoryMb: kind === "limit" ? 4 * GB : 5_888, cpus: 4, diskMb: 40 * GB, commandTimeoutSeconds: 1_800, totalSeconds: 3_600, jobsAtOnce: 4 };
+  let isDefault = kind !== "limit";
+  const setLimits = (change: Partial<SharedRunLimitsDto>): ContainerEngineLimitsDto => { limits = { ...limits, ...change }; isDefault = false; return standing(); };
+  const standing = (): ContainerEngineLimitsDto => ({ current: limits, isDefault, ...(kind === "new" || kind === "missing" || kind === "stopped" ? {} : { memoryMaxMb: (resize.kind() === "ok" || kind === "resized" ? 12 : 6) * GB, cpusMax: 7 }) });
   const put = (value: ContainerAssistantDto): DockerAnswer => { talk = value; return { ok: true, value }; };
   const refuse = (refusal: Parameters<typeof dockerRefusal>[0]): DockerAnswer => ({ ok: false, message: dockerRefusal(refusal, ""), standing: talk });
   const decide = (proposalId: string, state: "applied" | "discarded", confirmed?: readonly string[]): DockerAnswer => {
@@ -213,16 +217,18 @@ export function fixtureDocker(kind: FixtureDocker, now: () => number, answerAfte
       const started = resize.start(proposal.engineMemoryMb, confirmed);
       if (!started.ok) return { ...started, standing: talk };
     }
+    if (state === "applied" && proposal.limits) setLimits(proposal.limits);
     return { ...put({ ...talk, proposal: { ...proposal, state } }), ...(state === "applied" && proposal.kind === "setUp" ? { setUpProjectId: proposal.projectId } : {}) };
   };
   return {
     capacity: async () => ({ ok: true, value: (resize.read(), fixtureCapacity(resize.kind(), now())) }),
     get: async (span) => {
       const state = resize.read();
-      return { ok: true, value: { ...fixtureEngine(resize.kind(), span, now()), resize: state } };
+      return { ok: true, value: { ...fixtureEngine(resize.kind(), span, now()), resize: state, limits: standing() } };
     },
     resize: async (memoryMb, confirmed) => resize.start(memoryMb, confirmed),
     resizeCancel: async (changeId) => resize.cancel(changeId),
+    setLimits: async (next) => ({ ok: true, value: setLimits(next) }),
     assistant: async () => ({ ok: true, value: talk }),
     send: async (text) => {
       if (talk.turn?.state === "working") return refuse("busy");

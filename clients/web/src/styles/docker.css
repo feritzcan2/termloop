@@ -31,13 +31,22 @@
 .docker-key > span { width: 1.1429rem; height: 2px; border: 0; background: var(--status-waiting); }
 .health-limit { stroke: var(--status-waiting); stroke-width: 1.5; }
 
-.need-row { display: grid; grid-template-columns: minmax(0, 14rem) 8rem minmax(0, 1fr) auto; align-items: baseline; gap: 0 1.1429rem; padding: .5714rem var(--page-gutter); font-size: var(--text-label); }
+/* What every job may use. */
+.docker .group-head > .button { margin-left: auto; }
+.docker-limits { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--space-4) 1.1429rem; margin: 0; padding: var(--space-4) var(--page-gutter); font-size: var(--text-label); }
+.docker-limits dt { color: var(--muted-foreground); }
+.docker-limits dd { margin: 0; font-variant-numeric: tabular-nums; }
+.docker-limits-form { max-width: none; padding: var(--space-4) var(--page-gutter); }
+.docker-limits-form > div:not(.access-actions) { display: grid; grid-template-columns: 13rem 7rem minmax(0, 1fr); align-items: center; gap: 0 .8571rem; }
+.docker-limits-form > :is(div, .access-error) + :is(div, .access-error) { margin-top: .5714rem; }
+.docker-limits-form > div > :is(label, .field-hint) { margin: 0; }
+
+.need-row { display: grid; grid-template-columns: minmax(0, 14rem) 8rem minmax(0, 1fr); align-items: baseline; gap: 0 1.1429rem; padding: .5714rem var(--page-gutter); font-size: var(--text-label); }
 .need-row h4 { font-size: inherit; font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .need-row h4 a, .used-title a { color: var(--foreground); }
-.need-size, .need-limit { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.need-basis, .need-limit { color: var(--muted-foreground); }
-.need-limit { font-size: var(--text-caption); text-align: right; }
-:is(.need-limit, .used-memory).low { color: var(--warning-text); }
+.need-size { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.need-basis { color: var(--muted-foreground); }
+:is(.need-size, .used-memory).low { color: var(--warning-text); }
 
 .used-row { display: grid; grid-template-columns: 1rem minmax(0, 1fr) 11.5rem 8.5rem 5.5rem; align-items: baseline; gap: .1429rem .8571rem; padding-block: .5714rem; font-size: var(--text-label); }
 .used-row > .status-icon { align-self: start; margin-top: .2143rem; }
@@ -75,6 +84,9 @@
   .docker-finding .docker-ask { display: inline-flex; }
 }
 @media (max-width: 820px) {
+  .docker-limits { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .docker-limits-form > div:not(.access-actions) { grid-template-columns: minmax(0, 1fr) 6rem; }
+  .docker-limits-form .field-hint { grid-column: 2; }
   .need-row { grid-template-columns: minmax(0, 1fr) auto; }
   .need-basis { grid-area: 2 / 1; font-size: var(--text-caption); }
   .need-size { text-align: right; }

@@ -1,9 +1,9 @@
-import type { ContainerCapacityDto, ContainerCapacityReasonDto, ContainerEngineGetResult, ContainerProposalDto, ContainerRunDto, ContainerRunLimitsDto, ContainerSizingDto, ContainerSizingReasonDto } from "@termloop/contract/current";
+import type { ContainerCapacityDto, ContainerCapacityReasonDto, ContainerEngineGetResult, ContainerProposalDto, ContainerRunDto, ContainerSizingDto, ContainerSizingReasonDto } from "@termloop/contract/current";
 import type { HealthSpan } from "../state/health.js";
-import { routeHref } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
 import { dockerDown, downTitle, DOWN_STEPS, WITHOUT_DOCKER } from "./docker-down.js";
+import { LIMITS } from "./docker-limits.js";
 import { formatAgo, formatDuration, formatElapsed } from "./duration.js";
 import { formatMemory, runHref, timeChart, type ChartedValue, type HealthChart } from "./health-model.js";
 import { outcomeOf } from "./run-model.js";
@@ -20,8 +20,8 @@ export function dockerWarning({ state, reasons, runtime }: ContainerCapacityDto)
   return gravest === "limitTooLow" ? "Memory limit too low" : gravest === "diskLow" ? "Docker's disk is nearly full" : "Docker is nearly full";
 }
 
-/** Whether more memory for the engine would end something. A Project's own
-    limit and the disk are not ended by it. */
+/** Whether more memory for the engine would end something. The limit of a
+    job and the disk are not ended by it. */
 const wantsMemory = ({ reasons }: ContainerCapacityDto) => reasons.some(({ code }) => code !== "limitTooLow" && code !== "diskLow");
 
 const WORDS = ["no", "one", "two", "three", "four", "five", "six", "seven", "eight"];
@@ -42,9 +42,7 @@ function projectNames(ids: readonly string[], snapshot: TeamsSnapshot): string {
   return listed(ids.length > 3 ? [...names, `${ids.length - 2} others`] : names);
 }
 
-const environmentHref = (projectId: string) => routeHref({ view: "projectSettings", projectId, section: "runEnvironment" });
-
-export type DockerReason = Readonly<{ text: string; /** Where an admin ends it, when it is not the engine's memory. */ fix: Readonly<{ label: string; href: string }> | null }>;
+export type DockerReason = Readonly<{ text: string; /** The limits of every job end it, not the engine's memory. */ byLimits: boolean }>;
 
 /** What the server keeps free for the engine itself. */
 const ENGINE_RESERVE_MB = 512;
@@ -53,7 +51,7 @@ function reasonView(reason: ContainerCapacityReasonDto, sizing: ContainerSizingD
   const { code, projectIds, count = 0, neededMb, limitMb, waitedMs, waitingNow } = reason;
   const of = projectIds.length ? ` of ${projectNames(projectIds, snapshot)}` : "";
   const last = reason.lastAtEpochMs === undefined ? "" : `, last ${formatAgo(reason.lastAtEpochMs, now)}`;
-  const said = (text: string, fix: DockerReason["fix"] = null): DockerReason => ({ text, fix });
+  const said = (text: string, byLimits = false): DockerReason => ({ text, byLimits });
   switch (code) {
     case "killedForMemory": return said(`Docker ran out of memory in ${runs(count)}${of}${last}.`);
     case "waitedForMemory": return said(`${count ? `Commands in ${runs(count)}${of} waited for memory${waitedMs ? `, ${formatDuration(0, waitedMs)} in all` : ""}${last}.` : ""}${waitingNow ? ` ${waitingNow === 1 ? "A command waits" : `Commands of ${waitingNow} runs wait`} for memory now.` : ""}`.trim());
@@ -64,11 +62,8 @@ function reasonView(reason: ContainerCapacityReasonDto, sizing: ContainerSizingD
     }
     case "limitTooLow": {
       const { killedCount: killed } = reason;
-      const met = killed ? `${runs(killed)} ${killed === 1 ? "was stopped at its" : "were stopped at their"} limit` : count ? `${runs(count)} reached ${count === 1 ? "its" : "their"} limit` : "runs reach their limit";
-      return said(
-        `The memory per run${of} is too low: ${met}${limitMb === undefined ? "" : ` of ${formatMemory(limitMb)}`}${last}.${neededMb === undefined ? "" : ` It should be about ${formatMemory(neededMb)}.`}`,
-        projectIds[0] === undefined ? null : { label: "Change the limit", href: environmentHref(projectIds[0]) },
-      );
+      const met = killed ? `${runs(killed)}${of} ${killed === 1 ? "was stopped at its" : "were stopped at their"} limit` : count ? `${runs(count)}${of} reached ${count === 1 ? "its" : "their"} limit` : `runs${of} reach their limit`;
+      return said(`The memory per job is too low: ${met}${limitMb === undefined ? "" : ` of ${formatMemory(limitMb)}`}${last}.${neededMb === undefined ? "" : ` It should be about ${formatMemory(neededMb)}.`}`, true);
     }
     case "diskLow": return said(`Docker has ${reason.freeDiskMb === undefined ? "little disk space" : `${formatMemory(reason.freeDiskMb)} of disk space`} left. Remove images nobody uses, or raise its disk limit.`);
     default: return said(`${cleanLine(code, 60)}${of}${last}.`);
@@ -117,14 +112,14 @@ export function dockerFinding(capacity: ContainerCapacityDto, snapshot: TeamsSna
   const { state, reasons, sizing } = capacity;
   const down = dockerDown(capacity.runtime);
   // Its size is no question before it runs.
-  if (down) return { headline: { text: `${downTitle(down)}.`, fix: null }, others: [{ text: WITHOUT_DOCKER, fix: null }], advice: null, steps: DOWN_STEPS[down].steps, aside: DOWN_STEPS[down].otherwise };
+  if (down) return { headline: { text: `${downTitle(down)}.`, byLimits: false }, others: [{ text: WITHOUT_DOCKER, byLimits: false }], advice: null, steps: DOWN_STEPS[down].steps, aside: DOWN_STEPS[down].otherwise };
   const [first, ...others] = reasons.map((reason) => reasonView(reason, sizing, snapshot, now));
   const engine = sizing?.engineMemoryMb;
   const well = !sizing ? "No Project uses Docker yet."
     : engine === undefined || state === "unknown" ? "Docker did not say how much memory it has."
       : `Docker has ${formatMemory(engine)}. ${sizing.recommendedMb === undefined && sizing.runsThatFit ? `${capitalized(fitting(sizing.runsThatFit))}.` : `The heaviest command needs about ${formatMemory(sizing.perRunMb)}.`}`;
   const enlarge = !reasons.length || wantsMemory(capacity) ? sizing : undefined;
-  return { headline: first ?? { text: well, fix: null }, others, advice: enlarge ? sizeAdvice(enlarge, current) : null, steps: enlarge ? sizeSteps(enlarge) : [] };
+  return { headline: first ?? { text: well, byLimits: false }, others, advice: enlarge ? sizeAdvice(enlarge, current) : null, steps: enlarge ? sizeSteps(enlarge) : [] };
 }
 
 /** The advice on a Project's setup, in one sentence or two. */
@@ -175,13 +170,13 @@ export function sizingBasis({ basis, reasons }: ContainerSizingDto): string {
   return `Estimated${from.length ? ` from ${listed(from)}` : " from the repository"}`;
 }
 
-export type DockerProjectRow = Readonly<{ projectId: string; name: string; href: string; needs: string; basis: string; limit: string; /** Its limit is below what a run needs. */ low: boolean }>;
+export type DockerProjectRow = Readonly<{ projectId: string; name: string; needs: string; basis: string; /** Every job's limit is below that. */ low: boolean }>;
 
 /** Those that need the most first. */
 export function dockerProjects({ projects, capacity }: ContainerEngineGetResult, snapshot: TeamsSnapshot): readonly DockerProjectRow[] {
   const low = new Set(capacity.reasons.flatMap(({ code, projectIds }) => code === "limitTooLow" ? projectIds : []));
-  return [...projects].sort((left, right) => right.sizing.perRunMb - left.sizing.perRunMb).map(({ projectId, limitMb, sizing }) => ({
-    projectId, name: projectName(projectId, snapshot), href: environmentHref(projectId), needs: formatMemory(sizing.perRunMb), basis: sizingBasis(sizing), limit: `Limit ${formatMemory(limitMb)}`, low: low.has(projectId),
+  return [...projects].sort((left, right) => right.sizing.perRunMb - left.sizing.perRunMb).map(({ projectId, sizing }) => ({
+    projectId, name: projectName(projectId, snapshot), needs: formatMemory(sizing.perRunMb), basis: sizingBasis(sizing), low: low.has(projectId),
   }));
 }
 
@@ -237,14 +232,6 @@ export function dockerQuestions(capacity: ContainerCapacityDto | null): readonly
 
 export type ProposedNumber = Readonly<{ label: string; before: string | null; after: string }>;
 
-const seconds = (value: number) => formatDuration(0, value * 1_000);
-const NUMBERS: readonly Readonly<{ key: keyof ContainerRunLimitsDto; label: string; words: (value: number) => string }>[] = [
-  { key: "memoryMb", label: "Memory per run", words: formatMemory },
-  { key: "cpus", label: "CPUs", words: String },
-  { key: "commandTimeoutSeconds", label: "Time per command", words: seconds },
-  { key: "totalSeconds", label: "Time per run", words: seconds },
-  { key: "diskMb", label: "Disk per run", words: formatMemory },
-];
 
 export type DockerProposalView = Readonly<{
   title: string; numbers: readonly ProposedNumber[];
@@ -258,11 +245,11 @@ export function dockerProposal(proposal: ContainerProposalDto, snapshot: TeamsSn
     title, act: size === undefined ? "Apply" : `Set Docker to ${formatMemory(size)}`, does: stale ? "Docker changed since, so this can no longer be applied." : RESTARTS,
     numbers: size === undefined ? [] : [{ label: "Docker's memory", before: from === undefined ? null : formatMemory(from), after: formatMemory(size) }],
   };
-  const does = stale ? "Its run environment changed since, so this can no longer be applied."
+  const does = stale ? kind === "limits" ? "The limits or Docker changed since, so this can no longer be applied." : "Its run environment changed since, so this can no longer be applied."
     : kind === "setUp" ? "Opens the Project's settings, where you start it." : kind === "warmCache" ? "Fills the dependency cache again. Nothing starts until you apply it." : "Nothing changes until you apply it.";
   return {
-    title, act: kind === "setUp" ? "Go to the setup" : "Apply", does: `${projectName(proposal.projectId, snapshot)}. ${does}`,
-    numbers: NUMBERS.flatMap(({ key, label, words }) => limits[key] === undefined ? [] : [{ label, before: before[key] === undefined ? null : words(before[key]), after: words(limits[key]) }]),
+    title, act: kind === "setUp" ? "Go to the setup" : "Apply", does: `${kind === "limits" ? "For every Project's jobs" : projectName(proposal.projectId, snapshot)}. ${does}`,
+    numbers: LIMITS.flatMap(({ key, label, words }) => limits[key] === undefined ? [] : [{ label, before: before[key] === undefined ? null : words(before[key]), after: words(limits[key]) }]),
   };
 }
 

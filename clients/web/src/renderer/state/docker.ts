@@ -1,4 +1,4 @@
-import type { ContainerAssistantDto, ContainerAssistantRefusal, ContainerCapacityDto, ContainerEngineGetResult, ContainerEngineOtherContainersDto, ContainerEngineResizeDto, ContainerEngineResizeRefusal } from "@termloop/contract/current";
+import type { ContainerAssistantDto, ContainerAssistantRefusal, ContainerCapacityDto, ContainerEngineGetResult, ContainerEngineLimitsDto, ContainerEngineOtherContainersDto, ContainerEngineResizeDto, ContainerEngineResizeRefusal, SharedRunLimitsDto } from "@termloop/contract/current";
 import type { HealthSpan } from "./health.js";
 import { warmRefusal } from "./run-environment.js";
 
@@ -18,7 +18,7 @@ export type ResizeAnswer = DockerResult<ContainerEngineResizeDto> & Asks;
 
 /** Whether the container engine is big enough, and the agent that explains
     it. All of it is for an admin; the daemon refuses it for anyone else.
-    Only `apply` and `resize` change anything. */
+    Only `apply`, `resize` and `setLimits` change anything. */
 export interface DockerPort {
   capacity(): Promise<DockerResult<ContainerCapacityDto>>;
   get(span: HealthSpan): Promise<DockerResult<ContainerEngineGetResult>>;
@@ -26,6 +26,8 @@ export interface DockerPort {
   resize(memoryMb: number, confirmed?: readonly string[]): Promise<ResizeAnswer>;
   /** Works until Docker is being stopped. */
   resizeCancel(changeId: string): Promise<ResizeAnswer>;
+  /** What every job may use from now on. */
+  setLimits(limits: SharedRunLimitsDto): Promise<DockerResult<ContainerEngineLimitsDto>>;
   assistant(): Promise<DockerResult<ContainerAssistantDto>>;
   send(text: string): Promise<DockerAnswer>;
   cancel(turnId: string): Promise<DockerAnswer>;
