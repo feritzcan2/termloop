@@ -123,6 +123,10 @@ pub use workflow_assistant::{
     WorkflowProposal, WorkflowProposalBase, WorkflowProposalState, valid_workflow_assistant_text,
 };
 
+mod agent_docker;
+pub use agent_docker::{
+    AGENT_DOCKER_FILE_MAX_BYTES, AgentDocker, AgentDockerNeed, AgentDockerNeedKind, AgentDockerRule,
+};
 mod environment_automation;
 pub use environment_automation::{
     AgentEnvironmentSetup, ENVIRONMENT_ATTEMPTS_MAX, ENVIRONMENT_REASON_MAX_BYTES,

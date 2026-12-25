@@ -23,9 +23,33 @@ pub struct PullRequestFacts {
     pub draft: bool,
     /// Empty too when this reader may not see them.
     pub labels: Vec<String>,
+    /// Its branch is one of the repository itself, and not of a fork.
+    pub is_of_the_repository: bool,
+    /// The repository itself vouches for its author.
+    pub author_is_trusted: bool,
+    pub head_oid: Option<String>,
 }
 
 impl GitHubClient {
+    /// Whether only people the repository lets in can read it. `None` when
+    /// GitHub does not say. Blocking; never call under the core lock.
+    pub fn repository_is_private(
+        &self,
+        repository: &GitHubRepository,
+        timeout: Duration,
+    ) -> Option<bool> {
+        let body = privacy_body(repository)?;
+        let (client, timeout) = self
+            .acting_on(repository, AppAccess::PullRequestRead, timeout)
+            .ok()?;
+        client.check_suppression().ok()?;
+        client.ensure_discovered(timeout).ok()?;
+        let outcome = client
+            .run_graphql_for_owner(&repository.owner, timeout, body)
+            .ok()?;
+        parse_privacy(&outcome.stdout)
+    }
+
     /// Whether the server's own `gh` login is who reads `repository`. False
     /// where its App or a stored token does, and while that is unknown.
     /// Blocking; never call under the core lock.
@@ -54,7 +78,7 @@ impl GitHubClient {
         }
         // `gh` exits non-zero when any field errors, but still prints what it
         // got, which is enough when only the labels are closed to this reader.
-        let result = parse_facts(&outcome.stdout).or_else(|failure| {
+        let result = parse_facts(repository, &outcome.stdout).or_else(|failure| {
             classify_termination(&outcome.termination, &outcome.stderr).and(Err(failure))
         });
         if let Err(failure) = &result {
@@ -64,12 +88,30 @@ impl GitHubClient {
     }
 }
 
+fn privacy_body(repository: &GitHubRepository) -> Option<Vec<u8>> {
+    if !valid_repository(repository) {
+        return None;
+    }
+    serde_json::to_vec(&json!({
+        "query": "query TermLoopRepositoryPrivacy($owner:String!,$name:String!){repository(owner:$owner,name:$name){isPrivate}}",
+        "variables": { "owner": repository.owner, "name": repository.name },
+    }))
+    .ok()
+}
+
+fn parse_privacy(bytes: &[u8]) -> Option<bool> {
+    serde_json::from_slice::<Value>(bytes)
+        .ok()?
+        .pointer("/data/repository/isPrivate")?
+        .as_bool()
+}
+
 fn facts_body(repository: &GitHubRepository, number: u64) -> Result<Vec<u8>, ProviderFailure> {
     if !valid_repository(repository) || number == 0 || number > i32::MAX as u64 {
         return Err(ProviderFailure::ProviderFailure);
     }
     let query = format!(
-        "query TermLoopPullRequestFacts($owner:String!,$name:String!,$number:Int!){{repository(owner:$owner,name:$name){{pullRequest(number:$number){{title body isDraft baseRefName baseRefOid headRefName author{{login}} labels(first:{LABELS_MAX}){{nodes{{name}}}}}}}}}}"
+        "query TermLoopPullRequestFacts($owner:String!,$name:String!,$number:Int!){{repository(owner:$owner,name:$name){{pullRequest(number:$number){{title body isDraft baseRefName baseRefOid headRefName headRefOid isCrossRepository headRepository{{nameWithOwner}} authorAssociation author{{login}} labels(first:{LABELS_MAX}){{nodes{{name}}}}}}}}}}"
     );
     serde_json::to_vec(&json!({
         "query": query,
@@ -82,7 +124,10 @@ fn facts_body(repository: &GitHubRepository, number: u64) -> Result<Vec<u8>, Pro
     .map_err(|_| ProviderFailure::ProviderFailure)
 }
 
-fn parse_facts(bytes: &[u8]) -> Result<PullRequestFacts, ProviderFailure> {
+fn parse_facts(
+    repository: &GitHubRepository,
+    bytes: &[u8],
+) -> Result<PullRequestFacts, ProviderFailure> {
     let malformed = ProviderFailure::MalformedResponse;
     let root: Value = serde_json::from_slice(bytes).map_err(|_| malformed)?;
     let Some(node) = root
@@ -113,6 +158,16 @@ fn parse_facts(bytes: &[u8]) -> Result<PullRequestFacts, ProviderFailure> {
             .flatten()
             .filter_map(|label| label["name"].as_str().map(str::to_owned))
             .collect(),
+        // Whatever is not said is not trusted.
+        is_of_the_repository: node["isCrossRepository"] == false
+            && node["headRepository"]["nameWithOwner"]
+                .as_str()
+                .and_then(GitHubRepository::from_slug)
+                .is_some_and(|head| head.same_as(repository)),
+        author_is_trusted: node["authorAssociation"]
+            .as_str()
+            .is_some_and(|said| PullRequestAuthorAssociation::parse(said).is_trusted()),
+        head_oid: text("headRefOid"),
     })
 }
 
@@ -125,20 +180,72 @@ mod tests {
             "title": "Fix login", "body": "Why and how", "isDraft": true,
             "baseRefName": "main", "baseRefOid": "a".repeat(40), "headRefName": "feature/login",
             "author": {"login": "writer"}, "labels": {"nodes": [{"name": "bug"}]},
+            "headRefOid": "b".repeat(40), "isCrossRepository": false,
+            "headRepository": {"nameWithOwner": "Acme/widgets"}, "authorAssociation": "MEMBER",
         }}}});
         change(&mut root);
         serde_json::to_vec(&root).unwrap()
     }
 
+    fn read(bytes: &[u8]) -> Result<PullRequestFacts, ProviderFailure> {
+        parse_facts(&GitHubRepository::from_slug("acme/widgets").unwrap(), bytes)
+    }
+
+    #[test]
+    fn who_it_comes_from_is_trusted_only_when_github_says_so() {
+        let from = |change: fn(&mut Value)| {
+            let facts = read(&answer(|root| {
+                change(&mut root["data"]["repository"]["pullRequest"]);
+            }))
+            .unwrap();
+            (facts.is_of_the_repository, facts.author_is_trusted)
+        };
+        assert_eq!(from(|_| {}), (true, true));
+        assert_eq!(
+            from(|node| node["isCrossRepository"] = json!(true)),
+            (false, true)
+        );
+        assert_eq!(
+            from(|node| node["headRepository"] = Value::Null),
+            (false, true)
+        );
+        assert_eq!(
+            from(|node| node["authorAssociation"] = json!("CONTRIBUTOR")),
+            (true, false)
+        );
+        assert_eq!(
+            from(|node| {
+                node["isCrossRepository"] = Value::Null;
+                node["authorAssociation"] = Value::Null;
+            }),
+            (false, false)
+        );
+    }
+
+    #[test]
+    fn a_repository_is_private_only_when_github_says_so() {
+        let says = |text: &str| parse_privacy(text.as_bytes());
+        assert_eq!(
+            says(r#"{"data":{"repository":{"isPrivate":true}}}"#),
+            Some(true)
+        );
+        assert_eq!(
+            says(r#"{"data":{"repository":{"isPrivate":false}}}"#),
+            Some(false)
+        );
+        assert_eq!(says(r#"{"data":{"repository":null}}"#), None);
+        assert_eq!(says("{"), None);
+    }
+
     #[test]
     fn a_pull_request_is_read_with_or_without_its_optional_parts() {
-        let read = parse_facts(&answer(|_| {})).unwrap();
-        assert_eq!(read.description, "Why and how");
-        assert_eq!(read.author.as_deref(), Some("writer"));
-        assert_eq!(read.labels, ["bug"]);
-        assert!(read.draft);
+        let facts = read(&answer(|_| {})).unwrap();
+        assert_eq!(facts.description, "Why and how");
+        assert_eq!(facts.author.as_deref(), Some("writer"));
+        assert_eq!(facts.labels, ["bug"]);
+        assert!(facts.draft);
         // A deleted account, no text, and labels this reader may not see.
-        let read = parse_facts(&answer(|root| {
+        let facts = read(&answer(|root| {
             let node = &mut root["data"]["repository"]["pullRequest"];
             node["author"] = Value::Null;
             node["body"] = json!("");
@@ -148,14 +255,14 @@ mod tests {
             }]);
         }))
         .unwrap();
-        assert_eq!((read.author, read.description), (None, String::new()));
-        assert!(read.labels.is_empty());
+        assert_eq!((facts.author, facts.description), (None, String::new()));
+        assert!(facts.labels.is_empty());
     }
 
     #[test]
     fn a_repository_this_reader_cannot_see_pauses_no_other_read() {
         let refused = |kind: &str| {
-            parse_facts(&answer(|root| {
+            read(&answer(|root| {
                 root["data"]["repository"] = Value::Null;
                 root["errors"] = json!([{"type": kind, "path": ["repository"]}]);
             }))
@@ -163,7 +270,7 @@ mod tests {
         assert_eq!(refused("NOT_FOUND"), Err(ProviderFailure::ProviderFailure));
         assert_eq!(refused("FORBIDDEN"), Err(ProviderFailure::ProviderFailure));
         assert_eq!(refused("RATE_LIMITED"), Err(ProviderFailure::RateLimited));
-        assert_eq!(parse_facts(b"{"), Err(ProviderFailure::MalformedResponse));
+        assert_eq!(read(b"{"), Err(ProviderFailure::MalformedResponse));
     }
 
     #[test]

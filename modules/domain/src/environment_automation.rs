@@ -58,7 +58,7 @@ pub struct EnvironmentVariable {
 }
 
 /// What TermLoop decides in a container.
-const RESERVED_VARIABLES: [&str; 7] = [
+const RESERVED_VARIABLES: [&str; 8] = [
     "PATH",
     "HOME",
     "CI",
@@ -66,6 +66,7 @@ const RESERVED_VARIABLES: [&str; 7] = [
     "YARN_HTTP_PROXY",
     "YARN_HTTPS_PROXY",
     "LD_PRELOAD",
+    "DOCKER_HOST",
 ];
 
 impl AgentEnvironmentSetup {
@@ -166,6 +167,9 @@ pub struct EnvironmentAutomation {
     /// before another one is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_setup: Option<AgentEnvironmentSetup>,
+    /// Whether its jobs get a Docker of their own.
+    #[serde(default, skip_serializing_if = "crate::AgentDocker::is_default")]
+    pub docker: crate::AgentDocker,
 }
 
 fn is_zero(count: &u32) -> bool {
@@ -206,6 +210,7 @@ impl EnvironmentAutomation {
                 .agent_setup
                 .as_ref()
                 .is_none_or(|setup| setup.problem().is_none())
+            && self.docker.is_valid()
     }
 }
 
