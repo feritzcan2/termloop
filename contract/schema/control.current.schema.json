@@ -3585,7 +3585,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 57,
+          "maxItems": 59,
           "uniqueItems": true
         }
       }

@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:1ed7dec3d1fe3a5d437652dde1d8b0ff830034972b0236a9f0d8b00d985bdc24";
+    "sha256:5b604cc104201659bda7439abf187ba892440af242ad5cd69d34607acb2e1ca4";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -17435,7 +17435,7 @@ fn validate_mcp_tool_settings_result(value: &Value) -> bool {
         }) && object.get("tools").is_some_and(|field| {
             field.as_array().is_some_and(|items| {
                 items.len() >= 41
-                    && items.len() <= 57
+                    && items.len() <= 59
                     && json_array_unique(items)
                     && items
                         .iter()
