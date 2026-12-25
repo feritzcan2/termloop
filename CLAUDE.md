@@ -1,8 +1,17 @@
-# TermLoop agent rules
+# Monorepo agent rules
 
-TermLoop is a cross-platform, terminal-first app. A Rust daemon owns PTYs and
-durable state; a generated protocol serves the Electron desktop, CLI, mobile,
-and Companion clients.
+## Choose the product before editing
+
+Start from the repository root. Read the product guide for the requested
+behavior, even when the implementation lives in a shared module.
+
+- TermLoop (desktop, mobile, terminal and headless use) — `products/termloop/AGENTS.md`
+- TermLoop Teams (web dashboard, automated agent work and Teams deployment) — `products/teams/AGENTS.md`
+
+Read both guides for changes affecting both products or when the scope is
+unclear. For repository-wide tooling, follow the shared rules below.
+Product guides supplement the nearest local instructions. Run commands from
+the repository root unless a local guide says otherwise.
 
 ## Essentials
 
