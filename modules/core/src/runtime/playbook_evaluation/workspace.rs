@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use termloop_observability::ContainerRunKind;
 
 mod command_record;
 pub(crate) mod engine_places;
@@ -334,8 +335,8 @@ pub(super) struct Lease {
     pub(super) session_id: Option<String>,
     /// The run environment the step's agent needed when it was leased.
     run: Option<ProjectRunEnvironment>,
-    /// A setup, and no mere warm-up.
-    is_set_up: bool,
+    /// What it is listed as.
+    kind: ContainerRunKind,
     /// How a warm-up or setup ended, with the end of what failed.
     ended_as: Option<(String, Option<String>)>,
     /// The cache volume the run reads or fills, which stays until then.
@@ -357,7 +358,7 @@ impl Lease {
         commit: EvaluationCommit,
         environment: ProjectRunEnvironment,
         cache: String,
-        is_set_up: bool,
+        kind: ContainerRunKind,
     ) -> Self {
         Self {
             project_id,
@@ -366,7 +367,7 @@ impl Lease {
             prepared: None,
             session_id: None,
             run: Some(environment),
-            is_set_up,
+            kind,
             ended_as: None,
             cache: Some(cache),
             container: None,
@@ -418,6 +419,10 @@ impl EvaluationWorkspacePool {
     /// work.
     pub(super) fn background_slot(&self) -> Option<usize> {
         self.leases.is_empty().then_some(BACKGROUND_SLOT)
+    }
+
+    pub(crate) fn is_background_slot(slot: usize) -> bool {
+        slot == BACKGROUND_SLOT
     }
 
     /// Every place for a container is taken: by runs, setups, and cache
@@ -735,7 +740,7 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: run.as_ref().map(|run| run.environment.clone()),
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: run
                     .as_ref()

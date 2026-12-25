@@ -12,6 +12,7 @@ use termloop_domain::{
     ProvedCommands, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunEnvironmentSource,
     RunNetwork,
 };
+use termloop_observability::ContainerRunKind;
 use termloop_platform::Cancellation;
 
 use super::agent::{AGENT_TIME, Judged, Next, SetupAgent, Workbench, environment_of, plan_of};
@@ -600,6 +601,7 @@ impl EnvironmentSetupPlan {
                     commands,
                 },
                 packages: None,
+                builds: None,
             });
         }
 
@@ -774,7 +776,7 @@ impl CoreRuntime {
                 commit.clone(),
                 proposal.environment.for_warm_up(),
                 volume.clone(),
-                true,
+                ContainerRunKind::SetUp,
             ),
         );
         pool.set_up = Some(RunningSetup {

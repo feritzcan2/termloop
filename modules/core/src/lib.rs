@@ -93,6 +93,7 @@ pub use runtime::playbook_evaluation::environment_setup::set_up::{
 pub use runtime::playbook_evaluation::environment_setup::{
     DetectedEnvironment, EnvironmentDetection,
 };
+pub use runtime::playbook_evaluation::kept_builds::{KeptBuildEnd, KeptBuildPlan};
 pub use runtime::playbook_evaluation::run_commands::EndedRunContainer;
 pub use runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
 pub use runtime::playbook_evaluation::workspace::{

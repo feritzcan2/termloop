@@ -182,10 +182,10 @@ function resultOf({ kind, outcome, finishedAtEpochMs }: ContainerRunDto): Readon
   if (finishedAtEpochMs === undefined) return { label: "Running", tone: "evaluating" };
   if (outcome === undefined) return { label: "Not known", tone: "notRecorded" };
   if (kind === "run") return outcomeOf(outcome);
-  return { label: (kind === "setUp" ? SET_UPS : WARM_UPS)[outcome] ?? "Did not finish", tone: outcome === "succeeded" ? "passed" : outcome === "cancelled" || outcome === "interrupted" || outcome === "configurationChanged" ? "notRecorded" : "blocked" };
+  return { label: (kind === "cacheWarmUp" ? WARM_UPS : SET_UPS)[outcome] ?? "Did not finish", tone: outcome === "succeeded" ? "passed" : outcome === "cancelled" || outcome === "interrupted" || outcome === "configurationChanged" ? "notRecorded" : "blocked" };
 }
 
-const KINDS: Readonly<Record<string, string>> = { cacheWarmUp: "Filling the dependency cache", setUp: "Preparing the Project" };
+const KINDS: Readonly<Record<string, string>> = { cacheWarmUp: "Filling the dependency cache", setUp: "Preparing the Project", branchBuild: "Building the branch for later runs" };
 
 /** Whole minutes from the first on. */
 const shortly = (ms: number) => (ms < 60_000 ? formatDuration : formatElapsed)(0, ms);

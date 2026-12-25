@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{RUN_SETUP_COMMAND_MAX_BYTES, RUN_SETUP_COMMANDS_MAX, RunPackages};
+use crate::{KeptBuilds, RUN_SETUP_COMMAND_MAX_BYTES, RUN_SETUP_COMMANDS_MAX, RunPackages};
 
 /// What the commands of one warm-up may leave as output, all together. More
 /// than the daemon keeps, since it says how much it left out.
@@ -21,6 +21,9 @@ pub struct ProjectRunCache {
     /// Packages that runs needed beside those of the warm-up.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub packages: Option<RunPackages>,
+    /// What runs can begin from instead of building everything.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub builds: Option<KeptBuilds>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -85,18 +88,12 @@ pub enum RunCacheCommandOutcome {
 
 impl ProjectRunCache {
     pub fn is_valid(&self) -> bool {
-        let named = |value: &str| {
-            !value.is_empty()
-                && value.len() <= NAME_MAX_BYTES
-                && !value.chars().any(char::is_control)
-        };
         let commands = &self.last_warm_up.commands;
         named(&self.project_id)
             && named(&self.last_warm_up.branch)
             && self.last_warm_up.commit.as_deref().is_none_or(named)
-            && self.current.as_ref().is_none_or(|current| {
-                named(&current.branch) && named(&current.commit) && valid_volume(&current.volume)
-            })
+            && self.current.as_ref().is_none_or(RunCacheVolume::is_valid)
+            && self.builds.as_ref().is_none_or(KeptBuilds::is_valid)
             && self.packages.as_ref().is_none_or(RunPackages::is_valid)
             && commands.len() <= RUN_SETUP_COMMANDS_MAX
             && commands
@@ -107,6 +104,16 @@ impl ProjectRunCache {
                 .map(|command| command.output.len())
                 .sum::<usize>()
                 <= RUN_CACHE_OUTPUT_MAX_BYTES
+    }
+}
+
+fn named(value: &str) -> bool {
+    !value.is_empty() && value.len() <= NAME_MAX_BYTES && !value.chars().any(char::is_control)
+}
+
+impl RunCacheVolume {
+    pub(crate) fn is_valid(&self) -> bool {
+        named(&self.branch) && named(&self.commit) && valid_volume(&self.volume)
     }
 }
 
@@ -147,6 +154,7 @@ mod tests {
                 }],
             },
             packages: None,
+            builds: None,
         };
         assert!(record("termloop-run-1-cache", RUN_CACHE_OUTPUT_MAX_BYTES).is_valid());
         assert!(!record("termloop-run-1-cache", RUN_CACHE_OUTPUT_MAX_BYTES + 1).is_valid());

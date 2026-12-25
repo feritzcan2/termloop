@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:1abf63f6945b1f7227deadd3fed93bfe0b103b31e678ff42dfd8b84517a77fb7";
+    "sha256:db3d790ee6c4e62c6db24f2ebcf1432db36d1db1cf4345ea7433c4665ae47c62";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -2489,6 +2489,8 @@ pub enum ContainerRunKind {
     CacheWarmUp,
     #[serde(rename = "setUp")]
     SetUp,
+    #[serde(rename = "branchBuild")]
+    BranchBuild,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -20492,7 +20494,7 @@ fn validate_container_engine_project_dto(value: &Value) -> bool {
 fn validate_container_run_kind(value: &Value) -> bool {
     value
         .as_str()
-        .is_some_and(|text| ["run", "cacheWarmUp", "setUp"].contains(&text))
+        .is_some_and(|text| ["run", "cacheWarmUp", "setUp", "branchBuild"].contains(&text))
 }
 
 #[allow(

@@ -195,6 +195,12 @@ pub struct BuiltTree {
 }
 
 impl ContainerRuntime {
+    /// Whether runs could use a tree, as far as that is known.
+    pub fn can_use_trees(&self) -> bool {
+        self.program == ContainerProgram::Docker
+            && *lock(&self.layer_support) != LayerSupport::Refused
+    }
+
     /// A name for a new tree volume, which nothing holds yet.
     pub fn tree_volume_name(&self) -> String {
         format!(
@@ -269,10 +275,12 @@ impl ContainerRuntime {
         ))
     }
 
-    /// The tree volumes of this server, of whatever Project. `None` when the
-    /// engine does not say. Blocking.
-    pub fn tree_volumes(&self) -> Option<Vec<String>> {
-        self.lasting_volumes(LABEL_TREE)
+    /// The cache and tree volumes of this server, of whatever Project. `None`
+    /// when the engine does not say. Blocking.
+    pub fn kept_volumes(&self) -> Option<Vec<String>> {
+        let mut volumes = self.cache_volumes()?;
+        volumes.extend(self.lasting_volumes(LABEL_TREE)?);
+        Some(volumes)
     }
 
     /// Whether the run can begin from the tree. One that is gone, or that was
@@ -286,10 +294,9 @@ impl ContainerRuntime {
         let KeptTree::ReadOnly(tree) = &request.tree else {
             return None;
         };
-        let can = self.program == ContainerProgram::Docker
+        let can = self.can_use_trees()
             && !request.makes_image
-            && request.environment.effective_workspace_storage() == RunWorkspaceStorage::Disk
-            && *lock(&self.layer_support) != LayerSupport::Refused;
+            && request.environment.effective_workspace_storage() == RunWorkspaceStorage::Disk;
         if !can {
             return None;
         }

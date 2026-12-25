@@ -607,6 +607,8 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
     // A minute and a bit before the end only that bit is left; after it the
     // agent is told to report.
     let ending = |left: Duration| RunContainer {
+        is_background: false,
+        is_a_run: true,
         asked_docker: OwnDocker::Off,
         docker: None,
         commands_max: RUN_COMMANDS_MAX,

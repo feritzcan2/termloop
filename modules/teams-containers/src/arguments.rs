@@ -116,7 +116,7 @@ pub(super) fn labels(server_id: &str, request: &RunContainerRequest) -> [String;
 /// What every container that holds a run's image is denied and limited to.
 fn confinement(request: &RunContainerRequest) -> Vec<String> {
     let memory = format!("{}m", request.environment.memory_mb);
-    vec![
+    let mut arguments = vec![
         "--cap-drop=ALL".into(),
         "--security-opt=no-new-privileges".into(),
         "--pids-limit".into(),
@@ -131,7 +131,14 @@ fn confinement(request: &RunContainerRequest) -> Vec<String> {
         // else that people have there.
         "--oom-score-adj=500".into(),
         "--read-only".into(),
-    ]
+    ];
+    if request.is_background() {
+        // Runs go before it: it is the first to be killed, and gets little of
+        // a processor that somebody else wants.
+        arguments.retain(|argument| argument != "--oom-score-adj=500");
+        arguments.extend(["--oom-score-adj=1000".into(), "--cpu-shares=64".into()]);
+    }
+    arguments
 }
 
 /// The same for a container in which programs are installed: its own files can

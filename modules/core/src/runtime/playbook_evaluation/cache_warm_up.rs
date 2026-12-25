@@ -16,6 +16,7 @@ use termloop_domain::{
     RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunPackage,
 };
 use termloop_invocation::{PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome};
+use termloop_observability::ContainerRunKind;
 use termloop_platform::Cancellation;
 
 use super::run_commands::EndedRunContainer;
@@ -46,6 +47,8 @@ const ALREADY_WARMING: &str = "alreadyWarming";
 pub(crate) struct RunCaches {
     /// The warm-ups under way, by Project.
     pub(super) warming: HashMap<String, Warming>,
+    /// The volume of the kept build under way.
+    pub(super) building: Option<String>,
     /// The volumes needed when the engine's were last compared. `None` before
     /// that, as after a restart: an earlier daemon may have left some.
     needed: Option<BTreeSet<String>>,
@@ -295,7 +298,7 @@ impl CoreRuntime {
                 commit.clone(),
                 environment.clone(),
                 volume.clone(),
-                false,
+                ContainerRunKind::CacheWarmUp,
             ),
         );
         pool.caches.warming.insert(
@@ -397,6 +400,9 @@ impl CoreRuntime {
             // What did not come this time is not in there.
             packages.kept = end.packages;
         }
+        let builds = self
+            .saved_run_cache(project_id)
+            .and_then(|saved| saved.builds.clone());
         self.store
             .record_project_run_cache(
                 &self.write_authority,
@@ -412,6 +418,7 @@ impl CoreRuntime {
                         commands: end.commands,
                     },
                     packages,
+                    builds,
                 },
             )
             .map_err(crate::store_error)?;
@@ -520,7 +527,13 @@ impl CoreRuntime {
         self.store
             .project_run_caches()
             .iter()
-            .filter_map(|cache| Some(cache.current.as_ref()?.volume.clone()))
+            .flat_map(|cache| {
+                let kept = cache.builds.as_ref().and_then(|kept| kept.current.as_ref());
+                let volumes = [cache.current.as_ref(), kept.map(|kept| &kept.place)];
+                volumes.into_iter().flatten()
+            })
+            .map(|place| place.volume.clone())
+            .chain(pool.caches.building.clone())
             .chain(pool.leases.values().filter_map(|lease| lease.cache.clone()))
             .chain(
                 pool.caches

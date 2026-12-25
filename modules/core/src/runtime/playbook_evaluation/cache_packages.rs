@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use termloop_domain::{ProjectRunCache, RunCacheVolume, RunNetwork, RunPackage};
+use termloop_observability::ContainerRunKind;
 use termloop_teams_containers::cache::RunCacheMount;
 use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::own_docker::OwnDocker;
@@ -22,11 +23,16 @@ use crate::{CoreError, CoreRuntime};
 /// A Project's cache is added to at most this often.
 pub(super) const FETCH_EVERY_MS: u64 = 60 * 60 * 1_000;
 
+/// Where the server works on a branch by itself.
+pub(super) struct BackgroundPlace {
+    pub(super) provider: Arc<dyn EvaluationWorkspaceProvider>,
+    pub(super) containers: Arc<ContainerRuntime>,
+    pub(super) request: EvaluationWorkspaceRequest,
+}
+
 /// One fetch to run outside the core lock.
 pub struct PackageFetchPlan {
-    provider: Arc<dyn EvaluationWorkspaceProvider>,
-    containers: Arc<ContainerRuntime>,
-    request: EvaluationWorkspaceRequest,
+    place: BackgroundPlace,
     environment: termloop_domain::ProjectRunEnvironment,
     from: RunCacheVolume,
     volume: String,
@@ -55,22 +61,22 @@ impl PackageFetchEnd {
 
 impl PackageFetchPlan {
     pub fn project_id(&self) -> &str {
-        &self.request.project_id
+        &self.place.request.project_id
     }
 
     pub fn run_id(&self) -> &str {
-        &self.request.run_id
+        &self.place.request.run_id
     }
 
     /// Blocking. Never call it under the core lock.
     pub fn run(self) -> PackageFetchEnd {
         // The branch says which package managers and lock files there are.
-        let Ok(workspace) = self.provider.prepare(&self.request) else {
+        let Ok(workspace) = self.place.provider.prepare(&self.place.request) else {
             return PackageFetchEnd::lost();
         };
-        let AddedPackages { fetched, leftover } = self.containers.add_packages(
+        let AddedPackages { fetched, leftover } = self.place.containers.add_packages(
             &RunContainerRequest {
-                run_id: self.request.run_id,
+                run_id: self.place.request.run_id,
                 environment: self.environment,
                 source: PathBuf::from(&workspace.directory),
                 git: None,
@@ -115,15 +121,45 @@ impl CoreRuntime {
             .map_err(crate::store_error)
     }
 
-    /// The next Project whose cache lacks something, while nothing else is at
-    /// work.
-    pub fn begin_package_fetch(&mut self, now: u64) -> Option<PackageFetchPlan> {
+    /// Where the server can work on a branch by itself. `None` while anything
+    /// else has a container.
+    pub(super) fn background_place(
+        &self,
+        project_id: &str,
+        run_prefix: &str,
+        branch: &str,
+    ) -> Option<BackgroundPlace> {
         let pool = &self.playbook_evaluation.workspaces;
         let slot = pool.background_slot()?;
-        let (containers, provider) = (pool.containers.clone()?, pool.provider.clone()?);
         if pool.set_up.is_some() || self.engine_is_restarting() {
             return None;
         }
+        Some(BackgroundPlace {
+            provider: pool.provider.clone()?,
+            containers: pool.containers.clone()?,
+            request: EvaluationWorkspaceRequest {
+                run_id: format!("{run_prefix}-{}", termloop_platform::generate_uuid_v4()),
+                project_id: project_id.to_owned(),
+                slot,
+                project_folder: self.project_folder(project_id).ok()?,
+                repository: None,
+                pull_request_number: None,
+                commit: EvaluationCommit::Landed {
+                    branch: branch.to_owned(),
+                    commit: None,
+                    change: None,
+                },
+                tracked_branches: self.tracked_branches(project_id),
+                merged_as: None,
+                target_branch: None,
+                known_bases: Vec::new(),
+            },
+        })
+    }
+
+    /// The next Project whose cache lacks something, while nothing else is at
+    /// work.
+    pub fn begin_package_fetch(&mut self, now: u64) -> Option<PackageFetchPlan> {
         let (project_id, from, packages) =
             self.store.project_run_caches().iter().find_map(|cache| {
                 let packages = cache.packages.as_ref()?;
@@ -143,37 +179,25 @@ impl CoreRuntime {
                     Some((cache.project_id.clone(), from, packages.wanted.clone()))
                 })?
             })?;
-        let project_folder = self
-            .store
-            .projects()
-            .iter()
-            .find(|project| project.id == project_id)
-            .map(|project| PathBuf::from(&project.folder_path))?;
+        let place = self.background_place(&project_id, "packages", &from.branch)?;
         let mut environment =
             self.with_run_limits(self.saved_run_environment(&project_id)?.for_warm_up());
         environment.setup_commands.clear();
-        let run_id = format!("packages-{}", termloop_platform::generate_uuid_v4());
-        let volume = containers.cache_volume_name();
-        let commit = EvaluationCommit::Landed {
-            branch: from.branch.clone(),
-            commit: None,
-            change: None,
-        };
-        let tracked_branches = self.tracked_branches(&project_id);
+        let volume = place.containers.cache_volume_name();
         let pool = &mut self.playbook_evaluation.workspaces;
         pool.leases.insert(
-            run_id.clone(),
+            place.request.run_id.clone(),
             Lease::for_warm_up(
                 project_id.clone(),
-                slot,
-                commit.clone(),
+                place.request.slot,
+                place.request.commit.clone(),
                 environment.clone(),
                 volume.clone(),
-                false,
+                ContainerRunKind::CacheWarmUp,
             ),
         );
         pool.caches.warming.insert(
-            project_id.clone(),
+            project_id,
             Warming {
                 volume: volume.clone(),
                 branch: from.branch.clone(),
@@ -182,21 +206,7 @@ impl CoreRuntime {
             },
         );
         Some(PackageFetchPlan {
-            provider,
-            containers,
-            request: EvaluationWorkspaceRequest {
-                run_id,
-                project_id,
-                slot,
-                project_folder,
-                repository: None,
-                pull_request_number: None,
-                commit,
-                tracked_branches,
-                merged_as: None,
-                target_branch: None,
-                known_bases: Vec::new(),
-            },
+            place,
             environment,
             from,
             volume,

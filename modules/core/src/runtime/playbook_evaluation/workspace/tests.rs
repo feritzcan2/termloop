@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
+use termloop_observability::ContainerRunKind;
 
 use super::*;
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
@@ -214,7 +215,7 @@ fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
                 prepared: None,
                 session_id: None,
                 run: None,
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: None,
                 container: None,
@@ -248,7 +249,7 @@ pub(crate) fn occupy_with_containers(
                 prepared: None,
                 session_id: None,
                 run: Some(environment.clone()),
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: None,
                 container: None,

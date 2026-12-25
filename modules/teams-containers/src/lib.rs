@@ -579,6 +579,8 @@ impl ContainerRuntime {
             environment: request.environment.clone(),
             allowed_mb: Mutex::new(request.environment.memory_mb),
             reads_cache: request.cache.is_for_reading(),
+            is_background: request.is_background(),
+            is_a_run: request.cache.filled().is_none() && request.tree.filled().is_none(),
             commands_max: if request.makes_image {
                 BUILDER_COMMANDS_MAX
             } else {
@@ -750,6 +752,12 @@ impl RunContainerRequest {
         self.makes_image || self.environment.network == RunNetwork::Internet
     }
 
+    /// What the server does by itself for the runs to come, which must not
+    /// stand in the way of any.
+    pub(crate) fn is_background(&self) -> bool {
+        self.tree.filled().is_some() || matches!(self.cache, RunCacheMount::Refill { .. })
+    }
+
     /// A run still judges and changes code when the engine cannot offer the
     /// internet as it must be. What fetches for others has to say so instead.
     fn does_without_the_internet(&self) -> bool {
@@ -836,6 +844,8 @@ struct RunState {
     commands: u32,
     /// How long its commands waited for memory, which costs it no time.
     waited: Duration,
+    /// How long its commands ran.
+    worked: Duration,
     waiting_since: Option<Instant>,
     /// The engine was asked whether anything in it was killed for memory.
     asked_if_killed: bool,
@@ -877,6 +887,10 @@ pub struct RunContainer {
     /// Its commands can be root there, see `run_command`.
     installs_programs: bool,
     reads_cache: bool,
+    /// See [`RunContainerRequest::is_background`].
+    is_background: bool,
+    /// Work of an agent, and none that is for the runs to come.
+    is_a_run: bool,
     commands_max: u32,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
@@ -930,6 +944,12 @@ impl RunContainer {
             proved: None,
             docker: self.docker_context(),
         }
+    }
+
+    /// How long the commands of a run took, those of its setup included.
+    /// `None` for one that fills a cache or a tree.
+    pub fn worked(&self) -> Option<Duration> {
+        self.is_a_run.then(|| lock(&self.state).worked)
     }
 
     /// Whether its workspace began with what a build left.
@@ -1151,6 +1171,7 @@ impl RunContainer {
             self.close_and_remove();
             return Err(self.refusal());
         };
+        lock(&self.state).worked += began.1.elapsed();
         let (output, left_out) =
             bounded_output(&answer.stdout, &answer.stdout_tail, bounds.output_max_bytes);
         let failed = answer.code.is_some_and(|code| code != 0);
@@ -1208,11 +1229,12 @@ impl RunContainer {
             container: &self.name,
             command,
             alone,
+            is_background: self.is_background,
         };
         let left = RUN_WAITS_MAX.saturating_sub(self.waited());
         let patience = Patience {
             lasts: COMMAND_WAIT_MAX.min(left),
-            gives_up,
+            gives_up: gives_up || self.is_background,
         };
         let entered = self.runtime.gate.enter(
             wanted,

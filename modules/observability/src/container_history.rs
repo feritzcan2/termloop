@@ -29,6 +29,8 @@ pub enum ContainerRunKind {
     Run,
     CacheWarmUp,
     SetUp,
+    /// The tracked branch, built for the runs to come.
+    BranchBuild,
 }
 
 /// Something that had a place for a container. What is not known is absent.

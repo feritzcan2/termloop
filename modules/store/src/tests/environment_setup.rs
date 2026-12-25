@@ -52,6 +52,7 @@ fn made(project_id: &str) -> (ProjectRunEnvironment, Option<ProjectRunCache>) {
                 commands: vec![],
             },
             packages: None,
+            builds: None,
         }),
     )
 }

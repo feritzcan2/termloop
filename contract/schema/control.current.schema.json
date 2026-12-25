@@ -5171,12 +5171,13 @@
     "containerRunKind": {
       "x-codegen": true,
       "x-codegen-name": "ContainerRunKind",
-      "description": "run: an agent's run. cacheWarmUp and setUp belong to the Project. More values may follow.",
+      "description": "run: an agent's run. cacheWarmUp, setUp and branchBuild belong to the Project. More values may follow.",
       "type": "string",
       "enum": [
         "run",
         "cacheWarmUp",
-        "setUp"
+        "setUp",
+        "branchBuild"
       ]
     },
     "containerRunDto": {

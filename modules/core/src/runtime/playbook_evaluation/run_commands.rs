@@ -268,6 +268,7 @@ impl CoreRuntime {
             let project_id = ended.container.environment().project_id.clone();
             let missing = ended.missing.into_inner().unwrap_or_default();
             self.note_missing_packages(&project_id, missing);
+            self.note_wanted_build(&project_id, &ended.container);
             self.end_evaluation_workspace_lease(&ended.run_id);
         } else {
             self.playbook_evaluation

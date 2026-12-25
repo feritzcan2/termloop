@@ -293,7 +293,7 @@ impl CoreRuntime {
         told
     }
 
-    pub(super) fn keep_proved_commands(
+    pub(in crate::runtime::playbook_evaluation) fn keep_proved_commands(
         &mut self,
         project_id: &str,
         proved: Option<ProvedCommands>,

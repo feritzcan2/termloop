@@ -203,7 +203,7 @@ impl ContainerRuntime {
         self.listed(&["volume", "ls", "--quiet"], &server_id, label)
     }
 
-    /// Removes one of [`Self::cache_volumes`] or [`Self::tree_volumes`]. Blocking. False when it may
+    /// Removes one of [`Self::kept_volumes`]. Blocking. False when it may
     /// still exist, as while a container uses it.
     pub fn remove_cache_volume(&self, volume: &str) -> bool {
         self.is_own_name(volume) && self.remove_volume(volume)

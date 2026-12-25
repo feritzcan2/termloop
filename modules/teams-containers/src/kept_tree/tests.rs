@@ -353,6 +353,12 @@ fn a_build_that_worked_is_kept_and_outlives_its_container() {
             .any(|part| part.starts_with("dev.termloop.run="))
     );
     let at = |script: &str| calls.iter().position(|call| has(call, script)).unwrap();
+    // It gives way to every run.
+    let created = calls
+        .iter()
+        .find(|call| call[..2] == ["run", "--detach"])
+        .unwrap();
+    assert!(has(created, "--oom-score-adj=1000") && has(created, "--cpu-shares=64"));
     assert!(at(COPY) < at(KILL_ALL) && at(KILL_ALL) < at(KEEP));
     assert!(
         !calls

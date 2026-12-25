@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 use termloop_domain::ProjectRunEnvironment;
-use termloop_observability::{ContainerCommandRecord, ContainerRunKind, ContainerRunRecord};
+use termloop_observability::{ContainerCommandRecord, ContainerRunRecord};
 
 use super::{Lease, LeaseUse};
 use crate::CoreRuntime;
@@ -34,16 +34,6 @@ impl EndedContainerRun {
 }
 
 impl Lease {
-    fn kind(&self) -> ContainerRunKind {
-        if self.is_set_up {
-            ContainerRunKind::SetUp
-        } else if self.used_for.warm_up {
-            ContainerRunKind::CacheWarmUp
-        } else {
-            ContainerRunKind::Run
-        }
-    }
-
     /// `None` for one without a container.
     fn record(
         &self,
@@ -59,7 +49,7 @@ impl Lease {
         let (outcome, detail) = self.ended_as.clone().unzip();
         Some(ContainerRunRecord {
             id: run_id.to_owned(),
-            kind: self.kind(),
+            kind: self.kind,
             project_id: self.project_id.clone(),
             run: run.kind.zip(run.id.clone()).map(|(kind, id)| {
                 (

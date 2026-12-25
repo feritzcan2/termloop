@@ -123,6 +123,7 @@ fn a_run_cache_survives_reopen_and_goes_with_its_commands_or_its_project() {
             commands: vec![],
         },
         packages: None,
+        builds: None,
     };
     let warmed = |project_id: &str| ProjectRunEnvironment {
         warm_up_commands: Some(vec!["npm ci".into()]),

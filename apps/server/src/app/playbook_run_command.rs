@@ -206,8 +206,7 @@ pub(super) async fn remove_unneeded_caches(state: &AppState) -> bool {
         return true;
     };
     let listing = runtime.clone();
-    let Ok(Some(listed)) = tokio::task::spawn_blocking(move || listing.cache_volumes()).await
-    else {
+    let Ok(Some(listed)) = tokio::task::spawn_blocking(move || listing.kept_volumes()).await else {
         return false;
     };
     // Asked after the listing, so a volume made meanwhile is not in it.
