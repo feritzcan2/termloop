@@ -1217,6 +1217,7 @@ mod tests {
             "outsideTool.list",
             "outsideTool.update",
             "playbook.checkAgain",
+            "playbook.tryStep",
             "playbook.actionRunAgain",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));
@@ -1298,6 +1299,23 @@ mod tests {
             "githubToken.choiceCancel",
             "githubToken.check",
             "githubToken.remove",
+        ] {
+            assert!(scope_allows_method(ClientScope::Full, method));
+            for scope in [
+                ClientScope::ReadOnly,
+                ClientScope::Companion,
+                ClientScope::Hook,
+            ] {
+                assert!(!scope_allows_method(scope, method));
+            }
+            assert!(!cancellation_safe_method(method));
+        }
+        // Which private registries there are is for admins, too.
+        for method in [
+            "packageRegistry.list",
+            "packageRegistry.give",
+            "packageRegistry.replace",
+            "packageRegistry.remove",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));
             for scope in [

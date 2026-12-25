@@ -6,6 +6,7 @@ import { nextActor } from "../src/renderer/model/next-actor.js";
 import type { ProjectionState } from "../src/renderer/state/projection-store.js";
 import { parseRoute, type Route } from "../src/renderer/state/route.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import { PageHead } from "../src/renderer/ui/parts.js";
 import { Shell } from "../src/renderer/ui/Shell.js";
 
 const SNAPSHOT = demoSnapshot(Date.UTC(2026, 11, 22, 12, 0));
@@ -20,13 +21,29 @@ const marked = (html: string) => [...html.matchAll(/aria-current="(\w+)"><svg.*?
 
 describe("the menu", () => {
   it("lists one Project's pages, or what there is for all, above the server's", () => {
-    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Requests", "Workflow", "Developers", "Runs", "Project settings", "Agents", "GitHub", "Members", "Health", "Slack"]);
-    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "GitHub", "Members", "Health", "Slack"]);
+    expect(labels(shell({ view: "workflow", projectId: PROJECT }, PROJECT))).toEqual(["Changes", "Requests", "Workflow", "Developers", "Runs", "Project settings", "Agents", "Server"]);
+    expect(labels(shell({ view: "overview" }, null))).toEqual(["Overview", "Runs", "Agents", "Server"]);
   });
 
-  it("lists Slack under Integrations", () => {
-    const [, integrations] = shell({ view: "overview" }, null).split(">Integrations</h2>");
-    expect(labels(integrations!)).toEqual(["Slack"]);
+  it("shows the server's pages as tabs of one, Docker only once it is known", () => {
+    const tabs = (route: Route, docker?: string | null) => renderToStaticMarkup(createElement(Shell, { state: STATE, route, projectId: null, account: undefined, docker, canAddProject: false, children: createElement(PageHead, { crumbs: [{ label: "Name" }] }) })).split('<nav class="tabs"')[1];
+    const names = (html: string) => [...html.matchAll(/href="(#\/\w+)"/g)].map(([, href]) => href);
+    expect(names(tabs({ view: "slack" })!)).toEqual(["#/github", "#/slack", "#/members", "#/health"]);
+    expect(tabs({ view: "slack" })).toContain('href="#/slack" aria-current="page"');
+    expect(names(tabs({ view: "health" }, null)!)).toContain("#/docker");
+    expect(tabs({ view: "teamAgents" }, null)).toBeUndefined();
+  });
+
+  it("shows the passwords for packages only where they can be seen", () => {
+    const html = (packages: boolean) => renderToStaticMarkup(createElement(Shell, { state: STATE, route: { view: "packages" }, projectId: null, account: undefined, packages, canAddProject: false, children: createElement(PageHead, { crumbs: [{ label: "Packages" }] }) }));
+    expect(html(true)).toContain('href="#/packages" aria-current="page"');
+    expect(html(false)).not.toContain("#/packages");
+  });
+
+  it("leads from Server to what is wrong there", () => {
+    const at = (docker: string | null) => renderToStaticMarkup(createElement(Shell, { state: STATE, route: { view: "overview" }, projectId: null, account: undefined, docker, canAddProject: false, children: null }));
+    expect(at(null)).toMatch(/href="#\/github"><svg.*?Server<\/span><\/a>/);
+    expect(at("Docker is too small")).toMatch(/href="#\/docker"><svg.*?Server<\/span>.*?Docker is too small/);
   });
 
   it.each<[string, string | null, string[] | null]>([
@@ -49,9 +66,10 @@ describe("the menu", () => {
     ["#/team/agents/pr-reviewer", null, ["true", "Agents"]],
     ["#/tools", null, ["true", "Agents"]],
     ["#/team/runtimes", null, ["true", "Agents"]],
-    ["#/github", null, ["page", "GitHub"]],
-    ["#/slack", null, ["page", "Slack"]],
-    ["#/team/members", null, ["page", "Members"]],
+    ["#/github", null, ["page", "Server"]],
+    ["#/slack", null, ["page", "Server"]],
+    ["#/packages", null, ["page", "Server"]],
+    ["#/team/members", null, ["page", "Server"]],
     ["#/add-project", null, null],
   ])("marks where %s belongs", (hash, projectId, row) => {
     expect(marked(shell(parseRoute(hash), projectId))).toEqual(row ? [row] : []);

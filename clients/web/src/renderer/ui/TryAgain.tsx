@@ -1,5 +1,6 @@
 import { useState } from "react";
 import type { ChangeView } from "../model/change-model.js";
+import type { ActionRunView } from "../model/action-model.js";
 import type { NextActor } from "../model/next-actor.js";
 import { NextActorCell } from "./parts.js";
 
@@ -25,6 +26,12 @@ export function TryAgain(props: { act: () => Promise<string | null>; warning?: s
     {props.warning ? <span className="field-hint">{props.warning}</span> : null}
     {problem ? <p className="access-error" role="alert">{problem}</p> : null}
   </div>;
+}
+
+/** Has something a step did done once more, where that is possible. */
+export function RunAgain({ run, onActAgain }: { run: ActionRunView; onActAgain: ActAgain | null }) {
+  const id = run.repeatId;
+  return id && onActAgain ? <TryAgain act={() => onActAgain(id)} warning={run.mayRepeat ? "TermLoop does not repeat it by itself. If it did happen, trying again does it twice." : undefined} /> : null;
 }
 
 /** What a change in a list waits for, when that is a technical error. */

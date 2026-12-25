@@ -66,7 +66,7 @@ describe("a pull request a step opened", () => {
     const elsewhere = page([ended]).html;
     expect(elsewhere).toContain("this change did not cause the problem, so nothing was opened. A person decides.");
     expect(elsewhere).toContain("The server was down.");
-    expect(page([run({ state: "waiting", reason: "runEnvironmentOff" })]).html).toContain("This Project has no run environment turned on.");
+    expect(page([run({ state: "waiting", reason: "runEnvironmentOff" })]).html).toContain("Agents cannot write or test code in this Project yet.");
     expect(page([run({ state: "waiting", reason: "runEnvironmentOff" })]).change.attention?.kind).toBe("blocked");
     expect(page([run({ state: "waiting", reason: "behindAnother" })]).change.attention).toBeNull();
     expect(page([run({ pullRequest: { ...PULL, state: "closedUnmerged" } })]).change.attention?.label).toContain("A person decides");
@@ -82,7 +82,7 @@ describe("a pull request a step opened", () => {
     expect(saidOf([step], 0, agents)).toContain('After a yes, Writer does "Writes the documentation" and TermLoop opens a pull request with it; the change does not wait for it.');
     expect(stepFacts([step], 0, agents)).toContainEqual({ label: "Opens a pull request on no", text: "Writer: Opens a fix pull request" });
     const told = attentionLabel({ kind: "opensPullRequest", milestoneTitle: "It works", answer: "no", teamAgentName: "Writer", actionName: "Opens a fix pull request", waits: true, needs: ["runEnvironment", "githubConnection"] });
-    expect(told).toBe('Opens pull requests by itself when "It works" is answered no: Writer does "Opens a fix pull request", and the change waits until that pull request is merged. Everyone who can see the repository can see them. TermLoop never merges them. It cannot work yet: this Project needs a run environment that is turned on and a GitHub App or access token that may write.');
+    expect(told).toBe('Opens pull requests by itself when "It works" is answered no: Writer does "Opens a fix pull request", and the change waits until that pull request is merged. Everyone who can see the repository can see them. TermLoop never merges them. It cannot work yet: this Project needs a prepared environment and a GitHub App or access token that may write.');
   });
 
   it("is work the workflow asked for", () => {

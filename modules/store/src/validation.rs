@@ -98,6 +98,10 @@ const STATE_RULES: &[StateRule] = &[
         "workflow assistant",
         super::records::workflow_assistant::conversations_are_invalid,
     ),
+    (
+        "step conversations",
+        super::records::playbook_step_conversation::conversations_are_invalid,
+    ),
     ("Slack links", super::records::slack_link::links_are_invalid),
     ("requests", super::records::request::records_are_invalid),
     (

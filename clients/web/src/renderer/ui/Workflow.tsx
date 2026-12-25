@@ -13,6 +13,9 @@ import { changeAnswer, changeNote, changesCounted, countedParts, lineCounts, typ
 import { lineRows } from "../model/line-view.js";
 import { candidatesByTask, changeView, projectChanges } from "../model/change-model.js";
 import { proposedBuild } from "../model/request-flow.js";
+import { actionGroups } from "../model/action-groups.js";
+import { stepGroups } from "../model/step-groups.js";
+import { canBeTried, stepTrials, triableChanges } from "../model/step-trials.js";
 import { stepLabel } from "../model/workflow-exits.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
 import { environmentUse, proposedFlow } from "../model/workflow-proposal.js";
@@ -22,10 +25,11 @@ import type { AssistantResult, WorkflowPort } from "../state/workflow.js";
 import { AssistantChat } from "./AssistantChat.js";
 import { EveryoneOff } from "./Developers.js";
 import { Glyph } from "./icons.js";
-import type { RunEnvironmentAccess } from "./RunEnvironment.js";
+import type { RunEnvironmentAccess } from "./EnvironmentState.js";
 import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
-import type { CheckAgain } from "./TryAgain.js";
+import type { ActAgain, CheckAgain } from "./TryAgain.js";
+import type { TryStep } from "./TryStep.js";
 import type { RequestsAccess } from "./Requests.js";
 import { hasRequests, LinesHeading, RequestLine, useRequestFlow } from "./RequestFlow.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
@@ -74,9 +78,9 @@ function useWorkflowReads(project: TeamsProjectSnapshot, access: WorkflowAccess)
   return { jobs, conversation, show };
 }
 
-/** What the Project's run environment allows, or null while that is not
+/** What the Project's environment allows, or null while that is not
     known. */
-function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefined): Readonly<{ enabled: boolean; attempts: number | null }> | null {
+function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefined, changed: unknown): Readonly<{ enabled: boolean; attempts: number | null }> | null {
   const [known, setKnown] = useState<Readonly<{ enabled: boolean; attempts: number | null }> | null>(null);
   const port = access?.connected ? access.port : null;
   useEffect(() => {
@@ -84,7 +88,8 @@ function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefi
     let current = true;
     void port.read(projectId).then((result) => { if (current && result.ok) setKnown({ enabled: result.value.configuration.enabled, attempts: result.value.configuration.fixerAttemptsMax ?? null }); });
     return () => { current = false; };
-  }, [port, projectId]);
+    // The server may have prepared it meanwhile.
+  }, [port, projectId, changed]);
   return known;
 }
 
@@ -97,7 +102,7 @@ type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind 
 
 /** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
-export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; requests?: RequestsAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; onCheckAgain?: CheckAgain | null; now: number }) {
+export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; requests?: RequestsAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; onCheckAgain?: CheckAgain | null; onActAgain?: ActAgain | null; onTryStep?: TryStep | null; now: number }) {
   const { agents, access, now } = props;
   const { project, playbook: saved } = props.project;
   const playbook = saved?.milestones.length ? saved : null;
@@ -119,7 +124,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const changed = useMemo(() => ({ project: props.project, settled }), [props.project, settled]);
   const requests = useRequestFlow(props.requests, project.id, changed);
   const build = useMemo(() => proposal && proposedBuild(proposal.content, requests?.flow ?? null), [proposal, requests]);
-  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: knownJobs, build }), [project.id, playbook, agents, knownJobs, build]);
+  const standingPath = useMemo(() => changePathOf(props.project), [props.project]);
+  const base = useMemo(() => ({ projectId: project.id, playbook, agents, jobs: knownJobs, build, tracked: standingPath.tracked }), [project.id, playbook, agents, knownJobs, build, standingPath]);
   const proposed = useMemo(() => proposal ? proposedFlow(proposal, base) : null, [proposal, base]);
 
   // Everything a new proposal would change is open until something else is.
@@ -166,14 +172,14 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const step = details?.kind === "step" ? found(details.id) : undefined;
   const selected = step?.steps[step.index];
 
-  const environment = useEnvironment(project.id, props.runEnvironment);
-  const standingPath = useMemo(() => changePathOf(props.project), [props.project]);
+  const environment = useEnvironment(project.id, props.runEnvironment, props.project);
   // A proposal says anew how changes go on.
   const path = useMemo(() => shown ? { ...standingPath, kind: shown.playbook.changePath ?? null } : standingPath, [standingPath, shown]);
   const changes = useMemo(() => flowChanges(props.project, standingPath, now), [props.project, standingPath, now]);
   const names = useMemo(() => [...agents, ...proposal?.content.teamAgents ?? []], [agents, proposal]);
   const enabled = environment?.enabled ?? false;
-  const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, environment: enabled }), [drawn, shown, names, path, enabled]);
+  const attempts = environment?.attempts ?? null;
+  const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, environment: enabled, attempts }), [drawn, shown, names, path, enabled, attempts]);
   const all = useMemo(() => projectChanges(props.project), [props.project]);
   const counts = useMemo(() => lineCounts(all), [all]);
   const followed = useMemo(() => {
@@ -243,9 +249,12 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             {...counted} projectId={project.id} onAll={() => setDetails({ kind: "step", id: selected!.id })}
             onTry={number!.key === "unchecked" && props.onCheckAgain ? (taskId) => props.onCheckAgain!({ projectId: project.id, taskId, milestoneId: selected!.id }) : null}
           /> : step ? <StepPanel
-            {...step} agents={names} attempts={environment?.attempts ?? null} readingOnly={readingOnly} projectId={project.id} path={path}
+            {...step} agents={names} attempts={attempts} readingOnly={readingOnly} projectId={project.id} path={path}
             followed={followed && playbook?.milestones.some((value) => value.id === selected!.id) ? { taskId: followed.taskId, label: followed.title, answer: changeAnswer(followed, selected!.id, changes?.at.get(selected!.id)?.find((value) => value.taskId === followed.taskId)?.text) } : null}
-            here={changes?.at.get(selected!.id) ?? []} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
+            actions={actionGroups(all, selected!.id, standingPath)} onActAgain={props.onActAgain ?? null}
+            groups={stepGroups(all, changes?.at.get(selected!.id) ?? [], counts.steps.get(selected!.id), selected!.id, standingPath)} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
+            trials={standing ? stepTrials(props.project.runtime?.stepTrials, all, standing.id, project.id, standingPath) : []} now={now}
+            tryIt={props.onTryStep && standing && !shown && canBeTried(standing) ? { changes: triableChanges(all, standingPath), onTry: (taskId) => props.onTryStep!({ projectId: project.id, taskId, milestoneId: standing.id }) } : null}
             onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
             add={canAsk && !shown ? { jobs, onRequest: request, offers: jobs.kind === "ready" ? jobsAfter(jobs.value, step.steps, step.index) : [] } : null}
           /> : details.kind === "changes" ? <>

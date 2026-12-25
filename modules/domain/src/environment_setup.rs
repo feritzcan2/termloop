@@ -80,6 +80,10 @@ pub enum EnvironmentSetupFailure {
     InstallFailed,
     /// The Project's own build did not work.
     BuildFailed,
+    /// A package registry wants a password that no admin gave yet.
+    RegistryPasswordNeeded,
+    /// It does not take the one an admin gave.
+    RegistryPasswordRejected,
     /// The engine's disk is full.
     NoSpace,
     /// The server has no recipe for what the repository names.
@@ -88,10 +92,18 @@ pub enum EnvironmentSetupFailure {
     AgentUnavailable,
     /// The agent ended without anything that worked.
     AgentGaveUp,
-    /// A registry wants a password, or is on an address no container reaches.
-    RegistryRefused,
     /// The server stopped in the middle of it too often.
     Interrupted,
+}
+
+impl EnvironmentSetupFailure {
+    /// Only an admin can help: nobody else has the password.
+    pub fn is_of_a_registry(self) -> bool {
+        matches!(
+            self,
+            Self::RegistryPasswordNeeded | Self::RegistryPasswordRejected
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

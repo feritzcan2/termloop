@@ -9,9 +9,6 @@ use crate::{
     is_unsafe_display_character, valid_commit_oid,
 };
 
-/// Asks of one Project that are kept, answered or not.
-pub const ENVIRONMENT_ASKS_MAX: usize = 20;
-pub const ENVIRONMENT_ASK_TEXT_MAX_BYTES: usize = 300;
 pub const ENVIRONMENT_ATTEMPTS_MAX: usize = 12;
 pub const ENVIRONMENT_REASON_MAX_BYTES: usize = 400;
 pub const ENVIRONMENT_SCRIPT_MAX_BYTES: usize = 16 * 1_024;
@@ -26,27 +23,13 @@ pub struct EnvironmentAttempt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<EnvironmentSetupStep>,
     pub failure: EnvironmentSetupFailure,
-    /// What the server had no recipe for, in a few words.
+    /// What the server had no recipe for, in a few words, or the host of the
+    /// registry that wants a password.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detail: Option<String>,
     /// The end of what the failed command printed, without what looks secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum EnvironmentAskKind {
-    Credential,
-    /// One on an address that is not public, which no container reaches.
-    PrivateRegistry,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum EnvironmentAskState {
-    Open,
-    Dismissed,
 }
 
 /// How one Project is built, as a setup agent found out and the server then
@@ -149,19 +132,6 @@ impl AgentEnvironmentSetup {
     }
 }
 
-/// Something only an admin can give. Its text is untrusted.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct EnvironmentAsk {
-    pub id: String,
-    pub kind: EnvironmentAskKind,
-    /// What the credential or registry is for.
-    pub value: String,
-    pub why: String,
-    pub state: EnvironmentAskState,
-    pub asked_at_epoch_ms: u64,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnvironmentAutomation {
@@ -188,8 +158,6 @@ pub struct EnvironmentAutomation {
     pub begun: u32,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attempts: Vec<EnvironmentAttempt>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub asks: Vec<EnvironmentAsk>,
     /// An admin gave an environment of a person's back to the server, which
     /// replaces it once it has a better one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -207,14 +175,6 @@ fn is_zero(count: &u32) -> bool {
 /// One line of text a person can be shown.
 pub fn valid_environment_text(text: &str, max: usize) -> bool {
     !text.trim().is_empty() && text.len() <= max && !text.chars().any(is_unsafe_display_character)
-}
-
-impl EnvironmentAsk {
-    fn is_valid(&self) -> bool {
-        valid_environment_text(&self.id, 128)
-            && valid_environment_text(&self.value, ENVIRONMENT_ASK_TEXT_MAX_BYTES)
-            && valid_environment_text(&self.why, ENVIRONMENT_ASK_TEXT_MAX_BYTES)
-    }
 }
 
 impl EnvironmentAutomation {
@@ -242,8 +202,6 @@ impl EnvironmentAutomation {
                         valid_environment_text(detail, ENVIRONMENT_REASON_MAX_BYTES)
                     })
             })
-            && self.asks.len() <= ENVIRONMENT_ASKS_MAX
-            && self.asks.iter().all(EnvironmentAsk::is_valid)
             && self
                 .agent_setup
                 .as_ref()

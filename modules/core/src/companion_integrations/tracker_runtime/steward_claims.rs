@@ -263,28 +263,38 @@ impl CoreRuntime {
                 .step_task_nudge
                 .remove(&(routine_id.to_owned(), assignment.waiting[0].task_id.clone()));
         }
-        let step_head_oid = step
-            .and_then(|assignment| self.pull_request_task_head_oid(&assignment.waiting[0].task_id))
-            .map(str::to_owned);
+        let check = self.active_check(capability, step);
         self.tracker_runtime
             .health
             .entry(routine_id.to_owned())
             .or_default()
             .checks
-            .push(ActiveTrackerCheck {
-                check_id: capability.check_id.clone(),
-                step_milestone_id: step.map(|assignment| assignment.milestone.id.clone()),
-                step_task_id: step.map(|assignment| assignment.waiting[0].task_id.clone()),
-                step_head_oid,
-                step_evaluation: (termloop_domain::PlaybookStepEvaluator::Routine, None),
-                generation: capability.generation,
-                claimed_at_epoch_ms: capability.claimed_at_epoch_ms,
-                deadline_epoch_ms: capability.deadline_epoch_ms,
-                ping_sent: false,
-                project_id: capability.project_id.clone(),
-                steward_generation: capability.steward_generation,
-                steward_session_id: capability.steward_session_id.clone(),
-            });
+            .push(check);
+    }
+
+    pub(super) fn active_check(
+        &self,
+        capability: &TrackerCheckCapability,
+        step: Option<&super::super::playbook_runtime::PlaybookStepAssignment>,
+    ) -> ActiveTrackerCheck {
+        ActiveTrackerCheck {
+            check_id: capability.check_id.clone(),
+            step_milestone_id: step.map(|assignment| assignment.milestone.id.clone()),
+            step_task_id: step.map(|assignment| assignment.waiting[0].task_id.clone()),
+            step_head_oid: step
+                .and_then(|assignment| {
+                    self.pull_request_task_head_oid(&assignment.waiting[0].task_id)
+                })
+                .map(str::to_owned),
+            step_evaluation: (termloop_domain::PlaybookStepEvaluator::Routine, None),
+            generation: capability.generation,
+            claimed_at_epoch_ms: capability.claimed_at_epoch_ms,
+            deadline_epoch_ms: capability.deadline_epoch_ms,
+            ping_sent: false,
+            project_id: capability.project_id.clone(),
+            steward_generation: capability.steward_generation,
+            steward_session_id: capability.steward_session_id.clone(),
+        }
     }
 
     /// Claims the exact due assignment before its scheduled wake is delivered.

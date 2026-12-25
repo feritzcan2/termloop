@@ -125,10 +125,8 @@ pub use workflow_assistant::{
 
 mod environment_automation;
 pub use environment_automation::{
-    AgentEnvironmentSetup, ENVIRONMENT_ASK_TEXT_MAX_BYTES, ENVIRONMENT_ASKS_MAX,
-    ENVIRONMENT_ATTEMPTS_MAX, ENVIRONMENT_REASON_MAX_BYTES, EnvironmentAsk, EnvironmentAskKind,
-    EnvironmentAskState, EnvironmentAttempt, EnvironmentAutomation, EnvironmentVariable,
-    valid_environment_text,
+    AgentEnvironmentSetup, ENVIRONMENT_ATTEMPTS_MAX, ENVIRONMENT_REASON_MAX_BYTES,
+    EnvironmentAttempt, EnvironmentAutomation, EnvironmentVariable, valid_environment_text,
 };
 mod environment_setup;
 pub use environment_setup::{
@@ -221,6 +219,11 @@ mod playbook_check;
 mod playbook_evaluation;
 mod playbook_exits;
 mod playbook_job;
+mod playbook_step_conversation;
+pub use playbook_step_conversation::{
+    PLAYBOOK_STEP_CONVERSATIONS_PER_PROJECT_MAX, PlaybookStepConversation,
+    playbook_continues_step_problem,
+};
 mod playbook_lines;
 mod playbook_waiting;
 mod playbook_watching;

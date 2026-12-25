@@ -41,7 +41,7 @@ describe("the workflow on the settings page", () => {
     const admin = options.admin ?? true;
     const access = { admin, connected: true };
     const settings: ProjectSettingsPort = { setPublishResults: async () => ({ ok: true, value: null }) };
-    const environments: RunEnvironmentPort = { ...fixtureRunEnvironment(admin), read: async () => ({ ok: true, value: options.environment! }), save: async (_base, next) => ({ ok: true, value: next }), warmCache: async () => ({ ok: true, value: null }) };
+    const environments: RunEnvironmentPort = { ...fixtureRunEnvironment(admin), read: async () => ({ ok: true, value: options.environment! }) };
     const app = { status: async () => ({ ok: true, value: options.github! }) } as unknown as GitHubAppPort;
     await act(async () => root.render(createElement(ProjectSettingsView, {
       project: { ...PROJECT, playbook: options.playbook ?? PLAYBOOK }, now: NOW, teamAgents: options.agents ?? AGENTS,
@@ -64,10 +64,10 @@ describe("the workflow on the settings page", () => {
   it("says, to a viewer too, why the workflow's agents could not work", async () => {
     await show({ admin: false, playbook: named(RUNNER.id, FIXER), environment: environment({ enabled: false }), github: github({ contentsPermission: "readOnly" }) });
     // The agent that answers reads only there, which is no warning.
-    expect(SECTION().textContent).toContain("The answering agent runs no tests or other commands at PR review, because this Project has no run environment turned on.");
+    expect(SECTION().textContent).toContain("The answering agent runs no tests at PR review, because this Project is not ready for them. Why?");
     expect(warnings()).toHaveLength(1);
     expect(warnings()[0]).toContain("The agent that writes cannot run yet at: PR review.");
-    expect(warnings()[0]).toContain("no run environment turned on");
+    expect(warnings()[0]).toContain("Agents cannot write or test code in this Project yet. Why?");
     expect(warnings()[0]).toContain("Raise Contents to \"Read and write\"");
   });
 

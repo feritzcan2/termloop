@@ -477,6 +477,12 @@ impl CoreRuntime {
                 step.title
             )));
         }
+        if let Some(problem) = std::iter::once(&configuration.milestones)
+            .chain(configuration.saved_pipelines.iter().map(|p| &p.milestones))
+            .find_map(|milestones| termloop_domain::playbook_continues_step_problem(milestones))
+        {
+            return Err(CoreError::InvalidParams(problem));
+        }
         if !configuration.is_valid() {
             return Err(CoreError::InvalidParams("playbook".into()));
         }
@@ -828,6 +834,7 @@ impl CoreRuntime {
         if let Some(runtime) = runtime.as_object_mut() {
             runtime.remove("taskRoutes");
             runtime.remove("actionRuns");
+            runtime.remove("stepTrials");
         }
         // Whoever decides about a step needs every Task that stands there, in
         // whatever line; the lines themselves would grow the result again.

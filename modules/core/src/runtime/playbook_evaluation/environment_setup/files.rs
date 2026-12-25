@@ -82,11 +82,13 @@ const NOT_ENTERED: [&str; 12] = [
 ];
 
 pub(crate) fn wants(name: &str) -> bool {
-    WANTED.contains(&name) || (is_dotnet_file(name) && plain(name))
+    WANTED.contains(&name)
+        || super::registries::wants(name)
+        || (is_dotnet_file(name) && plain(name))
 }
 
 pub(crate) fn enters(name: &str) -> bool {
-    plain(name) && !NOT_ENTERED.contains(&name)
+    super::registries::enters(name) || (plain(name) && !NOT_ENTERED.contains(&name))
 }
 
 /// How much of a repository is the Project's own.

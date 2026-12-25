@@ -20,7 +20,6 @@ import { fixtureAgents } from "../src/renderer/transport/fixture/fixture-setup.j
 import { FIXTURE_OUTSIDE_TOOLS } from "../src/renderer/transport/fixture/fixture-team.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import type { TeamsTransportEvent } from "../src/renderer/transport/teams-transport.js";
-import { TemplateAgents } from "../src/renderer/ui/AddProject.js";
 import { App, teamAccessFor } from "../src/renderer/ui/App.js";
 import { RuntimesList, TeamView } from "../src/renderer/ui/Team.js";
 import { ToolLists } from "../src/renderer/ui/TeamTools.js";
@@ -93,18 +92,21 @@ describe("what the agent and server pages send", () => {
   it("has a step asked again, and leaves whole services alone unless they change", async () => {
     const { server, team, unsubscribe } = await signedIn(ADMIN);
     const sent: unknown[] = [];
-    for (const method of ["playbook.checkAgain", "outsideTool.update"]) server.handle(method, (params) => { sent.push({ method, params }); return method === "outsideTool.update" ? { revision: 3, allowed: [] } : { stateRevision: 1 }; });
+    for (const method of ["playbook.checkAgain", "playbook.tryStep", "outsideTool.update"]) server.handle(method, (params) => { sent.push({ method, params }); return method === "outsideTool.update" ? { revision: 3, allowed: [] } : { stateRevision: 1 }; });
     await team.checkAgain("p", "t", "m");
+    await team.tryStep("p", "t", "m");
     await team.allowOutsideTools(["mcp__a__b"], 2);
     await team.allowOutsideTools([], 3, []);
     expect(sent).toEqual([
       { method: "playbook.checkAgain", params: { projectId: "p", taskId: "t", milestoneId: "m" } },
+      { method: "playbook.tryStep", params: { projectId: "p", taskId: "t", milestoneId: "m" } },
       { method: "outsideTool.update", params: { allowed: ["mcp__a__b"], expectedRevision: 2 } },
       { method: "outsideTool.update", params: { allowed: [], expectedRevision: 3, allowedServices: [] } },
     ]);
     unsubscribe();
     const viewer = await signedIn(VIEWER);
     expect(await viewer.team.checkAgain("p", "t", "m")).toEqual({ ok: false, message: "This device can only view." });
+    expect(await viewer.team.tryStep("p", "t", "m")).toEqual({ ok: false, message: "This device can only view." });
     viewer.unsubscribe();
   });
 
@@ -157,10 +159,10 @@ describe("the agent and server routes", () => {
 describe("the agents", () => {
   const ASK_NEW = routeHref({ view: "workflow", projectId: SNAPSHOT.projects[0]!.project.id, ask: "new-agent" });
 
-  it("lists each with its engine, permission and steps, and sends an admin to the assistant for a new one", () => {
+  it("lists each with its model, access and steps, and sends an admin to the assistant for a new one", () => {
     const admin = page({ view: "teamAgents" }, true);
-    for (const text of ["PR Reviewer", "Claude · opus · high reasoning", "Answers Payments API: PR review", "Works after Mobile App: PR review", "In no step yet", `href="${ASK_NEW}"`]) expect(admin).toContain(text);
-    expect(admin.match(/agent-permission writes">Write code/g)).toHaveLength(1);
+    for (const text of ["PR Reviewer", "opus", "Payments API: PR review", "Mobile App: PR review", `href="${ASK_NEW}"`]) expect(admin).toContain(text);
+    expect(admin.match(/writes">Write code/g)).toHaveLength(1);
     expect(page({ view: "teamAgents" }, false)).not.toContain("ask=");
   });
 
@@ -263,26 +265,16 @@ describe("the outside tools", () => {
 describe("the dashboard around it", () => {
   const state: ProjectionState = { phase: "live", snapshot: SNAPSHOT, message: null, retrying: false, identity: { kind: "reported", identity: ADMIN } };
 
-  it("leads to every server page, and edits only for a full-scope connection", () => {
+  it("leads to the agents and the server, and edits only for a full-scope connection", () => {
     const source = { getState: () => state, subscribe: () => () => {}, team: PORT };
     const menu = renderToStaticMarkup(createElement(App, { source }));
-    for (const view of ["teamAgents", "teamMembers", "github"] as const) expect(menu).toContain(`href="${routeHref({ view })}"`);
+    for (const view of ["teamAgents", "github"] as const) expect(menu).toContain(`href="${routeHref({ view })}"`);
     for (const view of ["teamTools", "teamRuntimes"] as const) expect(page({ view: "teamAgents" }, false)).toContain(`href="${routeHref({ view })}"`);
     expect(page({ view: "teamAgents" }, false)).not.toContain("ask=new-agent");
     expect(page({ view: "teamAgents" }, true)).toContain("ask=new-agent");
     expect(teamAccessFor(source, state)).toMatchObject({ admin: true, connected: true });
     expect(teamAccessFor(source, { ...state, identity: { kind: "reported", identity: VIEWER } }).admin).toBe(false);
     expect(teamAccessFor(source, { ...state, identity: { kind: "unreported" } }).admin).toBe(false);
-  });
-
-  it("shows which agents a new Project's template uses and whether they can run", () => {
-    const agents = SNAPSHOT.teamAgents!.agents;
-    const render = (runtimes: Parameters<typeof TemplateAgents>[0]["runtimes"]) => renderToStaticMarkup(createElement(TemplateAgents, { template: "reviewMergesAndEnvironmentChecks", teamAgents: agents, runtimes }));
-    expect(render(fixtureAgents())).toContain("Environment Verifier");
-    expect(render(fixtureAgents())).not.toContain("is not ready");
-    expect(render(agentChoices([], null))).toContain("Claude is not ready on this server");
-    // The reviewer may run commands; without a run environment it reads.
-    expect(render(fixtureAgents()).match(/It only reads until this Project has a run environment\./g)).toHaveLength(1);
   });
 
   it("never says evaluator on the new pages", () => {

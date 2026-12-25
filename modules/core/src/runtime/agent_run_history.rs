@@ -421,6 +421,7 @@ impl CoreRuntime {
                 }
             }
         }
+        let total = after.is_none().then(|| current.len() + over.len());
         // Those at work first, then those that wait for their turn.
         current.sort_by_key(|(_, run)| (run.is_queued(), Reverse(place(*run))));
         current.truncate(CURRENT_MAX);
@@ -434,6 +435,9 @@ impl CoreRuntime {
                 .collect::<Vec<_>>()
         };
         let mut page = json!({"current": rows(&current), "entries": rows(&over)});
+        if let Some(total) = total {
+            page["total"] = json!(total);
+        }
         if let Some((_, last)) = over.last().filter(|_| more) {
             page["nextCursor"] = json!(cursor_of(place(*last)));
         }
@@ -613,6 +617,9 @@ impl CoreRuntime {
             _ => None,
         };
         set("actionName", action.map(|name| json!(short(name))));
+        if matches!(run, AgentRun::Check(check) if check.trial) {
+            set("trial", Some(json!(true)));
+        }
         set("unbuilt", unbuilt.map(|level| json!(level)));
         if let AgentRun::Work(work) = run {
             set("workState", Some(json!(work.state)));

@@ -2,9 +2,11 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use termloop_agents::{AgentObservation, AgentState};
+use termloop_domain::PlaybookEvaluationOutcome as Outcome;
 
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::tracker_runtime::pull_request_nudge::NUDGE_DEBOUNCE_MS;
+use crate::companion_integrations::tracker_runtime::step_trials::STEP_TRIAL_CHANGED;
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
 use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
@@ -95,6 +97,9 @@ pub(crate) struct PlaybookEvaluation {
     pub(crate) criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
     /// What an unattended run was given to answer from.
     pub(crate) facts: Option<unchanged::AnswerFacts>,
+    /// The conversation a Team agent looks at the step in, kept once it ends
+    /// with an answer.
+    pub(crate) conversation: Option<termloop_domain::PlaybookStepConversation>,
 }
 
 #[derive(Default)]
@@ -236,6 +241,9 @@ impl CoreRuntime {
             .capability
             .as_ref()
             .ok_or(CoreError::TrackerReportStale)?;
+        if self.step_trial_cannot_wait(&capability.check_id, reason) {
+            return Ok(json!({"status": "idle"}));
+        }
         let now = termloop_platform::current_epoch_ms();
         let configuration = self.validate_current_check(capability, now)?;
         let task_id = self
@@ -522,6 +530,7 @@ impl CoreRuntime {
                 exit_code: None,
                 criteria: Vec::new(),
                 facts: None,
+                conversation: None,
             },
         );
         Ok(())
@@ -535,14 +544,20 @@ impl CoreRuntime {
         self.validate_current_check(&evaluation.capability, now)?;
         // The check's own question is fenced by its Routine generation above.
         // The Task must still stand at the step it was claimed for; an edit to
-        // another step of the same Playbook leaves this evaluation valid.
-        let claimed_milestone_id = self.claimed_step_milestone_id(&evaluation.capability);
-        if self
-            .playbook_step_assignment_for_task(
+        // another step of the same Playbook leaves this evaluation valid. A
+        // trial asks its step about a Task that stands anywhere.
+        let still_asked = if self.is_step_trial(&evaluation.capability.check_id) {
+            self.claimed_step_milestone(&evaluation.capability)
+                .is_some()
+        } else {
+            let claimed = self.claimed_step_milestone_id(&evaluation.capability);
+            self.playbook_step_assignment_for_task(
                 &evaluation.capability.tracker_id,
                 &evaluation.task_id,
             )
-            .is_none_or(|assignment| Some(assignment.milestone.id) != claimed_milestone_id)
+            .is_some_and(|assignment| Some(assignment.milestone.id) == claimed)
+        };
+        if !still_asked
             || self
                 .tracker_check_task_id(&evaluation.capability)?
                 .as_deref()
@@ -568,8 +583,11 @@ impl CoreRuntime {
     /// Structured facts, so the evaluator never infers them from messages.
     fn playbook_step_state_for_evaluator(&self, evaluation: &PlaybookEvaluation) -> Value {
         let milestone_id = evaluation.assignment["step"]["milestoneId"].as_str();
+        // What an earlier check said is no part of a trial.
+        let trial = self.is_step_trial(&evaluation.capability.check_id);
         let answer = self.store.playbook_step_progress().iter().find(|answer| {
-            answer.task_id == evaluation.task_id
+            !trial
+                && answer.task_id == evaluation.task_id
                 && Some(answer.milestone_id.as_str()) == milestone_id
         });
         let recorded = answer.and_then(|answer| answer.steward_request.as_ref());
@@ -705,6 +723,9 @@ impl CoreRuntime {
     {
         let evaluation = self.authenticated_playbook_evaluation(token).ok()?;
         submitted_check_matches(&evaluation, check_id).ok()?;
+        if self.is_step_trial(check_id) {
+            return None;
+        }
         let (watch, sample_reference) =
             crate::companion_integrations::playbook_watch_admission::parse_proposed_watch(
                 proposed_watch.clone(),
@@ -762,6 +783,14 @@ impl CoreRuntime {
             .then(|| (evidence.clone(), criteria.clone()));
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
+            if runtime.is_step_trial(check_id) {
+                let outcome = match verdict {
+                    termloop_domain::PlaybookStepVerdict::Passed => Outcome::Passed,
+                    termloop_domain::PlaybookStepVerdict::Waiting => Outcome::Waiting,
+                    termloop_domain::PlaybookStepVerdict::Blocked => Outcome::Blocked,
+                };
+                return runtime.finish_step_trial(check_id, outcome, evidence, now);
+            }
             if let Some(pair) = change_comparison::pair_of(&evaluation.assignment) {
                 return runtime.finish_change_comparison(
                     &evaluation.capability,
@@ -832,6 +861,9 @@ impl CoreRuntime {
     ) -> Result<Value, CoreError> {
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
+            if runtime.is_step_trial(check_id) {
+                return runtime.finish_step_trial(check_id, Outcome::Rewound, evidence, now);
+            }
             if change_comparison::pair_of(&evaluation.assignment).is_some() {
                 return Err(CoreError::InvalidParams(format!(
                     "{EVALUATION_REPORT_GUIDANCE_PREFIX}a comparison is satisfied, blocked, or pending, never rewind."
@@ -867,6 +899,17 @@ impl CoreRuntime {
         Ok(())
     }
 
+    pub(crate) fn staged_evaluation_criteria(
+        &self,
+        check_id: &str,
+    ) -> Vec<termloop_domain::PlaybookCriterionCheck> {
+        self.playbook_evaluation
+            .evaluations
+            .get(check_id)
+            .map(|evaluation| evaluation.criteria.clone())
+            .unwrap_or_default()
+    }
+
     fn finish_playbook_evaluation_report(
         &mut self,
         token: &str,
@@ -893,6 +936,7 @@ impl CoreRuntime {
             }
             result => result?,
         };
+        self.keep_step_conversation(check_id);
         self.playbook_evaluation.evaluations.remove(check_id);
         self.mcp_authorizer.remove(&evaluation.session_id);
         Ok(
@@ -1049,6 +1093,14 @@ impl CoreRuntime {
             })
             .collect::<Vec<_>>();
         for (id, reason, ended_after_reading) in stale {
+            let ended = if ended_after_reading {
+                reason
+            } else {
+                STEP_TRIAL_CHANGED
+            };
+            if self.end_step_trial_evaluation(&id, ended) {
+                continue;
+            }
             self.interrupt_evaluation_record(
                 &id,
                 termloop_domain::PlaybookEvaluationOutcome::Interrupted,

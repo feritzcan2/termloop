@@ -136,6 +136,7 @@ pub fn product_owner_headless(
             denied_rules: &CLAUDE_DENIED,
             // A follow-up goes on with the request's conversation.
             may_resume: true,
+            may_fork: false,
         },
         agent_id,
         cwd,

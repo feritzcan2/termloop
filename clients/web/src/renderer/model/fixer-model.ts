@@ -34,7 +34,7 @@ export type StepFixerView = Readonly<{
   /** The newest run that pushed a commit. */
   fix: FixerRunView | null;
   waiting: string | null;
-  /** What it waits for is the Project's run environment. */
+  /** What it waits for is the Project's environment. */
   remedy: WaitRemedy | null;
 }>;
 
@@ -53,14 +53,14 @@ const WAITS: Record<PlaybookFixerWaitReason, string> = {
   teamAgentMissing: "The agent the step names as its fixer is not on this server. Name another in the Playbook.",
   teamAgentUnavailable: "The fixer's engine cannot run on this server. See Runtimes.",
   fixerCannotWrite: "The agent the step names as its fixer may not write code. Change its permission or name another.",
-  runEnvironmentMissing: "This Project has no run environment turned on. An admin sets it up in the Project's settings.",
+  runEnvironmentMissing: "Agents cannot write or test code in this Project yet.",
   containerRuntimeUnavailable: "The server cannot run containers now.",
-  runImageMissing: "The run environment's image is not on the server.",
+  runImageMissing: "The Project's tools are not on the server.",
   runContainerFailed: "The container it works in could not be started.",
-  runDiskLimit: "Its container needs more disk than the run environment allows. An admin can raise the limit in the Project's settings.",
-  runCacheMissing: "The dependency cache is gone from the server's container engine. An admin must warm it again in the Project's settings.",
+  runDiskLimit: "Its container needs more disk than a job may use. An admin can raise that on the Docker page.",
+  runCacheMissing: "The Project's packages are gone from the server. An admin prepares it again in the Project's settings.",
   runNetworkUnavailable: "The server's container engine cannot limit it to the allowed hosts. It needs Docker 28 or newer.",
-  runProxyImageMissing: "The proxy image its allowed hosts need is not on the server. An admin must pull it; the Project's settings name it.",
+  runProxyImageMissing: "The proxy image its allowed hosts need is not on the server. An admin must pull it.",
   runProxyFailed: "The proxy for its allowed hosts could not be started.",
   workspaceFailed: "The code of this commit could not be prepared on the server.",
   githubAppMissing: "This server has no GitHub App and no access token for this repository, and a fix is never pushed with the server's own login. An admin adds one on the GitHub page.",

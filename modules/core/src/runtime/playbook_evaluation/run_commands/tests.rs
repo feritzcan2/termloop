@@ -144,7 +144,12 @@ impl Run {
     }
 
     /// Answers the check planned as `session_id`, as its agent does.
-    fn answer(&mut self, session_id: &str, check_id: &str, verdict: PlaybookStepVerdict) {
+    pub(crate) fn answer(
+        &mut self,
+        session_id: &str,
+        check_id: &str,
+        verdict: PlaybookStepVerdict,
+    ) {
         let token = format!("{check_id}-token");
         self.register(session_id, check_id, &token);
         self.runtime.read_playbook_evaluation(&token).unwrap();

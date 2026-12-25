@@ -7,6 +7,7 @@
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use termloop_domain::{
@@ -14,9 +15,12 @@ use termloop_domain::{
     RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
 };
 use termloop_invocation::{PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome};
+use termloop_platform::Cancellation;
 
+use super::environment_setup::registries::NamedRegistries;
 use super::run_commands::{EndedRunContainer, RUN_CACHE_MISSING};
 use super::run_container::cache::{RunCacheMount, WarmedCache};
+use super::run_container::registry_relay::RegistryAccess;
 use super::run_container::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RunContainer, RunContainerFailure,
     RunContainerRequest,
@@ -24,6 +28,7 @@ use super::run_container::{
 use super::workspace::{
     EvaluationCommit, EvaluationWorkspaceProvider, EvaluationWorkspaceRequest, Lease,
 };
+use crate::package_registries::PackageRegistries;
 use crate::{CoreError, CoreRuntime, required_string};
 
 /// The pause before volumes that could not be removed are tried again.
@@ -67,6 +72,7 @@ pub struct CacheWarmUpPlan {
     request: EvaluationWorkspaceRequest,
     environment: ProjectRunEnvironment,
     volume: String,
+    registries: PackageRegistries,
 }
 
 /// How a warm-up ended.
@@ -107,11 +113,30 @@ impl CacheWarmUpPlan {
                 ..CacheWarmUpEnd::lost()
             };
         };
+        let access = self.private_registries();
+        let containers = match &access {
+            Some(access) => {
+                let time = Duration::from_secs(self.environment.total_seconds.into());
+                let limited = self
+                    .containers
+                    .limited(&Cancellation::default(), Instant::now() + time);
+                let Some(limited) = limited else {
+                    return CacheWarmUpEnd {
+                        outcome: RunCacheWarmUpOutcome::ContainerRuntimeUnavailable,
+                        ..CacheWarmUpEnd::lost()
+                    };
+                };
+                limited.reach_registries(Some(access.clone()));
+                limited
+            }
+            None => self.containers.clone(),
+        };
+        let project_id = self.request.project_id;
         let WarmedCache {
             failure,
             commands,
             leftover,
-        } = self.containers.warm_up(&RunContainerRequest {
+        } = containers.warm_up(&RunContainerRequest {
             run_id: self.request.run_id,
             environment: self.environment,
             source: PathBuf::from(&workspace.directory),
@@ -121,6 +146,15 @@ impl CacheWarmUpPlan {
         let succeeded = commands
             .iter()
             .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
+        let failed = commands
+            .iter()
+            .find(|command| command.outcome != PlaybookEvaluatorSetupOutcome::Exited(0))
+            .filter(|_| failure != Some(RunContainerFailure::DiskLimit));
+        self.registries.settle(
+            &project_id,
+            access.as_deref(),
+            failed.map(|command| command.output.as_str()),
+        );
         CacheWarmUpEnd {
             commit: Some(workspace.commit),
             outcome: match failure {
@@ -131,6 +165,21 @@ impl CacheWarmUpPlan {
             commands: commands.into_iter().map(recorded).collect(),
             leftover,
         }
+    }
+
+    /// What the tracked branch names now, with the passwords there are.
+    fn private_registries(&self) -> Option<Arc<RegistryAccess>> {
+        let EvaluationCommit::Landed { branch, .. } = &self.request.commit else {
+            return None;
+        };
+        let project_id = &self.request.project_id;
+        let (_, files) = self
+            .provider
+            .read_branch(project_id, &self.request.project_folder, branch)
+            .ok()?;
+        self.registries
+            .note_named(project_id, NamedRegistries::of(&files));
+        self.registries.access_of(project_id)
     }
 }
 
@@ -256,6 +305,7 @@ impl CoreRuntime {
             },
             environment,
             volume,
+            registries: self.package_registries.clone(),
         })
     }
 

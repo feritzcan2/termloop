@@ -29,7 +29,6 @@ const LATE_SETTLEMENT_POLL: Duration = Duration::from_secs(3);
 const PROTOCOL_REPLY_SETTLEMENT_TIMEOUT: Duration = Duration::from_millis(125);
 const MAX_PROTOCOL_REPLY_SETTLEMENT_WAITS: usize = 8;
 const PROVIDER_ACK_TIMEOUT: Duration = Duration::from_secs(5);
-const PROVIDER_ACK_AFTER_RETRY_TIMEOUT: Duration = Duration::from_secs(5);
 const PERSISTENT_WAKE_SUBMIT_WINDOW: Duration = Duration::from_secs(120);
 const PERSISTENT_WAKE_TEMPLATE: &str = "builtin.assistant.wake";
 /// How long an unconfirmed persistent assistant wake may hold its Session
@@ -146,6 +145,8 @@ pub struct GeneratedInputDeliveryRuntime {
     /// checked against the delivery id so a replaced delivery never matches.
     stalled_wakes: HashMap<String, (u64, termloop_platform::MonotonicDeadline)>,
     stalled_wake_grace: Duration,
+    /// How long a submit waits for the provider before Enter is pressed again.
+    provider_ack_timeout: Duration,
 }
 
 impl Default for GeneratedInputDeliveryRuntime {
@@ -159,6 +160,7 @@ impl Default for GeneratedInputDeliveryRuntime {
             event_sender,
             stalled_wakes: HashMap::new(),
             stalled_wake_grace: STALLED_WAKE_GRACE,
+            provider_ack_timeout: PROVIDER_ACK_TIMEOUT,
         }
     }
 }
@@ -443,6 +445,7 @@ impl GeneratedInputDeliveryRuntime {
         };
 
         let event_sender = self.event_sender.clone();
+        let provider_ack_timeout = self.provider_ack_timeout;
         let terminal = terminal.clone();
         let retry_terminal = terminal.clone();
         let retry_submission = submission.clone();
@@ -485,7 +488,7 @@ impl GeneratedInputDeliveryRuntime {
                 if !awaiting_provider_ack
                     || settlement == GeneratedInputSettlement::ProviderQueue
                     || !matches!(
-                        provider_ack_wait.recv_timeout(PROVIDER_ACK_TIMEOUT),
+                        provider_ack_wait.recv_timeout(provider_ack_timeout),
                         Err(RecvTimeoutError::Timeout)
                     )
                 {
@@ -568,7 +571,7 @@ impl GeneratedInputDeliveryRuntime {
                     });
                     if !retry_submitted
                         || !matches!(
-                            provider_ack_wait.recv_timeout(PROVIDER_ACK_AFTER_RETRY_TIMEOUT),
+                            provider_ack_wait.recv_timeout(provider_ack_timeout),
                             Err(RecvTimeoutError::Timeout)
                         )
                     {

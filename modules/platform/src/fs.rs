@@ -4,6 +4,30 @@ use std::path::{Path, PathBuf};
 
 use crate::PlatformError;
 
+/// Returns when what was written survives a power loss.
+fn reach_disk(file: &fs::File) -> io::Result<()> {
+    if disk_waits_are_skipped() {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
+#[cfg(feature = "test-support")]
+static SKIP_DISK_WAITS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// For the tests of a crate that writes a lot and only reads it back.
+#[cfg(feature = "test-support")]
+pub(crate) fn skip_disk_waits() {
+    SKIP_DISK_WAITS.store(true, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn disk_waits_are_skipped() -> bool {
+    #[cfg(feature = "test-support")]
+    return SKIP_DISK_WAITS.load(std::sync::atomic::Ordering::Relaxed);
+    #[cfg(not(feature = "test-support"))]
+    false
+}
+
 pub fn runtime_directory() -> Result<PathBuf, PlatformError> {
     selected_directory(
         std::env::var_os("TERMLOOP_RUNTIME_DIR").map(PathBuf::from),
@@ -163,7 +187,7 @@ pub fn write_private_file(path: &Path, bytes: &[u8]) -> Result<(), PlatformError
         options.create(true).truncate(true).write(true).mode(0o600);
         let mut file = options.open(path)?;
         io::Write::write_all(&mut file, bytes)?;
-        file.sync_all()?;
+        reach_disk(&file)?;
     }
 
     #[cfg(windows)]
@@ -214,7 +238,7 @@ pub fn append_private_line(path: &Path, line: &[u8], durable: bool) -> Result<()
     bytes.extend_from_slice(line);
     bytes.push(b'\n');
     file.write_all(&bytes)?;
-    if durable {
+    if durable && !disk_waits_are_skipped() {
         file.sync_data()?;
     }
     Ok(())
@@ -309,7 +333,7 @@ pub fn create_private_file(path: &Path, bytes: &[u8]) -> Result<(), PlatformErro
         options.create_new(true).write(true).mode(0o600);
         let mut file = options.open(path)?;
         io::Write::write_all(&mut file, bytes)?;
-        file.sync_all()?;
+        reach_disk(&file)?;
     }
 
     #[cfg(windows)]
@@ -318,7 +342,7 @@ pub fn create_private_file(path: &Path, bytes: &[u8]) -> Result<(), PlatformErro
         let result = (|| -> Result<(), PlatformError> {
             let mut file = OpenOptions::new().create_new(true).write(true).open(path)?;
             io::Write::write_all(&mut file, bytes)?;
-            file.sync_all()?;
+            reach_disk(&file)?;
             harden_private_file(path)
         })();
         if let Err(error) = result {
@@ -687,7 +711,7 @@ pub fn atomic_replace_private_file(path: &Path, bytes: &[u8]) -> Result<(), Plat
         options.create(true).truncate(true).write(true).mode(0o600);
         let mut file = options.open(&temp)?;
         io::Write::write_all(&mut file, bytes)?;
-        file.sync_all()?;
+        reach_disk(&file)?;
     }
 
     #[cfg(windows)]
@@ -767,7 +791,7 @@ pub fn atomic_replace_file_preserving_permissions(
         let mut file = options.open(&temp)?;
         if let Err(error) = io::Write::write_all(&mut file, bytes)
             .and_then(|()| file.set_permissions(metadata.permissions()))
-            .and_then(|()| file.sync_all())
+            .and_then(|()| reach_disk(&file))
         {
             let _ = fs::remove_file(&temp);
             return Err(error.into());
@@ -781,7 +805,8 @@ pub fn atomic_replace_file_preserving_permissions(
             .create_new(true)
             .write(true)
             .open(&temp)?;
-        if let Err(error) = io::Write::write_all(&mut file, bytes).and_then(|()| file.sync_all()) {
+        if let Err(error) = io::Write::write_all(&mut file, bytes).and_then(|()| reach_disk(&file))
+        {
             let _ = fs::remove_file(&temp);
             return Err(error.into());
         }
@@ -995,6 +1020,11 @@ pub fn backup_and_atomic_replace_private_file(
 mod tests {
     use super::selected_directory;
     use std::path::PathBuf;
+
+    #[test]
+    fn writes_wait_for_the_disk_unless_a_test_says_otherwise() {
+        assert!(!super::disk_waits_are_skipped());
+    }
 
     #[cfg(unix)]
     #[test]

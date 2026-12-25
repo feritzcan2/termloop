@@ -24,6 +24,7 @@ export const TEAM_ADMIN_METHODS = [
   "outsideTool.update",
   "playbook.actionRunAgain",
   "playbook.checkAgain",
+  "playbook.tryStep",
 ] as const;
 
 export type TeamMethod = (typeof TEAM_READ_METHODS)[number] | (typeof TEAM_ADMIN_METHODS)[number];
@@ -113,6 +114,10 @@ export function daemonTeam(current: () => Live | null): TeamPort {
     allowOutsideTools: (allowed, expectedRevision, allowedServices) => attempt("Saving the tools", (live) => send(live, "outsideTool.update", { allowed: [...allowed], expectedRevision, ...(allowedServices ? { allowedServices: [...allowedServices] } : {}) })),
     checkAgain: (projectId, taskId, milestoneId) => attempt("Trying it again", async (live) => {
       await send(live, "playbook.checkAgain", { projectId, taskId, milestoneId });
+      return null;
+    }),
+    tryStep: (projectId, taskId, milestoneId) => attempt("Trying the step", async (live) => {
+      await send(live, "playbook.tryStep", { projectId, taskId, milestoneId });
       return null;
     }),
     actAgain: (projectId, actionRunId) => attempt("Trying it again", async (live) => {

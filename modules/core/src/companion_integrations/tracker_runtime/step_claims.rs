@@ -326,6 +326,9 @@ impl CoreRuntime {
         capability: &TrackerCheckCapability,
         retry_at_epoch_ms: u64,
     ) {
+        if self.stop_changed_step_trial(&capability.check_id) {
+            return;
+        }
         let task_id = self.claimed_step_task_id(capability);
         if self.release_steward_routine_claim(capability)
             && let Some(task_id) = task_id

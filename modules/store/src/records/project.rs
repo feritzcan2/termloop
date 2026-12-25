@@ -209,6 +209,9 @@ impl Store {
             .playbook_action_runs
             .retain(|run| run.project_id != project_id);
         self.state
+            .playbook_step_conversations
+            .retain(|known| known.project_id != project_id);
+        self.state
             .agent_work
             .retain(|work| work.project_id != project_id);
         self.state

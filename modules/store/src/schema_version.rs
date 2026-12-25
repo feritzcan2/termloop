@@ -115,6 +115,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         environment_automations,
         playbook_fixer_runs,
         playbook_action_runs,
+        playbook_step_conversations,
         agent_work,
         workflow_assistant_conversations,
         requests,
@@ -143,6 +144,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         || !environment_automations.is_empty()
         || !playbook_fixer_runs.is_empty()
         || !playbook_action_runs.is_empty()
+        || !playbook_step_conversations.is_empty()
         || !agent_work.is_empty()
         || !workflow_assistant_conversations.is_empty()
         || !requests.is_empty()
@@ -397,6 +399,7 @@ fn evaluation_is_new(evaluation: &PlaybookEvaluationRecord) -> bool {
         team_agent_id,
         commands,
         reading_only,
+        trial,
     } = evaluation;
     let wake_is_new = steward_wake.is_some_and(|wake| match wake.reason {
         PlaybookStewardWakeReason::StepPassed
@@ -420,6 +423,7 @@ fn evaluation_is_new(evaluation: &PlaybookEvaluationRecord) -> bool {
         || team_agent_id.is_some()
         || commands.is_some()
         || *reading_only
+        || *trial
 }
 
 fn version_is_new(version: &ConfigurationVersion) -> bool {

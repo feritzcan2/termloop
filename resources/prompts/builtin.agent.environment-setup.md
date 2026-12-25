@@ -80,10 +80,11 @@ its output. Correct the cause and submit again while `submissionsLeft` allows it
 ## When only a person can help
 
 When dependencies lie in a registry that answers 401 or 403, or that has a private
-address, submit `needs` instead of the rest: its `host`, its `kind`, and `why` in one
-sentence. `kind` is `credential` for 401 or 403 and `privateRegistry` for a private
-address. That ends your run, and an admin is asked. Use it only for what you saw
-refused yourself; a public registry that fails once is tried again.
+address, submit `needs` instead of the rest, with its `host` as the repository's own
+package configuration names it. That ends your run, and an admin is asked for the
+password. Use it only for what you saw refused yourself; a public registry that fails
+once is tried again. When the answer says that the server has the password already,
+your container still does not get in, but `fetchCommands` do: submit those.
 
 When it cannot be done for another reason, end your turn without submitting. Agents
 then change the code without building it. That is better than a check that proves

@@ -26,6 +26,8 @@ export interface TeamPort {
   allowOutsideTools(allowed: readonly string[], expectedRevision: number, /** Absent leaves them as they are. */ allowedServices?: readonly string[]): Promise<TeamResult<OutsideToolUpdateResult>>;
   /** Has a step asked now about one change. */
   checkAgain(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
+  /** Has a step's agent look at one change, with nothing following from it. */
+  tryStep(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
   /** Has an ended agent action run once more. */
   actAgain(projectId: string, actionRunId: string): Promise<TeamResult<null>>;
 }
@@ -33,6 +35,6 @@ export interface TeamPort {
 /** The levels an agent may have. */
 export const TEAM_AGENT_PERMISSIONS: readonly Readonly<{ id: string; label: string; description: string }>[] = [
   { id: "read", label: "Read only", description: "Reads the checkout and the pull request. Changes nothing." },
-  { id: "run", label: "Run commands", description: "Also builds and tests the change, in a container of its own. Only reads in a Project without a run environment." },
-  { id: "write", label: "Write code", description: "Changes the pull request after another agent answered no; the server pushes the result with its GitHub App or access token. Never answers a step itself. Needs the Project's run environment and an App or token that may write contents." },
+  { id: "run", label: "Run commands", description: "Also builds and tests the change, in a container of its own. Only reads in a Project that is not ready for it." },
+  { id: "write", label: "Write code", description: "Changes the pull request after another agent answered no; the server pushes the result with its GitHub App or access token. Never answers a step itself. Needs a prepared Project and an App or token that may write contents." },
 ];

@@ -92,6 +92,13 @@ describe("the words on it", () => {
     expect(told(list, 1, agents, null, way())).toContain("Yes: It goes to One. No: It stops and waits for you.");
   });
 
+  it("says on the fixer's card how often it may try, where that is known", () => {
+    const text = (attempts: number | null, step: Parameters<typeof steps>[0]) => lineRows({ playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones: steps(step), savedPipelines: [], updatedAtEpochMs: 1 }, proposed: null, agents, path: way(), environment: true, attempts })[0]!.cards[0]!.exits[0]!.text;
+    const asks = { id: "a", fixerTeamAgentId: "fixer" };
+    expect([text(2, asks), text(1, asks), text(null, asks)]).toEqual(["then it is asked again, at most 2 tries", "then it is asked again, at most 1 try", "then it is asked again"]);
+    expect(text(2, { ...asks, onNo: { kind: "stop" } })).toBe("else it stops after 2 tries");
+  });
+
   it("tells the comparison as a part of the way, and no more than the server does", () => {
     const each = way({ kind: "pullRequestPerChange" });
     const list = steps(to("a", "dev"), { ...to("b", "master"), title: "Merged to master" });
@@ -131,7 +138,7 @@ describe("the words on it", () => {
     expect(names(answeringTools(agent("run"), false))).toEqual([]);
     const many = foldedTools(answeringTools(agent("run", "mcp__Logs__a", "mcp__Logs__b", "mcp__Wiki__a", "mcp__Mail__a"), true));
     expect(names(many)).toEqual(["Logs", "Wiki", "+2"]);
-    expect(many[2]).toMatchObject({ mark: null, detail: "Mail: a; Runs commands in the Project's run environment" });
+    expect(many[2]).toMatchObject({ mark: null, detail: "Mail: a; Builds and tests the Project" });
   });
 
   it("offers nothing about an open pull request once it is merged", () => {

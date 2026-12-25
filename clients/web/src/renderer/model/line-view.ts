@@ -42,10 +42,12 @@ export type LinesInput = Readonly<{
   path: ChangePath;
   /** Whether the Project has somewhere to run commands. */
   environment: boolean;
+  /** How often a fixer may try; null or absent while that is not known. */
+  attempts?: number | null;
 }>;
 
 /** The workflow as rows, the steps a proposal removes among them. */
-export function lineRows({ playbook, proposed, agents, path, environment }: LinesInput): readonly LineRow[] {
+export function lineRows({ playbook, proposed, agents, path, environment, attempts = null }: LinesInput): readonly LineRow[] {
   const steps = playbook.milestones;
   const independent = playbook.independentLines ?? false;
   const drawn = proposed?.drawn ?? steps;
@@ -65,8 +67,8 @@ export function lineRows({ playbook, proposed, agents, path, environment }: Line
     const changed = proposed?.actions ?? null;
     return {
       step, mark, goesOn, said: saidOf(steps, index, agents, independent),
-      exits: [...goesOn ? [] : [yesWords(steps, yes, fresh("yes"))], ...noWords(steps, index, agents, path, fresh("no"))],
-      actions: [...sideActions(step, "yes", changed, agents), ...sideActions(step, "no", changed, agents)],
+      exits: [...goesOn ? [] : [yesWords(steps, yes, fresh("yes"))], ...noWords(steps, index, agents, path, fresh("no"), attempts)],
+      actions: (["yes", "no"] as const).flatMap((answer) => sideActions(step, answer, changed, agents, drawn, path.tracked)),
     };
   };
   const card = (step: PlaybookMilestoneDto): CardView => {
@@ -96,7 +98,7 @@ function yesWords(steps: readonly PlaybookMilestoneDto[], target: ExitTarget, fr
 }
 
 /** What a no does; nothing for a merge that is only waited for. */
-function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, path: ChangePath, fresh: boolean): readonly ExitWords[] {
+function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, path: ChangePath, fresh: boolean, attempts: number | null): readonly ExitWords[] {
   const step = steps[index]!;
   const target = noTarget(steps, index);
   const said = (text: string, to: ExitWords["to"] = null): ExitWords => ({ answer: "no", text, fixer: null, to, fresh });
@@ -105,10 +107,11 @@ function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: 
   const name = fixerOf(step, agents);
   const fixer = name === null ? null : { name, job: cleanLine(step.fixerJob?.name, 80) || "Fix it", provider: agents.find((agent) => agent.id === step.fixerTeamAgentId)?.provider };
   const fixed = (text: string, to: ExitWords["to"] = null): ExitWords => ({ ...said(text, to), fixer });
+  const tries = attempts ? `${attempts} ${attempts === 1 ? "try" : "tries"}` : null;
   switch (target.kind) {
     // Asking again later is no way of its own; the details tell when.
-    case "stay": return merge || !fixer ? [] : [fixed("then it is asked again")];
-    case "stopped": return [fixed(fixer ? "else it stops" : "stops")];
+    case "stay": return merge || !fixer ? [] : [fixed(`then it is asked again${tries ? `, at most ${tries}` : ""}`)];
+    case "stopped": return [fixed(fixer ? `else it stops${tries ? ` after ${tries}` : ""}` : "stops")];
     case "missing": return [said("leads to a step that was removed")];
     default: return target.kind === "step" ? [fixed(`${fixer ? "else " : ""}${target.index <= index ? "back to" : "on to"}`, named(steps, target))] : [];
   }

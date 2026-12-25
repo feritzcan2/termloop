@@ -2044,6 +2044,12 @@ async fn dispatch_inner(
             | "githubToken.remove" => {
                 super::handlers::github_token(&request.method, request.params, state).await
             }
+            "packageRegistry.list"
+            | "packageRegistry.give"
+            | "packageRegistry.replace"
+            | "packageRegistry.remove" => {
+                super::handlers::package_registry(&request.method, request.params, state).await
+            }
             "slack.status"
             | "slack.connect"
             | "slack.disconnect"
@@ -2095,7 +2101,7 @@ async fn dispatch_inner(
         if result.is_ok()
             && matches!(
                 request.method.as_str(),
-                "playbook.actionRunAgain" | "playbook.checkAgain"
+                "playbook.actionRunAgain" | "playbook.checkAgain" | "playbook.tryStep"
             )
         {
             state.tracker_runtime_wake.notify_one();

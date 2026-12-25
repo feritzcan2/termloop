@@ -8,9 +8,10 @@
 /* ---------- Menu ---------- */
 .menu { grid-area: menu; display: flex; flex-direction: column; width: var(--menu-width); min-height: 0; background: var(--app-shell); border-right: 1px solid var(--border); }
 .menu[hidden] { display: none; }
-.side-nav { flex: 1; min-height: 0; overflow-y: auto; padding: .7143rem .5714rem; }
+.side-nav { display: flex; flex-direction: column; gap: .7143rem; flex: 1; min-height: 0; overflow-y: auto; padding: .7143rem .5714rem; }
 .nav-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
-.nav-section { margin: 1.5714rem .6429rem .4286rem; font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--faint-foreground); }
+/* What all Projects share stands at the bottom, apart from the Project. */
+.nav-shared { margin-top: auto; padding-top: .7143rem; border-top: 1px solid var(--border); }
 .nav-empty { padding: .3571rem .5714rem; color: var(--faint-foreground); }
 .nav-item { display: flex; align-items: center; gap: .7143rem; height: var(--row-height); padding: 0 .5714rem; border: 1px solid transparent; border-radius: var(--radius-lg); color: var(--muted-foreground); font-size: var(--text-label); }
 .nav-item svg { flex: none; width: 1.2143rem; height: 1.2143rem; }
@@ -21,6 +22,7 @@
 .nav-item[aria-current] .nav-count { color: var(--muted-foreground); }
 .nav-item:focus-visible { outline-offset: -2px; border-radius: var(--radius-lg); }
 .nav-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-added { flex: none; min-width: 1.2857rem; padding: 0 .3571rem; border-radius: var(--radius-full); background: var(--brand); color: var(--brand-foreground); font-size: var(--text-caption); font-weight: var(--weight-medium); line-height: 1.2857rem; text-align: center; font-variant-numeric: tabular-nums; }
 :is(.nav-item, .switch-button, .bottom-bar) .status-dot { background: var(--status-waiting); }
 
 /* ---------- Project switch ---------- */
@@ -82,6 +84,12 @@ main { position: relative; flex: 1; min-height: 0; min-width: 0; overflow: auto;
 main > * { flex: none; }
 .stale-banner, .limited-banner { padding: .5rem var(--page-gutter); background: var(--surface); border-bottom: 1px solid var(--border); }
 .stale-banner { color: var(--warning-text); }
+.trouble-banner { display: flex; align-items: center; justify-content: space-between; gap: .4286rem 1rem; padding: .5rem var(--page-gutter); color: var(--warning-text); background: var(--surface); border-bottom: 1px solid var(--border); }
+.trouble-banner > .button { flex: none; }
+.environment-line { padding: .5rem var(--page-gutter); color: var(--muted-foreground); background: var(--surface); border-bottom: 1px solid var(--border); }
+.environment-line .link-button:has(+ .link-button) { margin-right: .5714rem; }
+.environment-line > div { max-width: 46rem; margin-top: .4286rem; }
+.environment-line > div > * + * { margin-top: .5714rem; }
 .limited-banner { color: var(--muted-foreground); }
 
 /* The bar at the top: where you are on the left, the page's actions right. */
@@ -101,6 +109,12 @@ main > * { flex: none; }
 .crumbs a, .crumbs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); }
 .crumbs a:hover { color: var(--foreground); text-decoration: none; }
 .crumbs [aria-current="page"] { color: var(--foreground); font-weight: var(--weight-medium); }
+.tabs { display: flex; align-self: stretch; gap: 1.2857rem; min-width: 0; margin-left: .1429rem; overflow-x: auto; scrollbar-width: none; }
+.tabs a { position: relative; flex: none; display: flex; align-items: center; gap: .4286rem; color: var(--muted-foreground); }
+.tabs a:hover { color: var(--foreground); text-decoration: none; }
+.tabs a[aria-current] { color: var(--foreground); font-weight: var(--weight-medium); box-shadow: inset 0 -2px var(--foreground); }
+.tabs a:focus-visible { outline-offset: -2px; }
+.tabs .status-dot { background: var(--status-waiting); }
 .page-tools { display: flex; align-items: center; justify-content: flex-end; gap: .5714rem; min-width: 0; margin-left: auto; }
 
 /* ---------- Narrow: the switch on top, the Project's pages below, the menu a drawer ---------- */
@@ -121,9 +135,10 @@ main > * { flex: none; }
   .bottom-bar a:hover { text-decoration: none; }
   .bottom-bar a[aria-current] { background: var(--surface-selected); color: var(--foreground); }
   .bottom-bar svg { width: 1.2857rem; height: 1.2857rem; }
+  .bottom-bar .nav-added { position: absolute; top: .1429rem; left: calc(50% + .4286rem); }
   .bottom-bar .status-dot { position: absolute; top: .4286rem; left: calc(50% + .7143rem); }
   .page-head { padding-left: var(--page-gutter); }
-  .crumbs { margin-left: 0; }
+  .crumbs, .tabs { margin-left: 0; }
   .page-tools { gap: .2857rem; }
   .page-tools .button.quiet { padding: 0 .3571rem; }
   .crumbs li:not(:last-child, :nth-last-child(2)) { display: none; }

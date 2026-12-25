@@ -4,8 +4,7 @@ import { programSetup, type ProgramSetup } from "./agent-setup.js";
 import type { GitHubAppStatus } from "./github-app.js";
 
 /** Whether the programs this server needs are installed and signed in, and
-    what to run on it when not. "Add project" and Settings › Runtimes both show
-    it. */
+    what to run on it when not. */
 
 /** One thing the server needs before a Project can run on its own. `ok` is
     null when the dashboard could not tell. `next` is what to run on the
@@ -27,12 +26,23 @@ export type SetupAgent = Readonly<{
   setup: ProgramSetup | null;
 }>;
 
-export type SetupReadiness = Readonly<{ github: SetupCheck; agents: readonly SetupAgent[] }>;
+export type SetupReadiness = Readonly<{ github: SetupCheck; agents: readonly SetupAgent[]; /** The App and tokens behind `github`; null while not known. */ githubStatus?: GitHubAppStatus | null }>;
+
+/** It can run, and nobody is still setting it up. */
+export function agentReady({ usable, setup }: SetupAgent): boolean {
+  return usable && !setup?.operation && !setup?.blocked;
+}
+
+/** Whether something keeps a Project from being added: GitHub is known to be
+    signed out, or no agent can run. */
+export function readinessBlocks(readiness: SetupReadiness): boolean {
+  return readiness.github.ok === false || !readiness.agents.some(agentReady);
+}
 
 const GH_SIGN_IN = "As the OS user the daemon runs as, run gh auth login, then check with gh auth status. For private repositories also run gh auth setup-git so Git can clone with that sign-in.";
 
-/** GitHub sign-in, read the same way `termloopctl teams status` reads it:
-    a `connected` GitHub integration or a stored access token counts. */
+/** GitHub sign-in: a stored access token, the server's own App or a
+    `connected` GitHub integration counts. */
 export function githubCheck(integrations: readonly IntegrationStatusDto[] | null, status: GitHubAppStatus | null = null): SetupCheck {
   const title = "GitHub sign-in on the server";
   const usable = status?.tokens?.filter((token) => token.state === "accepted") ?? [];
@@ -41,6 +51,7 @@ export function githubCheck(integrations: readonly IntegrationStatusDto[] | null
     const owners = usable.map((token) => `${cleanLine(token.owner, 40)} (as ${cleanLine(token.accountLogin, 40)})`).join(", ");
     return { ok: true, title, detail: `Access token stored for ${owners}. ${login ? `Other repositories use the server's login${login.account ? `, ${cleanLine(login.account, 80)}` : ""}.` : "Other owners' repositories need their own."}` };
   }
+  if (status?.state === "connected" && status.app) return { ok: true, title, detail: `The GitHub App ${cleanLine(status.app.name, 100)}.` };
   if (!integrations) return { ok: null, title, detail: "The dashboard could not read it.", next: GH_SIGN_IN };
   const github = integrations.filter((entry) => entry.provider === "github");
   const connected = github.find((entry) => entry.state === "connected");

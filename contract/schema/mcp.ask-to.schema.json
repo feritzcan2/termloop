@@ -3078,15 +3078,9 @@
           "description": "A registry only a person can open. It ends your run.",
           "type": "object",
           "additionalProperties": false,
-          "required": ["host", "kind", "why"],
+          "required": ["host"],
           "properties": {
-            "host": { "type": "string", "minLength": 1, "maxLength": 253 },
-            "kind": {
-              "description": "credential: it answers 401 or 403. privateRegistry: it has an address no container reaches.",
-              "type": "string",
-              "enum": ["credential", "privateRegistry"]
-            },
-            "why": { "type": "string", "minLength": 1, "maxLength": 300 }
+            "host": { "description": "As the repository names it, without a path.", "type": "string", "minLength": 1, "maxLength": 260 }
           }
         }
       }
@@ -3162,6 +3156,11 @@
         "waits": {
           "description": "For pullRequest, required. true: the change waits until that pull request landed; after a no that means the pull request fixes the cause, the agent looks for the cause first, opens nothing when the change did not cause it, and the step is asked again once the fix landed. It then needs onNo stay. false: the change goes on without it.",
           "type": "boolean"
+        },
+        "continuesStep": {
+          "description": "For agent: the id of the step whose conversation it goes on with, so that it remembers what it found out there. Its own step or an earlier one, also on an earlier line, answered by the Team agent that teamAgentId names here. Leave it out and it starts fresh.",
+          "type": "string",
+          "maxLength": 128
         },
         "tools": {
           "description": "For agent: exact names from allowedOutsideTools, as few as it needs.",

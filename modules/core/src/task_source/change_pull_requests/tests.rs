@@ -954,15 +954,23 @@ fn a_merged_closed_or_reverted_second_pull_request_is_followed() {
 fn one_refresh_asks_a_bounded_number_of_questions_and_the_next_goes_on() {
     let hosted = Hosted::new();
     let numbers = (1..=60).collect::<Vec<u64>>();
+    let start = hosted.oid("development");
+    // One Git call makes all the branches.
+    let branches = numbers
+        .iter()
+        .map(|number| format!("{start}:refs/heads/change-{number}"))
+        .collect::<Vec<_>>();
+    let mut fetch = vec!["fetch", "--quiet", "."];
+    fetch.extend(branches.iter().map(String::as_str));
+    hosted.git(&fetch);
     for number in &numbers {
         let branch = format!("change-{number}");
-        hosted.git(&["branch", &branch, "development"]);
         hosted.pull_requests.borrow_mut().insert(
             *number,
             PullRequest {
                 title: branch.clone(),
                 base: "development".into(),
-                start: hosted.oid("development"),
+                start: start.clone(),
                 branch,
                 merged_head: None,
                 merged: None,

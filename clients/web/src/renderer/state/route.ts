@@ -49,6 +49,7 @@ export type Route =
   | Readonly<{ view: "addProject"; repository?: string }>
   | Readonly<{ view: "github" }>
   | Readonly<{ view: "slack" }>
+  | Readonly<{ view: "packages" }>
   | Readonly<{ view: "health" }>
   | Readonly<{ view: "docker" }>
   | Readonly<{ view: "runs"; filter: RunFilter }>
@@ -141,6 +142,7 @@ export function parseRoute(hash: string): Route {
   if (segments[0] === "github" && segments.length === 1) return { view: "github" };
   if (segments[0] === "slack" && segments.length === 1) return { view: "slack" };
   if (segments[0] === "health" && segments.length === 1) return { view: "health" };
+  if (segments[0] === "packages" && segments.length === 1) return { view: "packages" };
   if (segments[0] === "docker" && segments.length === 1) return { view: "docker" };
   if (segments[0] === "agents") return parseAgents(segments);
   if (segments[0] === "tools" && segments.length === 1) return { view: "teamTools" };
@@ -195,6 +197,8 @@ export function routeHref(route: Route): string {
       return "#/github";
     case "slack":
       return "#/slack";
+    case "packages":
+      return "#/packages";
     case "health":
       return "#/health";
     case "docker":

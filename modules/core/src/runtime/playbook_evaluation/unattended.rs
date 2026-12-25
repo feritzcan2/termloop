@@ -10,6 +10,8 @@ use serde_json::Value;
 use crate::CoreRuntime;
 use termloop_domain::PlaybookStepVerdict;
 
+/// How each of these ends.
+const CHECKED_AGAIN: &str = "; TermLoop checks it again later.";
 pub(super) const EVALUATOR_DID_NOT_START: &str = "The Playbook evaluator could not start, so nobody checked this step. The server log says why. A person should look at it; TermLoop checks it again later.";
 const EVALUATOR_EXITED: &str = "The Playbook evaluator exited without reporting a verdict, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
 const EVALUATOR_MISSED_DEADLINE: &str = "The Playbook evaluator reported no verdict before its deadline and was stopped, so nobody checked this step. A person should look at it; TermLoop checks it again later.";
@@ -193,6 +195,9 @@ impl CoreRuntime {
             .get(check_id)
             .filter(|evaluation| evaluation.unattended)
             .cloned()?;
+        if self.end_step_trial_evaluation(check_id, &without_later_check(evidence)) {
+            return Some(serde_json::json!({"status": "idle"}));
+        }
         let now = termloop_platform::current_epoch_ms();
         self.validate_playbook_evaluation(&evaluation, now).ok()?;
         let result = self
@@ -215,6 +220,27 @@ impl CoreRuntime {
         // finished claim.
         Some(serde_json::json!({"status": "idle"}))
     }
+}
+
+impl CoreRuntime {
+    /// Ends a trial and its evaluator without an answer. Whether it was one.
+    pub(super) fn end_step_trial_evaluation(&mut self, check_id: &str, evidence: &str) -> bool {
+        if !self.stop_step_trial(check_id, evidence) {
+            return false;
+        }
+        if let Some(evaluation) = self.playbook_evaluation.evaluations.remove(check_id) {
+            self.mcp_authorizer.remove(&evaluation.session_id);
+            self.pending_agent_forks.remove(&evaluation.session_id);
+        }
+        true
+    }
+}
+
+/// Nobody comes back to a trial by itself.
+fn without_later_check(evidence: &str) -> std::borrow::Cow<'_, str> {
+    evidence
+        .strip_suffix(CHECKED_AGAIN)
+        .map_or(evidence.into(), |evidence| format!("{evidence}.").into())
 }
 
 impl super::PlaybookEvaluation {

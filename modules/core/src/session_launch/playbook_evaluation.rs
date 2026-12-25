@@ -57,9 +57,12 @@ impl CoreRuntime {
                 serde_json::json!({"status": "idle"}),
             ));
         }
-        self.playbook_evaluation
-            .waiting
-            .remove(&(capability.tracker_id.clone(), task_id.clone()));
+        let trial = self.is_step_trial(&capability.check_id);
+        if !trial {
+            self.playbook_evaluation
+                .waiting
+                .remove(&(capability.tracker_id.clone(), task_id.clone()));
+        }
         let comparing = change_comparison::pair_of(&claim.result).is_some();
         let claim = &self.with_compared_bases(claim)?;
         // Evaluate through a fork of the Agent that did the work: it knows
@@ -126,9 +129,14 @@ impl CoreRuntime {
             .unwrap_or_default();
         // The step being evaluated may choose its own model; a provider it
         // leaves unset follows the Project setting.
-        let step_model = self
-            .playbook_step_evaluator_models(&task_id, &capability.tracker_id)
-            .and_then(|models| models.model_for(&plan.agent_id).map(str::to_owned));
+        let step_models = if trial {
+            self.claimed_step_milestone(capability)
+                .and_then(|step| step.evaluator_models.clone())
+        } else {
+            self.playbook_step_evaluator_models(&task_id, &capability.tracker_id)
+        };
+        let step_model =
+            step_models.and_then(|models| models.model_for(&plan.agent_id).map(str::to_owned));
         let model = step_model.or(match plan.agent_id.as_str() {
             "codex" => settings.codex_model,
             "claude" => settings.claude_model,
@@ -144,11 +152,12 @@ impl CoreRuntime {
         if comparing {
             selection.permission = "plan".into();
         }
-        // Every unattended evaluator of a step; a comparison is asked once.
+        // Every unattended evaluator of a step; a comparison is asked once,
+        // and a trial never stands in for a check.
         let facts = plan
             .playbook_evaluator_context
             .as_ref()
-            .filter(|_| !comparing)
+            .filter(|_| !comparing && !trial)
             .map(|context| {
                 let agent = (&plan.agent_id, &plan.interactive_options);
                 let facts = AnswerFacts::of(context, &agent, &claim.result);
@@ -182,6 +191,10 @@ impl CoreRuntime {
                 plan.runs_headless_playbook_evaluator(),
                 facts,
             );
+            // No action goes on from a trial.
+            if !trial {
+                self.note_step_conversation(&plan, &capability.check_id);
+            }
         }
         if let Err(error) = self.record_playbook_evaluation_start(&plan, &capability.check_id) {
             self.playbook_evaluation
@@ -385,6 +398,7 @@ impl CoreRuntime {
             steward_wake: None,
             exit_taken: None,
             commands: None,
+            trial: self.is_step_trial(check_id),
             reading_only: plan
                 .playbook_evaluator_context
                 .as_ref()

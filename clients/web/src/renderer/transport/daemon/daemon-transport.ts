@@ -19,6 +19,7 @@ import { daemonHealth } from "./health.js";
 import { daemonRuns } from "./runs.js";
 import { daemonGitHubApp } from "./github-app.js";
 import { daemonProjectSettings } from "./project-settings.js";
+import { daemonPackageRegistries } from "./package-registries.js";
 import { daemonRunEnvironment } from "./run-environment.js";
 import { daemonProjectSetup } from "./project-setup.js";
 import { daemonRequests } from "./requests.js";
@@ -362,6 +363,7 @@ export function createDaemonTransport(options: DaemonTransportOptions): TeamsTra
     setup: daemonProjectSetup(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     settings: daemonProjectSettings(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
     developers: daemonDevelopers(() => newest()?.live() ?? null, () => newest()?.refreshSoon()),
+    registries: daemonPackageRegistries(() => newest()?.live() ?? null),
     runEnvironment: daemonRunEnvironment(() => newest()?.live() ?? null),
     runs: daemonRuns(() => newest()?.live() ?? null),
     health: daemonHealth(() => newest()?.live() ?? null),

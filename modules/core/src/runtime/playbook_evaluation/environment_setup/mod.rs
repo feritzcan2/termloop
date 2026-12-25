@@ -38,7 +38,8 @@ mod java;
 mod node;
 mod python;
 mod recipe;
-mod registry;
+pub(crate) mod registries;
+mod registry_wait;
 mod rust;
 pub mod set_up;
 mod versions;
@@ -95,6 +96,8 @@ pub struct DetectedEnvironment {
     proposal: Option<Proposal>,
     missing: Vec<Missing>,
     survey: Option<Survey>,
+    /// The private registries it names, when the repository could be read.
+    registries: Option<registries::NamedRegistries>,
 }
 
 /// What decides about an environment nobody asks for.
@@ -140,6 +143,7 @@ impl DetectedEnvironment {
             proposal: None,
             missing: vec![Missing::because(reason)],
             survey: None,
+            registries: None,
         }
     }
 
@@ -181,6 +185,7 @@ impl EnvironmentDetection {
             return DetectedEnvironment::without(MissingReason::RepositoryUnreadable);
         };
         let dependencies = dependencies_of(&found);
+        let registries = registries::NamedRegistries::of(&found);
         let mut recipe = recognise(&Files::new(found));
         let mut missing = recipe.missing.clone();
         missing.truncate(MISSING_MAX);
@@ -190,17 +195,18 @@ impl EnvironmentDetection {
             && missing.is_empty()
             && size.is_some_and(|size| size.working_files == 0);
         let fingerprint = sha256_hex(
-            json!([
-                image_hash(engine.containers, &recipe.image_plan()),
-                recipe.warm_up,
-                recipe.set_up,
-                recipe.hosts,
-                recipe.build,
-                missing,
-                has_nothing_to_build,
-            ])
-            .to_string()
-            .as_bytes(),
+            registries
+                .decides(json!([
+                    image_hash(engine.containers, &recipe.image_plan()),
+                    recipe.warm_up,
+                    recipe.set_up,
+                    recipe.hosts,
+                    recipe.build,
+                    missing,
+                    has_nothing_to_build,
+                ]))
+                .to_string()
+                .as_bytes(),
         );
         engine.containers.note_memory_guess(
             &self.project_id,
@@ -240,6 +246,7 @@ impl EnvironmentDetection {
                 general,
                 commit,
             }),
+            registries: Some(registries),
         }
     }
 

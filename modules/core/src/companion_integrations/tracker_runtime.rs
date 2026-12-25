@@ -12,6 +12,7 @@ pub(crate) mod pull_request_nudge;
 mod report;
 mod run_now;
 mod step_claims;
+pub(crate) mod step_trials;
 mod steward_claims;
 mod steward_disposal_nudge;
 
@@ -102,6 +103,8 @@ struct PendingStewardWake {
 #[derive(Default)]
 pub(crate) struct TrackerRuntimeState {
     health: HashMap<String, TrackerHealth>,
+    /// Trials of a step, by check. Never among the checks of its Routine.
+    step_trials: HashMap<String, step_trials::StepTrial>,
     reports: VecDeque<TrackerReport>,
     next_due_epoch_ms: HashMap<String, u64>,
     pending_steward_wakes: HashMap<String, PendingStewardWake>,
@@ -312,8 +315,12 @@ impl CoreRuntime {
     fn claimed_check(&self, capability: &TrackerCheckCapability) -> Option<&ActiveTrackerCheck> {
         self.tracker_runtime
             .health
-            .get(&capability.tracker_id)?
-            .check(&capability.check_id)
+            .get(&capability.tracker_id)
+            .and_then(|health| health.check(&capability.check_id))
+            .or_else(|| {
+                self.tracker_runtime
+                    .trial_check(&capability.tracker_id, &capability.check_id)
+            })
     }
 
     /// The question this exact claim was issued for.
@@ -477,9 +484,13 @@ impl CoreRuntime {
         let active = self
             .claimed_check(capability)
             .ok_or(CoreError::TrackerReportStale)?;
+        // A person asked for a trial, so it does not need the automation.
+        let trial = self.is_step_trial(&capability.check_id);
         // A step check belongs to its evaluator, not to the Steward session
         // that happened to be current when it was claimed.
-        let steward_current = if let Some(task_id) = active.step_task_id.as_deref() {
+        let steward_current = if trial {
+            true
+        } else if let Some(task_id) = active.step_task_id.as_deref() {
             self.playbook_automation_covers_task(&capability.project_id, task_id)
         } else {
             self.store.steward_configurations().iter().any(|steward| {
@@ -490,7 +501,7 @@ impl CoreRuntime {
                         == Some(capability.steward_session_id.as_str())
             })
         };
-        if !configuration.enabled
+        if !(configuration.enabled || trial)
             || configuration.project_id != capability.project_id
             || configuration.generation != capability.generation
             || active.check_id != capability.check_id
@@ -609,7 +620,8 @@ impl CoreRuntime {
     }
 
     /// The next check deadline, or the next start bound of an unattended
-    /// evaluator, whichever comes first: the deadline loop sweeps both.
+    /// evaluator, whichever comes first: the deadline loop sweeps both. It
+    /// starts the trials that were asked for too.
     pub fn next_tracker_deadline_epoch_ms(&self) -> Option<u64> {
         self.tracker_runtime
             .health
@@ -625,6 +637,7 @@ impl CoreRuntime {
                 }
             })
             .chain(self.next_unattended_evaluator_start_bound_epoch_ms())
+            .chain(self.tracker_runtime.trial_due_epoch_ms())
             .min()
     }
 
@@ -635,7 +648,9 @@ impl CoreRuntime {
         capability: &TrackerCheckCapability,
         deadline_epoch_ms: u64,
     ) {
-        if let Some(active) = self
+        if let Some(trial) = self.tracker_runtime.trial_check_mut(&capability.check_id) {
+            trial.deadline_epoch_ms = deadline_epoch_ms;
+        } else if let Some(active) = self
             .tracker_runtime
             .health
             .get_mut(&capability.tracker_id)
@@ -677,6 +692,9 @@ impl CoreRuntime {
     }
 
     pub fn release_steward_routine_claim(&mut self, capability: &TrackerCheckCapability) -> bool {
+        if self.stop_changed_step_trial(&capability.check_id) {
+            return true;
+        }
         let Some(active) = self.claimed_check(capability).cloned().filter(|active| {
             active.generation == capability.generation
                 && active.claimed_at_epoch_ms == capability.claimed_at_epoch_ms
@@ -758,6 +776,8 @@ impl CoreRuntime {
         self.tracker_runtime
             .health
             .retain(|routine_id, _| routine_ids.contains(routine_id.as_str()));
+        self.tracker_runtime
+            .retain_trials(|routine_id| routine_ids.contains(routine_id));
         self.tracker_runtime
             .reports
             .retain(|report| routine_ids.contains(report.routine_id.as_str()));

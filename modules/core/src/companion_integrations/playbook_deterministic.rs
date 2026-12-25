@@ -155,6 +155,7 @@ impl CoreRuntime {
             .playbook_evaluation
             .evaluations
             .contains_key(&capability.check_id)
+            || self.is_step_trial(&capability.check_id)
         {
             return None;
         }

@@ -4,16 +4,16 @@ import { ownerOf, tokenFor } from "../../state/github-token.js";
 import type { ProjectSetupPort } from "../../state/project-setup.js";
 import { agentChoices, githubCheck, type SetupAgent } from "../../state/server-readiness.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
-import { withDevelopers } from "./fixture-developers.js";
-import { pullRequestSource } from "./fixture-builders.js";
+import { projectSnapshot } from "./fixture-builders.js";
 
 /** "Add project" against nothing, for looking at the UI without a daemon:
     GitHub is signed in, Claude is ready, Codex is not installed, and
     `octo/private` behaves like a repository the server cannot read without
     an access token for its owner in `github`. A
     cloned repository appears as an empty Project, which finishing the setup
-    gives its pull-request source, where every developer starts off. `putProject` adds or replaces one. */
-export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number, github?: GitHubAppPort, agents: () => readonly SetupAgent[] = () => fixtureAgents()): ProjectSetupPort {
+    gives its pull-request source, where every developer starts off. Without
+    `login` the server has no GitHub login of its own. `putProject` adds or replaces one. */
+export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) => void, now: () => number, github?: GitHubAppPort, agents: () => readonly SetupAgent[] = () => fixtureAgents(), login = true): ProjectSetupPort {
   let next = 1;
   const added = new Map<string, TeamsProjectSnapshot>();
   const settle = <T>(value: T) => new Promise<T>((resolve) => setTimeout(() => resolve(value), 400));
@@ -25,7 +25,8 @@ export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) 
     readiness: async () => settle({
       ok: true,
       value: {
-        github: githubCheck([{ provider: "github", target: "github.com", state: "connected", account: "ayse-demir", credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }], await tokens()),
+        githubStatus: await tokens(),
+        github: githubCheck([{ provider: "github", target: "github.com", state: login ? "connected" : "notAuthenticated", account: login ? "ayse-demir" : null, credentialSource: null, capabilities: [], retryAfterEpochMs: null, checkedAtEpochMs: now() }], await tokens()),
         agents: agents(),
       },
     } as const),
@@ -40,11 +41,18 @@ export function fixtureProjectSetup(putProject: (project: TeamsProjectSnapshot) 
       putProject(snapshot);
       return settle({ ok: true, value: project } as const);
     },
-    remoteBranches: () => settle({ ok: true, value: ["main", "development", "master", "release/2026-12"] } as const),
+    defaultBranches: () => settle({ ok: true, value: ["development", "main"] } as const),
     finish: (plan) => {
       const snapshot = added.get(plan.projectId);
-      if (snapshot) putProject(withDevelopers({ ...snapshot, pullRequestSources: [pullRequestSource(plan.projectId, `source-${plan.projectId}`, plan.trackedBranches, plan.publishResults, now())] }, []));
-      return settle({ ok: true, value: { sourceCreated: true, developersStartOff: true, branches: plan.trackedBranches, pipelineName: `Pull request to ${plan.trackedBranches.at(-1) ?? "main"}` } } as const);
+      if (snapshot) putProject(projectSnapshot({
+        id: plan.projectId, name: snapshot.project.name, folder: snapshot.project.folder_path, pipelineName: `Pull request to ${plan.trackedBranches.at(-1)}`,
+        milestones: [
+          { id: "pr-review", title: "PR review", teamAgentId: "pr-reviewer", completeWhen: "The diff was reviewed and has no blocking problems." },
+          ...plan.trackedBranches.map((branch, index) => ({ id: `merged-to-${branch}`, title: `Merged to ${branch}`, check: { kind: index ? "changeReachedBranch" : "pullRequestMerged", baseBranch: branch } as const })),
+        ],
+        changes: [], trackedBranches: plan.trackedBranches, developers: [],
+      }, now()));
+      return settle({ ok: true, value: null } as const);
     },
   };
 }

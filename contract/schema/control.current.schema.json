@@ -1673,6 +1673,22 @@
         "$ref": "#/$defs/githubTokenRemoveResult"
       }
     },
+    "packageRegistry.list": {
+      "params": { "$ref": "#/$defs/emptyParams" },
+      "result": { "$ref": "#/$defs/packageRegistryStatusDto" }
+    },
+    "packageRegistry.give": {
+      "params": { "$ref": "#/$defs/packageRegistryPasswordParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
+    "packageRegistry.replace": {
+      "params": { "$ref": "#/$defs/packageRegistryPasswordParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
+    "packageRegistry.remove": {
+      "params": { "$ref": "#/$defs/packageRegistryRemoveParams" },
+      "result": { "$ref": "#/$defs/packageRegistryChangeResult" }
+    },
     "slack.status": {
       "params": { "$ref": "#/$defs/emptyParams" },
       "result": { "$ref": "#/$defs/slackStatusDto" }
@@ -1836,6 +1852,10 @@
     "playbook.checkAgain": {
       "params": { "$ref": "#/$defs/playbookCheckAgainParams" },
       "result": { "$ref": "#/$defs/playbookCheckAgainResult" }
+    },
+    "playbook.tryStep": {
+      "params": { "$ref": "#/$defs/playbookTryStepParams" },
+      "result": { "$ref": "#/$defs/playbookTryStepResult" }
     },
     "playbook.actionRunAgain": {
       "params": { "$ref": "#/$defs/playbookActionRunAgainParams" },
@@ -2996,6 +3016,10 @@
         "githubToken.choiceCancel",
         "githubToken.check",
         "githubToken.remove",
+        "packageRegistry.list",
+        "packageRegistry.give",
+        "packageRegistry.replace",
+        "packageRegistry.remove",
         "slack.status",
         "slack.connect",
         "slack.disconnect",
@@ -3025,6 +3049,7 @@
         "outsideTool.list",
         "outsideTool.update",
         "playbook.checkAgain",
+        "playbook.tryStep",
         "playbook.actionRunAgain",
         "developer.list",
         "developer.setEnabled",
@@ -3560,7 +3585,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 57,
+          "maxItems": 59,
           "uniqueItems": true
         }
       }
@@ -6560,7 +6585,8 @@
       "properties": {
         "current": { "description": "Runs that are not over, those at work first. Only on the first page.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/agentRunDto" } },
         "entries": { "description": "Runs that are over, the newest first.", "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/agentRunDto" } },
-        "nextCursor": { "description": "Absent when nothing older is kept.", "type": "string", "minLength": 1, "maxLength": 400 }
+        "nextCursor": { "description": "Absent when nothing older is kept.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "total": { "description": "How many runs match, on every page together. Only on the first page.", "type": "integer", "minimum": 0 }
       }
     },
     "agentRunDto": {
@@ -6588,6 +6614,7 @@
         "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "stepTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "actionName": { "description": "What a step's action does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "trial": { "description": "True for a check that only tried its step: nothing followed from it.", "type": "boolean" },
         "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
@@ -6976,9 +7003,29 @@
     "projectEnvironmentWait": {
       "x-codegen": true,
       "x-codegen-name": "ProjectEnvironmentWait",
-      "description": "docker: it does not answer. dockerUnsupported: this engine cannot limit what a setup reaches. disk: Docker's disk is full. download: a registry did not answer. server: other work comes first. The server looks again by itself.",
+      "description": "docker: it does not answer. dockerUnsupported: this engine cannot limit what a setup reaches. disk: Docker's disk is full. download: a registry did not answer. server: other work comes first. registryPassword: a private package registry wants a password from an admin, see registry. The server looks again by itself.",
       "type": "string",
-      "enum": ["docker", "dockerUnsupported", "trackedBranch", "repository", "disk", "download", "server"]
+      "enum": ["docker", "dockerUnsupported", "trackedBranch", "repository", "disk", "download", "server", "registryPassword"]
+    },
+    "packageRegistryKind": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryKind",
+      "description": "npm: also pnpm and Yarn. maven: also Gradle. pip: also uv and Poetry.",
+      "type": "string",
+      "enum": ["nuget", "npm", "maven", "pip", "composer", "rubygems", "go", "cargo"]
+    },
+    "projectRegistryNeedDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRegistryNeedDto",
+      "description": "missing: no admin gave a password for it. rejected: the registry does not take the one the server has. It can be there beside a ready environment, which stays in use.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "reason"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "$ref": "#/$defs/packageRegistryKind" },
+        "reason": { "type": "string", "enum": ["missing", "rejected"] }
+      }
     },
     "projectEnvironmentAttemptDto": {
       "x-codegen": true,
@@ -6991,7 +7038,7 @@
         "source": { "$ref": "#/$defs/projectEnvironmentLevel" },
         "step": { "$ref": "#/$defs/projectRunEnvironmentSetUpStep" },
         "failure": { "$ref": "#/$defs/projectRunEnvironmentSetUpFailure" },
-        "detail": { "description": "What the server has no recipe for; with registryRefused, the host of the registry. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
+        "detail": { "description": "What the server has no recipe for, or the host of the registry that wants a password. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
         "output": { "description": "The first errors of what failed, each once, and its end. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 }
       }
     },
@@ -7007,6 +7054,7 @@
         "level": { "description": "Of the environment that is on, when the server made it.", "$ref": "#/$defs/projectEnvironmentLevel" },
         "explanation": { "description": "One or two sentences for people. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1200 },
         "waitingFor": { "$ref": "#/$defs/projectEnvironmentWait" },
+        "registry": { "$ref": "#/$defs/projectRegistryNeedDto" },
         "attempts": { "description": "What did not work, the newest last.", "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/projectEnvironmentAttemptDto" } },
         "canRetry": { "description": "Whether project.runEnvironmentRetry would begin anew.", "type": "boolean" },
         "canTakeOver": { "description": "There and true when only project.runEnvironmentRetry with takeOver would: a person set the environment up or turned it off.", "type": "boolean" }
@@ -7400,7 +7448,7 @@
     "projectRunEnvironmentSetUpFailure": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentSetUpFailure",
-      "description": "downloadFailed: a registry did not hand an image out. imageFailed: the image could not be made. cacheFailed: a command that fetches the dependencies failed. installFailed: a command that lays them out for each run failed. buildFailed: the Project's own build, for an environment the server prepares by itself. noSpace: the engine's disk is full. notRecognised: the server has no recipe for it. agentUnavailable, agentGaveUp: of the setup agent. registryRefused: a registry wants a password, or has an address no container reaches; the detail of the attempt names its host. interrupted: the server stopped in it too often. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone.",
+      "description": "downloadFailed: a registry did not hand an image out. imageFailed: the image could not be made. cacheFailed: a command that fetches the dependencies failed. installFailed: a command that lays them out for each run failed. buildFailed: the Project's own build, for an environment the server prepares by itself. noSpace: the engine's disk is full. notRecognised: the server has no recipe for it. agentUnavailable, agentGaveUp: of the setup agent. interrupted: the server stopped in it too often. toolFailed: a tool did not answer with its version. configurationChanged: the environment was changed meanwhile and was left alone. registryPasswordNeeded: a private package registry, named in detail, wants a password nobody gave. registryPasswordRejected: it does not take the one the server has.",
       "type": "string",
       "enum": [
         "containerRuntimeUnavailable",
@@ -7419,8 +7467,9 @@
         "notRecognised",
         "agentUnavailable",
         "agentGaveUp",
-        "registryRefused",
-        "interrupted"
+        "interrupted",
+        "registryPasswordNeeded",
+        "registryPasswordRejected"
       ]
     },
     "projectRunEnvironmentBuildDto": {
@@ -21990,6 +22039,7 @@
         "tools": { "description": "Only for agent: the exact names of the outside tools it may use, each allowed with outsideTool.update. Absent or empty only with outsideServices or repository.", "type": "array", "minItems": 0, "maxItems": 12, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 200, "pattern": "^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$" } },
         "outsideServices": { "description": "For agent: services it uses as a whole, by the name people use, because their tools were not known. With it tools may be absent. A run gets their exact tools, and fails while a service is not connected.", "type": "array", "maxItems": 4, "uniqueItems": true, "items": { "type": "string", "minLength": 1, "maxLength": 80 } },
         "repository": { "description": "Only for agent. true: it also works in a private checkout of the repository, with bounded Git and GitHub tools of TermLoop, and what it does on GitHub is visible to everyone there. It never merges and never writes to a tracked or protected branch. Absent: outside tools only.", "type": "boolean" },
+        "continuesStep": { "description": "Only for agent. The step whose conversation it goes on with, so that it remembers what it found out there: its own step or an earlier one, answered by the same Team agent, which teamAgentId has to name. Absent: it starts fresh and knows only its instructions and the facts of the change. When it cannot go on it starts fresh too, and the run's note says why.", "type": "string", "minLength": 1, "maxLength": 128 },
         "recipient": { "description": "Only for agent. It writes to this person and nobody else, looked up for each pull request.", "$ref": "#/$defs/playbookActionRecipient" }
       }
     },
@@ -22113,6 +22163,7 @@
         "commentId": { "description": "GitHub's id of the posted comment.", "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "id": { "description": "For playbook.actionRunAgain.", "type": "string", "minLength": 1, "maxLength": 256 },
         "name": { "description": "For agent and pullRequest: what it does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 80 },
+        "note": { "description": "For agent: what TermLoop says about how it ran, such as why it started fresh instead of going on with an earlier conversation.", "type": "string", "minLength": 1, "maxLength": 500 },
         "message": { "description": "For agent and pullRequest: the sentence its agent reported. Untrusted text.", "type": "string", "minLength": 1, "maxLength": 500, "x-utf8-max-bytes": 500 },
         "waits": { "description": "For pullRequest: the change waits for it.", "type": "boolean" },
         "holds": { "description": "For pullRequest, present when true: the change is held at its step for it right now.", "type": "boolean" },
@@ -22147,6 +22198,50 @@
       "required": ["stateRevision"],
       "properties": {
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookTryStepParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTryStepParams",
+      "description": "Has the agent of a step look at a pull request's Task now, wherever that Task stands, without anything following from it: no answer is stored, the Task does not move, and no action, fixer, or message starts. The trial and what came of it are in playbook.runtime's stepTrials. Refused while the step is being tried, and for a step no agent answers.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "taskId", "milestoneId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "expectedRevision": { "description": "The state revision the caller last read.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookTryStepResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTryStepResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["trialId", "stateRevision"],
+      "properties": {
+        "trialId": { "description": "The id of its entry in stepTrials.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookStepTrialDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepTrialDto",
+      "description": "One trial of a step. It is no answer of the step.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "milestoneId", "taskId", "taskTitle", "outcome", "startedAtEpochMs", "hasRun"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "taskId": { "description": "The Task may no longer exist.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "taskTitle": { "description": "The title it had. Untrusted.", "type": "string", "minLength": 1, "maxLength": 4096 },
+        "outcome": { "type": "string", "enum": ["inProgress", "passed", "waiting", "blocked", "failed", "interrupted", "rewound"] },
+        "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "finishedAtEpochMs": { "description": "Absent while it runs, like evidence.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "evidence": { "description": "What the agent said, or why it said nothing. Untrusted.", "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "hasRun": { "description": "Whether agentRun.get has it, as a check with this id. False before its agent starts and when that never happened.", "type": "boolean" }
       }
     },
     "playbookActionRunAgainParams": {
@@ -23239,6 +23334,12 @@
           "type": "array",
           "maxItems": 200,
           "items": { "$ref": "#/$defs/playbookActionRunDto" }
+        },
+        "stepTrials": {
+          "description": "The newest trials of each step, at most five for one, the newest first. Absent when there was none.",
+          "type": "array",
+          "maxItems": 120,
+          "items": { "$ref": "#/$defs/playbookStepTrialDto" }
         },
         "pullRequestNeeds": {
           "description": "What the steps that open a pull request need and the Project lacks. Absent when no step opens one or nothing is known to be missing.",
@@ -26022,6 +26123,104 @@
       "required": ["status"],
       "properties": {
         "status": { "$ref": "#/$defs/slackStatusDto" }
+      }
+    },
+    "packageRegistryState": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryState",
+      "description": "unchecked: stored, and the registry was not asked with it yet. accepted, rejected: what the registry last answered.",
+      "type": "string",
+      "enum": ["unchecked", "accepted", "rejected"]
+    },
+    "packageRegistryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryDto",
+      "description": "One registry the server has a password for. Neither the password nor the user name is ever told.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "state", "sinceEpochMs", "givenAtEpochMs", "projectIds"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "description": "Absent while no Project names the registry.", "$ref": "#/$defs/packageRegistryKind" },
+        "state": { "$ref": "#/$defs/packageRegistryState" },
+        "sinceEpochMs": { "description": "When state began.", "type": "integer", "minimum": 0 },
+        "givenAtEpochMs": { "type": "integer", "minimum": 0 },
+        "projectIds": { "description": "Whose tracked branch names it.", "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "packageRegistryNeedDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryNeedDto",
+      "description": "A registry that Projects wait for and that has no password.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "projectIds"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "kind": { "$ref": "#/$defs/packageRegistryKind" },
+        "projectIds": { "type": "array", "items": { "type": "string", "minLength": 1 } }
+      }
+    },
+    "packageRegistryStatusDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryStatusDto",
+      "description": "For admins only.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["registries", "needed"],
+      "properties": {
+        "registries": { "type": "array", "maxItems": 100, "items": { "$ref": "#/$defs/packageRegistryDto" } },
+        "needed": { "type": "array", "items": { "$ref": "#/$defs/packageRegistryNeedDto" } },
+        "storedUnreadable": { "description": "The stored passwords cannot be read: they have to be given again.", "type": "boolean" }
+      }
+    },
+    "packageRegistryPasswordParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryPasswordParams",
+      "description": "One password for each host, for the whole server. It is used only to fetch packages for Projects whose tracked branch names the host, and is also the permission to reach exactly that host on a private address.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host", "password"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 },
+        "userName": { "description": "Only for a registry that wants one; an access token mostly needs none.", "type": "string", "minLength": 1, "maxLength": 256 },
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 8192,
+          "x-secret": true,
+          "description": "A password or an access token. Write only: no answer, event, or log ever holds it."
+        }
+      }
+    },
+    "packageRegistryRemoveParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryRemoveParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host"],
+      "properties": {
+        "host": { "description": "host or host:port, in small letters, without https:// and without a path. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 260 }
+      }
+    },
+    "packageRegistryRefusal": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryRefusal",
+      "description": "alreadyGiven: use packageRegistry.replace. notGiven: there is none to replace or remove. rejected: the registry was asked and does not take it; what was stored before stays. storageFailed: it could not be written. unavailable: this server cannot keep one.",
+      "type": "string",
+      "enum": ["hostMalformed", "userNameMalformed", "passwordMalformed", "alreadyGiven", "notGiven", "tooMany", "rejected", "storageFailed", "unavailable"]
+    },
+    "packageRegistryChangeResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PackageRegistryChangeResult",
+      "description": "refusal is there exactly when accepted is false: nothing changed then.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["accepted", "status"],
+      "properties": {
+        "accepted": { "type": "boolean" },
+        "refusal": { "$ref": "#/$defs/packageRegistryRefusal" },
+        "status": { "$ref": "#/$defs/packageRegistryStatusDto" }
       }
     },
     "slackConnectParams": {

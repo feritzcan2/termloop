@@ -14,8 +14,8 @@ use termloop_domain::{
 use termloop_platform::Cancellation;
 
 use super::agent::{AGENT_TIME, Judged, Next, SetupAgent, Workbench, environment_of, plan_of};
-use super::registry::{self, RefusedRegistry};
 use super::{DetectedEnvironment, Proposal, image_hash};
+use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
 use crate::runtime::playbook_evaluation::run_container::cache::RunCacheMount;
@@ -87,6 +87,7 @@ pub struct EnvironmentSetupPlan {
     request: EvaluationWorkspaceRequest,
     volume: String,
     proposal: Proposal,
+    registries: PackageRegistries,
     /// Then a Project that does not build has no environment of this kind.
     must_build: bool,
     known: Option<AgentEnvironmentSetup>,
@@ -119,8 +120,8 @@ struct Made {
 pub(super) enum Ended {
     Cancelled,
     Failed(Failure, Option<String>),
-    /// Only a person can open this registry. With what the command printed.
-    RegistryRefused(RefusedRegistry, Option<String>),
+    /// The packages are behind a password.
+    Registry(RegistryNeed, Option<String>),
 }
 
 impl From<Failure> for Ended {
@@ -174,7 +175,7 @@ impl EnvironmentSetupPlan {
             } else if result.is_err() && Instant::now() >= ends_at {
                 Err(Failure::TimedOut.into())
             } else {
-                result.map_err(Ended::or_refused_registry)
+                result.map_err(|ended| self.or_registry(ended))
             },
             leftover,
         }
@@ -216,7 +217,8 @@ impl EnvironmentSetupPlan {
         let known = self.known.as_ref().map(|known| {
             (
                 known,
-                self.repeats(&containers, &workspace, known, reached, leftover),
+                self.repeats(&containers, &workspace, known, reached, leftover)
+                    .map_err(|ended| self.or_registry(ended)),
             )
         });
         match (known, &self.agent) {
@@ -253,13 +255,22 @@ impl EnvironmentSetupPlan {
                 &self.builder_request(workspace, &usual.environment, RunNetwork::Internet),
             )
             .map_err(|failure| image_failed(failure, Failure::ContainerFailed))?;
+        if let Some(need) = self.closed_registry(&builder) {
+            if !builder.remove() {
+                leftover.get_or_insert(builder);
+            }
+            return Err(Ended::Registry(need, None));
+        }
         bench.opens(builder.clone());
         reached(EnvironmentSetupStep::Agent);
         let mut last = None;
         let result = loop {
             match bench.next(&self.cancelled, ends_at) {
                 Next::Submitted(setup) => {
-                    match self.repeats(containers, workspace, &setup, &|_| (), leftover) {
+                    let tried = self
+                        .repeats(containers, workspace, &setup, &|_| (), leftover)
+                        .map_err(|ended| self.or_registry(ended));
+                    match tried {
                         Ok(made) => {
                             bench.judges(Judged::Accepted);
                             break Ok(made);
@@ -276,7 +287,7 @@ impl EnvironmentSetupPlan {
                         }
                     }
                 }
-                Next::Needs(registry) => break Err(Ended::RegistryRefused(registry, None)),
+                Next::Needs(need) => break Err(Ended::Registry(need, None)),
                 Next::Gone => break Err(gave_up(last)),
                 // `run` says which of the two it was.
                 Next::Over => break Err(Failure::TimedOut.into()),
@@ -288,6 +299,53 @@ impl EnvironmentSetupPlan {
             return result.and(Err(Failure::ContainerFailed.into()));
         }
         result
+    }
+
+    /// A registry the repository names that lets nobody in without a password,
+    /// or that no container reaches: no agent gets past it. It is asked from
+    /// the untouched container, which reaches public addresses only.
+    fn closed_registry(&self, builder: &RunContainer) -> Option<RegistryNeed> {
+        let unopened = self.registries.unopened(&self.request.project_id);
+        if unopened.is_empty() {
+            return None;
+        }
+        let asks = unopened
+            .iter()
+            .map(|(_, address)| {
+                // An address holds no quote, see `registries::addresses`.
+                format!(
+                    "curl -gs -m 10 -o /dev/null -w '%{{http_code}} %{{http_connect}}\\n' '{address}'"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let answer = builder
+            .run_command(&asks, None, crate::CommandUser::Own)
+            .ok()?;
+        answer
+            .output
+            .lines()
+            .zip(unopened)
+            .find_map(|(line, (need, _))| {
+                let (answered, connected) = line.trim().split_once(' ')?;
+                (answered == "401" || connected == "403").then_some(need)
+            })
+    }
+
+    /// A failure as what it comes down to when a registry is behind it. A
+    /// failed build does not count: a test may print the same.
+    fn or_registry(&self, ended: Ended) -> Ended {
+        let Ended::Failed(Failure::ImageFailed | Failure::InstallFailed, Some(output)) = &ended
+        else {
+            return ended;
+        };
+        match self
+            .registries
+            .refused_elsewhere(&self.request.project_id, output)
+        {
+            Some(need) => Ended::Registry(need, Some(output.clone())),
+            None => ended,
+        }
     }
 
     /// Does what an agent wrote, in clean containers, and tries it as a run
@@ -401,6 +459,8 @@ impl EnvironmentSetupPlan {
         let mut cache = None;
         if trying.environment.has_cache() {
             self.goes_on()?;
+            let access = self.registries.access_of(&self.request.project_id);
+            containers.reach_registries(access.clone());
             let started = termloop_platform::current_epoch_ms();
             let warmed = containers.warm_up(&request);
             *leftover = warmed.leftover;
@@ -409,15 +469,21 @@ impl EnvironmentSetupPlan {
                 .into_iter()
                 .map(recorded)
                 .collect::<Vec<_>>();
-            if let Some(failed) = commands
+            let failed = commands
                 .iter()
                 .find(|command| command.exit_code != Some(0))
-                .filter(|_| warmed.failure != Some(RunContainerFailure::DiskLimit))
-            {
-                return Err(Ended::Failed(
-                    Failure::CacheFailed,
-                    kept(&format!("{}\n{}", failed.command, failed.output)),
-                ));
+                .filter(|_| warmed.failure != Some(RunContainerFailure::DiskLimit));
+            let need = self.registries.settle(
+                &self.request.project_id,
+                access.as_deref(),
+                failed.map(|command| command.output.as_str()),
+            );
+            if let Some(failed) = failed {
+                let output = kept(&format!("{}\n{}", failed.command, failed.output));
+                return Err(match need {
+                    Some(need) => Ended::Registry(need, output),
+                    None => Ended::Failed(Failure::CacheFailed, output),
+                });
             }
             if let Some(failure) = warmed.failure {
                 return Err(container_failed(failure).into());
@@ -503,8 +569,8 @@ impl Ended {
     /// Whether another setup could do better, and not another time.
     fn is_of_the_project(&self) -> bool {
         match self {
-            Self::Cancelled => false,
-            Self::RegistryRefused(..) => true,
+            // An agent has no password either.
+            Self::Cancelled | Self::Registry(..) => false,
             Self::Failed(failure, _) => matches!(
                 failure,
                 Failure::ImageFailed
@@ -514,16 +580,6 @@ impl Ended {
                     | Failure::BuildFailed
                     | Failure::DiskLimit
             ),
-        }
-    }
-
-    fn or_refused_registry(self) -> Self {
-        match self {
-            Self::Failed(failure, output) => match registry::behind(failure, output.as_deref()) {
-                Some(registry) => Self::RegistryRefused(registry, output),
-                None => Self::Failed(failure, output),
-            },
-            ended => ended,
         }
     }
 
@@ -541,8 +597,7 @@ impl Ended {
                 },
                 output,
             ),
-            Self::RegistryRefused(_, output) => ("A registry refused it.", output),
-            Self::Cancelled => ("The setup is over.", &None),
+            Self::Cancelled | Self::Registry(..) => ("The setup is over.", &None),
         };
         Judged::Refused {
             reason: reason.into(),
@@ -567,9 +622,8 @@ fn was_changed(
 /// Of an agent that ended without one that works, with what its last
 /// submission failed with.
 fn gave_up(last: Option<Ended>) -> Ended {
-    match last.map(Ended::or_refused_registry) {
+    match last {
         Some(Ended::Failed(_, output)) => Ended::Failed(Failure::AgentGaveUp, output),
-        Some(refused @ Ended::RegistryRefused(..)) => refused,
         _ => Failure::AgentGaveUp.into(),
     }
 }
@@ -645,6 +699,7 @@ impl CoreRuntime {
         if let Some(refusal) = self.environment_set_up_refusal(project_id) {
             return Ok(Err(refusal));
         }
+        self.note_named_registries(project_id, detected.registries);
         let Some(proposal) = detected.proposal else {
             return Ok(Err(NOT_POSSIBLE));
         };
@@ -705,7 +760,7 @@ impl CoreRuntime {
             .as_ref()
             .filter(|tries| tries.source == RunEnvironmentSource::Agent)
             .filter(|_| self.environment_setup_agent().is_some())
-            .map(|_| Arc::<Workbench>::default());
+            .map(|_| Arc::new(Workbench::new(self.package_registries.clone(), project_id)));
         let must_build = tries.as_ref().is_some_and(|tries| tries.source.is_tried());
         let cancelled = Cancellation::default();
         let tracked_branches = self.tracked_branches(project_id);
@@ -748,6 +803,7 @@ impl CoreRuntime {
                 known_bases: Vec::new(),
             },
             volume,
+            registries: self.package_registries.clone(),
             must_build,
             known,
             agent,
@@ -821,7 +877,7 @@ impl CoreRuntime {
             _ if running.cancelled.is_cancelled() => (EnvironmentSetupState::Cancelled, None),
             Ok(_) => (EnvironmentSetupState::Succeeded, None),
             Err(Ended::Cancelled) => (EnvironmentSetupState::Cancelled, None),
-            Err(Ended::Failed(_, output) | Ended::RegistryRefused(_, output)) => {
+            Err(Ended::Failed(_, output) | Ended::Registry(_, output)) => {
                 (EnvironmentSetupState::Failed, output.clone())
             }
         };
@@ -877,9 +933,9 @@ impl CoreRuntime {
                 record.failure = Some(failure);
                 record.output = output;
             }
-            Err(Ended::RegistryRefused(_, output)) => {
+            Err(Ended::Registry(need, output)) => {
                 record.state = EnvironmentSetupState::Failed;
-                record.failure = Some(Failure::RegistryRefused);
+                record.failure = Some(need.failure());
                 record.output = output;
             }
         }

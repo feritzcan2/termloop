@@ -427,6 +427,7 @@ struct Engine {
     facts: &'static str,
     proxy: bool,
     fails: &'static str,
+    /// What a failure prints.
     says: &'static str,
     /// Of the image, once it was asked for.
     label: Option<&'static str>,
@@ -1148,3 +1149,4 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
 mod agent;
 mod automation;
 mod killed;
+mod registry_wait;

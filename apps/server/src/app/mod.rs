@@ -355,6 +355,10 @@ fn configure_teams(
     if let Err(error) = core.configure_slack(state_directory, slack_api()) {
         tracing::warn!(%error, "Slack stays off until it is connected again or disconnected");
     }
+    let registries = termloop_core::package_registries::RegistryClient::new();
+    if let Err(error) = core.configure_package_registries(state_directory, registries) {
+        tracing::warn!(%error, "private package registries stay closed until their passwords are given again");
+    }
     core.configure_evaluation_workspaces(Arc::new(
         termloop_core::EvaluationWorktrees::new(state_directory)
             .with_github(core.github_app_connection()),

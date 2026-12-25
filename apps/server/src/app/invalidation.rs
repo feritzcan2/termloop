@@ -629,6 +629,7 @@ mod tests {
             "teamAgent.delete",
             "outsideTool.update",
             "playbook.checkAgain",
+            "playbook.tryStep",
             "playbook.actionRunAgain",
             "developer.setEnabled",
             "developer.contactSet",

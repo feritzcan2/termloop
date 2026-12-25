@@ -22,7 +22,7 @@ impl CoreRuntime {
             .store
             .playbook_evaluations()
             .iter()
-            .filter(|record| record.project_id == project_id)
+            .filter(|record| record.project_id == project_id && !record.trial)
             .collect::<Vec<_>>();
         entries.sort_by(|a, b| (b.started_at_epoch_ms, &b.id).cmp(&(a.started_at_epoch_ms, &a.id)));
         Ok(
@@ -66,7 +66,9 @@ impl CoreRuntime {
             .store
             .playbook_evaluations()
             .iter()
-            .filter(|record| record.project_id == project_id && record.task_id == task_id)
+            .filter(|record| {
+                record.project_id == project_id && record.task_id == task_id && !record.trial
+            })
             .collect::<Vec<_>>();
         for record in &evaluations {
             let at = record
@@ -235,12 +237,7 @@ impl CoreRuntime {
         record.finished_at_epoch_ms = Some(answer.decided_at_epoch_ms);
         record.evidence = answer.evidence.clone();
         record.pull_request_number = answer.pull_request_number;
-        record.criteria = self
-            .playbook_evaluation
-            .evaluations
-            .get(check_id)
-            .map(|evaluation| evaluation.criteria.clone())
-            .unwrap_or_default();
+        record.criteria = self.staged_evaluation_criteria(check_id);
         record.commands = self.noted_run_commands(check_id);
         Some(record)
     }

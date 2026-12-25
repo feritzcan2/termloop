@@ -10,6 +10,8 @@ import { waitRemedy, type WaitRemedy } from "./wait-remedy.js";
 /** One thing a step did, or has to do, about an answer of one change. */
 export type ActionRunView = Readonly<{
   key: string;
+  /** Its name at the server; null from one that gives none. */
+  id: string | null;
   label: string;
   tone: StatusTone;
   kind: PlaybookActionRunDto["kind"];
@@ -19,9 +21,11 @@ export type ActionRunView = Readonly<{
   headCommit: string | null;
   /** Why it waits or failed; empty when there is nothing to say. */
   reason: string;
+  /** What TermLoop itself says about how it went. */
+  note: string;
   /** What the acting agent said about it, its own words. */
   message: string;
-  /** What it waits for or failed on is the Project's run environment. */
+  /** What it waits for or failed on is the Project's environment. */
   remedy: WaitRemedy | null;
   /** It could not be done, or nobody knows whether it was. */
   error: boolean;
@@ -95,7 +99,7 @@ const REASONS: Record<PlaybookActionReason, string> = {
   noReport: "Its agent ended without saying whether it did it, so it may have happened.",
   timedOut: "Its agent took too long and was stopped, so it may have happened.",
   serverStopped: "The server stopped while the agent was at work, so it may have happened.",
-  runEnvironmentOff: "This Project has no run environment turned on. An admin sets it up in the Project's settings.",
+  runEnvironmentOff: "Agents cannot write or test code in this Project yet.",
   branchNotTracked: "The Project does not follow the branch it would go to.",
   agentCannotWrite: "Its agent may not write code. Ask the assistant to change that, or to name another agent.",
   tooManyAtOnce: "Another pull request is being written. It starts when that one is ready.",
@@ -188,6 +192,7 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
       const to = sentTo(run);
       return {
         key: run.id ?? `${index}:${run.createdAtEpochMs}`,
+        id: run.id ?? null,
         label: to ? "Sent" : state.label,
         tone: state.tone,
         kind: run.kind,
@@ -196,6 +201,7 @@ export function stepActionRuns(milestoneId: string, taskId: string, snapshot: Te
         headCommit: shortCommit(run.headCommit),
         reason: waits,
         remedy: waitRemedy(run.reason ?? (opens ? run.waitReason : null)),
+        note: cleanLine(run.note, 600),
         message: cleanText(run.message, 600),
         error: state.tone === "error",
         // An agent that says it failed may have done a part of it.

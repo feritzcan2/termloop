@@ -312,6 +312,31 @@ pub fn claude_conversation_transcript_exists(
     Some(false)
 }
 
+/// Whether the transcript is certainly there for a run about to start in
+/// `environment`, the server user's own provider root included. Anything that
+/// cannot be told counts as gone: whoever asks has another way to start.
+pub fn claude_conversation_is_kept(
+    account: Option<&AgentAccountContext>,
+    resume: &ResumeRef,
+    environment: &termloop_platform::LaunchEnvironment,
+) -> bool {
+    let root = match account.and_then(|account| account.config_directory.clone()) {
+        Some(root) => Some(root),
+        None => environment
+            .entries()
+            .find(|(key, value)| *key == "CLAUDE_CONFIG_DIR" && !value.is_empty())
+            .map(|(_, value)| std::path::PathBuf::from(value))
+            .or_else(|| user_home_directory().map(|home| home.join(".claude"))),
+    };
+    let account = root.map(|root| AgentAccountContext {
+        agent_id: "claude".into(),
+        account_id: String::new(),
+        name: String::new(),
+        config_directory: Some(root),
+    });
+    claude_conversation_transcript_exists(account.as_ref(), resume) == Some(true)
+}
+
 fn identifies_conversation(bytes: &[u8], resume: &ResumeRef) -> bool {
     bytes
         .split(|byte| *byte == b'\n')
@@ -587,6 +612,15 @@ mod tests {
             ),
             None
         );
+        // For a launch that has another way, only a certain yes counts, also
+        // in the root the server user's own agent uses.
+        let none = termloop_platform::LaunchEnvironment::isolated_process_baseline();
+        let own = none.clone().with_explicit("CLAUDE_CONFIG_DIR", &root);
+        assert!(claude_conversation_is_kept(Some(&account), &resume, &none));
+        assert!(claude_conversation_is_kept(Some(&ambient), &resume, &own));
+        std::fs::remove_file(project.join(format!("{}.jsonl", resume.native_session_id))).unwrap();
+        assert!(!claude_conversation_is_kept(Some(&account), &resume, &none));
+        assert!(!claude_conversation_is_kept(Some(&ambient), &resume, &own));
         std::fs::remove_dir_all(root).unwrap();
     }
 

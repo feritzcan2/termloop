@@ -163,7 +163,7 @@ describe("the page", () => {
     expect([...main().querySelectorAll(".folder-row h4")].map((name) => name.textContent)).toEqual(SNAPSHOT.projects.map(({ project }) => project.name));
     expect(main().querySelector(".measure-words.leaking")!.textContent).toBe("Rising: up 112 MB in the last 12 hours");
     expect([...main().querySelectorAll("button:not(.menu-toggle)")].map((button) => button.textContent)).toEqual(["24 hours", "7 days"]);
-    expect(container.querySelector('.nav-item[aria-current="page"]')!.textContent).toBe("Health");
+    expect(container.querySelector('.tabs [aria-current="page"]')!.textContent).toBe("Health");
   });
 
   it("reads the other span, and reads again every minute", async () => {

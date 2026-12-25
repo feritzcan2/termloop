@@ -6,6 +6,7 @@ import {
   GITHUB_APP_DEFAULT_NAME,
   GITHUB_APP_LIMITS,
   githubUrl,
+  rememberGitHubPlace,
   type GitHubAppCreation,
   type GitHubAppDraft,
   type GitHubAppPort,
@@ -223,7 +224,7 @@ function TokensUnreadable(props: { port: GitHubAppPort; admin: boolean; connecte
   </section>;
 }
 
-function CreateApp(props: { port: GitHubAppPort; connected: boolean }) {
+export function CreateApp(props: { port: GitHubAppPort; connected: boolean }) {
   const [draft, setDraft] = useState<GitHubAppDraft>({ organization: "", name: GITHUB_APP_DEFAULT_NAME });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -242,7 +243,7 @@ function CreateApp(props: { port: GitHubAppPort; connected: boolean }) {
     const result = await props.port.begin(`${window.location.origin}/`, draft);
     if (!result.ok) stop(result.message);
     else if (!creationAction(result.value)) stop("The server named a page that is not on GitHub. Nothing was sent.");
-    else setCreation(result.value);
+    else { rememberGitHubPlace(() => window.sessionStorage, window.location.hash); setCreation(result.value); }
   };
   return <>
     <p>With its own GitHub App, the server acts under the App's name, only on the repositories you install it on.</p>

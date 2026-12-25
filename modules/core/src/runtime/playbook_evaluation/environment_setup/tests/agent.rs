@@ -1,6 +1,6 @@
 //! What no recipe covers, worked out by a stand-in for the setup agent.
 
-use termloop_domain::{EnvironmentAskKind, RunEnvironmentSource as Source};
+use termloop_domain::RunEnvironmentSource as Source;
 use termloop_platform::Cancellation;
 
 use super::automation::RUBY;
@@ -9,9 +9,7 @@ use crate::runtime::playbook_evaluation::environment_setup::agent::Workbench;
 use crate::runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 use crate::session_launch::{AgentMcpRole, PlannedEvaluator, planned_evaluator};
 
-const TOKEN: &str = "setup-token";
-
-fn ruby(check: &str) -> Value {
+pub(super) fn ruby(check: &str) -> Value {
     json!({
         "script": "set -e\napt-get install -y ruby-full",
         "environment": [{"name": "BUNDLE_PATH", "value": "/home/termloop/cache/bundle"}],
@@ -35,12 +33,16 @@ impl Drop for CalledOff {
 impl Setting {
     /// Does the setup that is due, with `agent` at its workbench once one is
     /// asked. It leaves when `agent` returns.
-    fn sets_up_with(&mut self, mut agent: impl FnMut(&Workbench, &PlannedEvaluator)) -> Value {
+    pub(super) fn sets_up_with(
+        &mut self,
+        mut agent: impl FnMut(&Workbench, &PlannedEvaluator),
+    ) -> Value {
         let AutomaticStep::SetUp(plan) = self.look() else {
             panic!("nothing began: {}", self.automation());
         };
         let run_id = plan.run_id().to_owned();
         let called_off = CalledOff(plan.cancellation());
+        let token = format!("token-of-{run_id}");
         let (tell, told) = std::sync::mpsc::channel();
         let end = std::thread::scope(|scope| {
             let worker = scope.spawn(move || plan.run(|step| tell.send(step).unwrap()));
@@ -63,7 +65,7 @@ impl Setting {
                 let role = AgentMcpRole::EnvironmentSetup {
                     run_id: run_id.clone(),
                 };
-                self.run.register_as(&planned.session_id, role, TOKEN);
+                self.run.register_as(&planned.session_id, role, &token);
                 let runtime = &mut self.run.runtime;
                 assert!(
                     !runtime
@@ -71,20 +73,20 @@ impl Setting {
                         .unwrap()
                         .contains(&planned.session_id)
                 );
-                let bench = runtime.environment_workbench_of(TOKEN).unwrap();
+                let bench = runtime.environment_workbench_of(&token).unwrap();
                 agent(&bench, &planned);
                 runtime.note_environment_setup_exit(&planned.session_id, 1);
             }
             worker.join().unwrap()
         });
         self.finish(&run_id, end);
-        assert!(self.run.runtime.environment_workbench_of(TOKEN).is_err());
+        assert!(self.run.runtime.environment_workbench_of(&token).is_err());
         assert_eq!(self.leases(), 0);
         self.status()["setUp"].clone()
     }
 }
 
-fn no_agent(_: &Workbench, _: &PlannedEvaluator) {
+pub(super) fn no_agent(_: &Workbench, _: &PlannedEvaluator) {
     panic!("an agent was asked");
 }
 
@@ -221,51 +223,6 @@ fn an_agent_that_finds_nothing_leaves_the_usual_tools() {
     setting.holds(&RUBY);
     let set_up = setting.sets_up_with(|_, _| {});
     assert_eq!(set_up["failure"], "agentGaveUp");
-}
-
-#[test]
-fn a_registry_only_a_person_can_open_is_named() {
-    let mut setting = Setting::automatic();
-    setting.has_agent(true);
-    setting.holds(&RUBY);
-    let set_up = setting.sets_up_with(|bench, _| {
-        let needs = |host: &str| {
-            json!({"needs": {
-                "host": host, "kind": "credential", "why": "bundle install answers 401.",
-            }})
-        };
-        let refused = bench.submit(needs("https://gems.acme.example/x"));
-        assert_eq!(refused["status"], "refused");
-        let noted = bench.submit(needs("gems.acme.example"));
-        assert_eq!(noted["status"], "noted");
-    });
-    assert_eq!(set_up["failure"], "registryRefused");
-    let asked = |setting: &Setting| {
-        let store = &setting.run.runtime.store;
-        let automation = store.environment_automation(&setting.run.project).unwrap();
-        assert_eq!(automation.asks.len(), 1);
-        assert_eq!(automation.asks[0].kind, EnvironmentAskKind::Credential);
-        automation.asks[0].value.clone()
-    };
-    assert_eq!(asked(&setting), "gems.acme.example");
-    assert_eq!(setting.prepares(), [Source::General]);
-    assert_eq!(asked(&setting), "gems.acme.example");
-    let explanation = setting.automation()["explanation"].to_string();
-    assert!(explanation.contains("gems.acme.example wants a password"));
-
-    // A recipe that meets one does not ask an agent, who has no password.
-    let mut setting = Setting::automatic();
-    setting.has_agent(true);
-    setting.engine(Engine {
-        fails: "--store-dir /cache/pnpm",
-        says: "npm error 401 Unauthorized - GET https://npm.acme.example/@acme%2fui",
-        ..ENGINE
-    });
-    assert_eq!(setting.prepares(), [Source::Recipe, Source::General]);
-    assert_eq!(asked(&setting), "npm.acme.example");
-    let attempt = setting.automation()["attempts"][0].clone();
-    assert_eq!(attempt["failure"], "registryRefused");
-    assert_eq!(attempt["detail"], "npm.acme.example");
 }
 
 #[test]

@@ -10,12 +10,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    AgentEnvironmentSetup, AgentLaunchSelection, EnvironmentAskKind, EnvironmentVariable,
-    ProjectRunEnvironment, RunEnvironmentSource, may_not_be_public, valid_environment_text,
+    AgentEnvironmentSetup, AgentLaunchSelection, EnvironmentVariable, ProjectRunEnvironment,
+    RunEnvironmentSource, may_not_be_public,
 };
 use termloop_platform::Cancellation;
 
-use super::registry::{RefusedRegistry, valid_host};
+use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
 use crate::runtime::playbook_evaluation::run_container::memory_gate::light::only_runs_these;
 use crate::runtime::playbook_evaluation::run_container::{
@@ -34,7 +34,7 @@ const PROVES_NOTHING: &[&str] = &[":", "exit", "export", "mkdir", "set", "sleep"
 /// What the agent did next.
 pub(super) enum Next {
     Submitted(AgentEnvironmentSetup),
-    Needs(RefusedRegistry),
+    Needs(RegistryNeed),
     Gone,
     Over,
 }
@@ -57,18 +57,28 @@ struct Bench {
     is_judging: bool,
     judged: Option<Judged>,
     submissions: u32,
-    needs: Option<RefusedRegistry>,
+    needs: Option<RegistryNeed>,
     agent_is_gone: bool,
     is_over: bool,
 }
 
-#[derive(Default)]
 pub struct Workbench {
+    registries: PackageRegistries,
+    project_id: String,
     bench: Mutex<Bench>,
     changed: Condvar,
 }
 
 impl Workbench {
+    pub(super) fn new(registries: PackageRegistries, project_id: &str) -> Self {
+        Self {
+            registries,
+            project_id: project_id.to_owned(),
+            bench: Mutex::default(),
+            changed: Condvar::new(),
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, Bench> {
         self.bench.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -141,7 +151,7 @@ impl Workbench {
     /// Takes what the agent hands over. Blocking, until the server repeated
     /// it. What can be seen to be wrong at once costs no submission.
     pub fn submit(&self, submission: Value) -> Value {
-        let submission = match Submission::read(submission) {
+        let submission = match self.read(submission) {
             Ok(submission) => submission,
             Err(reason) => return self.answer("refused", Some(reason), None),
         };
@@ -211,12 +221,12 @@ impl Workbench {
 
 enum Submission {
     Setup(AgentEnvironmentSetup),
-    Needs(RefusedRegistry),
+    Needs(RegistryNeed),
 }
 
-impl Submission {
+impl Workbench {
     /// Or why it is none. The shape was checked against the contract.
-    fn read(value: Value) -> Result<Self, String> {
+    fn read(&self, value: Value) -> Result<Submission, String> {
         let texts = |name: &str| -> Vec<String> {
             value[name]
                 .as_array()
@@ -228,24 +238,11 @@ impl Submission {
         let text = |value: &Value| value.as_str().unwrap_or_default().trim().to_owned();
         if let Some(needs) = value.get("needs") {
             let host = text(&needs["host"]).to_ascii_lowercase();
-            let why = text(&needs["why"]);
-            if !valid_host(&host) {
-                return Err("needs: host is the name of a server, without a path".into());
-            }
-            if !valid_environment_text(&why, termloop_domain::ENVIRONMENT_ASK_TEXT_MAX_BYTES)
-                || may_not_be_public(&why)
-            {
-                return Err("needs: why is one plain sentence".into());
-            }
-            return Ok(Self::Needs(RefusedRegistry {
-                host,
-                kind: if needs["kind"] == "privateRegistry" {
-                    EnvironmentAskKind::PrivateRegistry
-                } else {
-                    EnvironmentAskKind::Credential
-                },
-                why: Some(why),
-            }));
+            return self
+                .registries
+                .wanted_by_agent(&self.project_id, &host)
+                .map(Submission::Needs)
+                .map_err(str::to_owned);
         }
         let setup = AgentEnvironmentSetup {
             script: value["script"].as_str().unwrap_or_default().to_owned(),
@@ -265,7 +262,7 @@ impl Submission {
         };
         match setup.problem().or_else(|| unusable(&setup)) {
             Some(problem) => Err(problem),
-            None => Ok(Self::Setup(setup)),
+            None => Ok(Submission::Setup(setup)),
         }
     }
 }

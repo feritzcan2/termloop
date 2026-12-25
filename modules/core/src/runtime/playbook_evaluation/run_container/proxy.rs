@@ -46,12 +46,16 @@ const READY_TIMEOUT: Duration = Duration::from_secs(15);
 const READY_PAUSE: Duration = Duration::from_millis(200);
 /// The pauses before a proxy that did not start is tried again. Docker Desktop
 /// can answer for a while that a file just written does not exist.
+#[cfg(not(test))]
 const START_PAUSES: [Duration; 4] = [
     Duration::from_millis(500),
     Duration::from_secs(1),
     Duration::from_secs(2),
     Duration::from_secs(3),
 ];
+/// The engine of a test needs no time to recover.
+#[cfg(test)]
+const START_PAUSES: [Duration; 4] = [Duration::from_millis(5); 4];
 /// No attempt outlasts this, counted from the first failure.
 const START_RETRIED_FOR: Duration = Duration::from_secs(10);
 /// How much of the engine's own words a warning repeats.
@@ -162,6 +166,7 @@ impl ContainerRuntime {
                     .unwrap_or_default(),
             )
         };
+        let written = self.registry_routes(request) + &written;
         let configuration = self.configuration_path(name);
         termloop_platform::write_mounted_file(&configuration, written.as_bytes()).map_err(
             |error| {
@@ -177,6 +182,8 @@ impl ContainerRuntime {
             &network_arguments(server_id, name, request),
         )
         .ok_or(RunContainerFailure::NetworkUnavailable)?;
+        self.start_relay(server_id, name, request, image)
+            .ok_or(failed)?;
         let proxy = proxy_name(name);
         self.run_proxy(
             &proxy,

@@ -64,7 +64,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     }
     // A fresh print run may carry the Session id Core assigned it
     // (`--session-id`). It resumes a conversation only where its policy says
-    // so, and never forks one.
+    // so, and the same for a copy of one.
     if let Some(print) = claude_print
         && (agent_id != "claude"
             || permission != "plan"
@@ -73,6 +73,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             || !match conversation {
                 AgentConversationLaunch::Fresh { .. } => true,
                 AgentConversationLaunch::Resume { .. } => print.may_resume,
+                AgentConversationLaunch::Fork { .. } => print.may_fork,
                 _ => false,
             })
     {

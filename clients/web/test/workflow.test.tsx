@@ -3,6 +3,12 @@ import { act, createElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PlaybookDeterministicCheckDto, PlaybookDto, WorkflowAssistantDto, WorkflowProposalDto } from "@termloop/contract/current";
+import { projectChanges } from "../src/renderer/model/change-model.js";
+import { changePathOf } from "../src/renderer/model/change-path.js";
+import { flowChanges } from "../src/renderer/model/flow-changes.js";
+import { lineCounts } from "../src/renderer/model/line-changes.js";
+import { offChange } from "../src/renderer/model/off-change.js";
+import { stepGroups } from "../src/renderer/model/step-groups.js";
 import { ProjectionStore } from "../src/renderer/state/projection-store.js";
 import { routeHref, type WorkflowAsk } from "../src/renderer/state/route.js";
 import type { WorkflowPort } from "../src/renderer/state/workflow.js";
@@ -10,7 +16,7 @@ import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js"
 import { fixtureActProposal, fixtureCommentProposal, fixtureGitHubProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
-import { FindAfterSetup } from "../src/renderer/ui/PathFacts.js";
+import type { TryStep } from "../src/renderer/ui/TryStep.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
@@ -34,7 +40,7 @@ afterEach(async () => {
   window.location.hash = "";
 });
 
-type Shown = Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto | null; admin?: boolean; port?: Partial<WorkflowPort>; ask?: WorkflowAsk; taskId?: string }>;
+type Shown = Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto | null; admin?: boolean; port?: Partial<WorkflowPort>; ask?: WorkflowAsk; taskId?: string; onTryStep?: TryStep }>;
 
 /** The page over the fixture, with an assistant that stands as `port` says. */
 async function show(options: Shown = {}) {
@@ -45,7 +51,7 @@ async function show(options: Shown = {}) {
     ...fixtureWorkflow({ admin: true, actor: { kind: "local" }, playbookOf: () => playbook, putPlaybook: () => {}, putAgents: () => {}, now: () => NOW, answerAfterMs: 60_000 }),
     ...options.port,
   };
-  await act(async () => root.render(createElement(WorkflowView, { project: { ...project, playbook }, agents: AGENTS, access: { port, admin, connected: true }, ask: options.ask, taskId: options.taskId, now: NOW })));
+  await act(async () => root.render(createElement(WorkflowView, { project: { ...project, playbook }, agents: AGENTS, access: { port, admin, connected: true }, ask: options.ask, taskId: options.taskId, onTryStep: options.onTryStep ?? null, now: NOW })));
 }
 
 const lines = () => [...host.querySelectorAll<HTMLElement>("section.line")];
@@ -142,18 +148,33 @@ describe("the lines", () => {
     expect(cards().map((card) => said(card.querySelector(".line-live")))).toEqual(["Reviewing #418", "", "", ""]);
     expect(said(host.querySelector(".flow-counts"))).toBe("8 changes under way, 3 need you");
     await open(0);
-    expect([...side()!.querySelectorAll(".step-changes h4 a")].map((link) => [link.textContent, link.getAttribute("href")])).toEqual([["4 here", "#/projects/proj-payments?list&step=pr-review"], ["1 needs you", "#/projects/proj-payments?attention&list&step=pr-review"]]);
-    const first = side()!.querySelector(".step-changes li")!;
-    expect(first.querySelector("a")!.textContent).toBe("#409 Retry webhook delivery with jitter");
+    // The same numbers as on the card, what waits for a person first.
+    expect([...side()!.querySelectorAll(".step-group h4")].map(said)).toEqual(["No 1", "Checking 1", "Not yet 2", "Passed 5"]);
+    expect(side()!.querySelector<HTMLDetailsElement>(".step-how")!.open).toBe(false);
+    const first = side()!.querySelector(".step-group li")!;
+    expect(said(first.querySelector(".step-change-name"))).toBe("Retry webhook delivery with jitter");
+    expect(said(first.querySelector(".step-change-number"))).toBe("#409");
+    expect(said(first.querySelector(".step-change-brief"))).toContain("The retry ceiling changed from 5 to 12 attempts");
     expect(first.querySelector("a")!.getAttribute("href")).toMatch(/^#\/projects\/proj-payments\/changes\//);
-    expect(first.querySelector(".step-change-state")!.textContent).toBe("Needs you, answered no");
-    expect(first.querySelector(".step-change-reason")!.textContent).toContain("The retry ceiling changed from 5 to 12 attempts");
-    expect(first.querySelector(".step-change-pull")!.getAttribute("href")).toMatch(/^https:\/\/github\.com\/.*\/409$/);
+    expect(first.querySelector(".step-change-more p")!.textContent).toBe("Needs you, answered no");
+    expect(first.querySelector(".step-change-full")!.textContent).toContain("The retry ceiling changed from 5 to 12 attempts");
+    expect(first.querySelector(".step-change-links a:last-child")!.getAttribute("href")).toMatch(/^https:\/\/github\.com\/.*\/409$/);
     await show({ project: project("proj-checkout") });
     expect(answers()[0]).toContain("29 no");
     await open(0);
-    expect(side()!.querySelectorAll(".step-changes li")).toHaveLength(20);
-    expect(side()!.textContent).toContain("All 30");
+    const group = side()!.querySelector(".step-group")!;
+    expect([said(group.querySelector("h4")), group.querySelectorAll("li").length]).toEqual(["No 29", 5]);
+    await press(button("Show more, 24 left"));
+    expect(group.querySelectorAll("li")).toHaveLength(25);
+  });
+
+  it("folds away the changes whose developer is off, and counts them apart", () => {
+    const all = projectChanges(PAYMENTS);
+    const path = changePathOf(PAYMENTS);
+    const here = flowChanges(PAYMENTS, path, NOW)!.at.get("pr-review")!;
+    const off = all.map((change) => change.taskId === here[0]!.taskId ? offChange(change) : change);
+    const groups = stepGroups(off, here, lineCounts(off).steps.get("pr-review"), "pr-review", path);
+    expect(groups.map(({ word, changes }) => `${word} ${changes.length}`)).toEqual(["Checking 1", "Not yet 2", "Passed 5", "Off for this developer 1"]);
   });
 
   it("opens the filtered list from a number", async () => {
@@ -197,7 +218,7 @@ describe("the lines", () => {
     expect(said(event(2))).toContain("in a second PR1 change4 wait for it, 3 need you");
     expect(notices()).toBe("#340 matches several changes: PAY-86, PAY-85. Decide which one it belongs to. Once it is merged, pass the step of that change by hand. TermLoop follows it as a change of its own.");
     await open(2);
-    expect(side()!.querySelector(".step-change-title")!.textContent).toContain("PAY-70");
+    expect(side()!.querySelector(".step-change-name")!.textContent).toContain("PAY-70");
     // How changes travel is told at the start, not above the lines.
     await press(start());
     expect(side()!.textContent).toContain("Every change goes to master in a second pull request of its own. TermLoop matches the two by commits, code or ticket.");
@@ -267,7 +288,8 @@ describe("the lines", () => {
     expect([...side()!.querySelectorAll(".step-exits dd")].map((exit) => exit.textContent)).toEqual(["It goes on to Merged to main.", "Code Fixer fixes the problem and pushes a commit, then the question is asked again. If that does not help, a comment is posted on the pull request, then it stops and waits for you."]);
     for (const text of ["What Code Fixer is toldResolve what", "Comments if not fixed{{step}} answered {{answer}}.", "A change comes to one step 3 times"]) expect(side()!.textContent).toContain(text);
     // Its agent may run commands, and this Project has no run environment.
-    expect(side()!.querySelector(".step-note")!.textContent).toBe("This agent runs no tests or other commands here, because the Project has no run environment turned on. It answers from what it reads.");
+    expect(side()!.querySelector(".step-note")!.textContent).toBe("Cannot run tests here Why?");
+    expect(side()!.querySelector(".step-how")!.textContent).toContain("This agent runs no tests here, because the Project is not ready for them.");
     expect(forms()).toBe(0);
     await open(1);
     expect(side()!.querySelector(".step-note")).toBeNull();
@@ -284,6 +306,73 @@ describe("the lines", () => {
     const escape = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
     await act(async () => { side()!.querySelector("button")!.dispatchEvent(escape); });
     expect([side(), escape.defaultPrevented]).toEqual([null, true]);
+  });
+
+  it("says beside a step what it does after an answer, how that stands and why", async () => {
+    await show({ project: MOBILE, admin: false });
+    await press(beside(1).querySelectorAll<HTMLElement>(".line-act h4 button")[1]!);
+    const errors = side()!.querySelector(".step-actions")!;
+    // As many as the cards count.
+    expect(said(errors.querySelector("h4"))).toBe("Technical errors 2");
+    expect([...errors.querySelectorAll(".step-action-what")].map(said)).toEqual(["Comment on yes", "Tell Dana in Chat, on yes"]);
+    expect(errors.textContent).toContain("Its agent took too long and was stopped, so it may have happened.");
+    expect(errors.querySelector("a")!.getAttribute("href")).toContain("#/projects/proj-mobile/changes/task-push");
+    expect(errors.querySelector("button")).toBeNull();
+    // What is over is there too, folded.
+    const done = side()!.querySelector<HTMLDetailsElement>("details.step-actions")!;
+    expect([said(done.querySelector("summary")), done.open]).toEqual(["Done 1", false]);
+    expect(done.textContent).toContain("Wrote Dana Kaya a direct message");
+    // One at work leads to its agent.
+    const runtime = MOBILE.runtime!;
+    const running = runtime.actionRuns!.map((run) => run.id === "act-push" ? { ...run, state: "running" as const, reason: undefined, finishedAtEpochMs: undefined } : run);
+    await show({ project: { ...MOBILE, runtime: { ...runtime, actionRuns: running as NonNullable<typeof runtime.actionRuns> } }, admin: false });
+    expect([...side()!.querySelectorAll(".step-actions > :first-child")].map(said)).toEqual(["Technical error 1", "Running 1", "Done 1"]);
+    const watch = [...side()!.querySelectorAll("a")].find((link) => link.textContent === "Watch the agent")!;
+    expect(watch.getAttribute("href")).toBe("#/runs/proj-mobile/action/act-push");
+  });
+
+  it("tries a step with a chosen change, and shows what came of it as a test", async () => {
+    const tried: unknown[] = [];
+    let answer: string | null = "Trying the step failed: this step is being tried right now";
+    const onTryStep: TryStep = async (at) => { tried.push(at); return answer; };
+    const step = MOBILE.playbook!.milestones[0]!.id;
+    await show({ project: MOBILE, onTryStep });
+    await open(0);
+    expect(side()!.querySelector(".step-trials, .step-try")).toBeNull();
+    await press(button("Try this step"));
+    const form = side()!.querySelector(".step-try")!;
+    expect(form.textContent).toContain("The change does not move, and none of the actions after the answer run.");
+    const choice = form.querySelector("select")!;
+    const last = choice.options[choice.options.length - 1]!.value;
+    await act(async () => { choice.value = last; choice.dispatchEvent(new Event("change", { bubbles: true })); });
+    await press(button("Try"));
+    expect(tried).toEqual([{ projectId: "proj-mobile", taskId: last, milestoneId: step }]);
+    expect(said(form.querySelector("[role=alert]"))).toContain("being tried right now");
+    answer = null;
+    await press(button("Try"));
+    expect(form.querySelector("[role=alert]")).toBeNull();
+
+    const counts = cards().map(said);
+    const trial = { id: "t2", milestoneId: step, taskId: last, taskTitle: "As it was", outcome: "inProgress" as const, startedAtEpochMs: NOW - 60_000, hasRun: true };
+    const over = { ...trial, id: "t1", taskId: "gone", outcome: "blocked" as const, finishedAtEpochMs: NOW - 5 * 60_000, evidence: "No test for it." };
+    const failed = { ...over, id: "t0", outcome: "failed" as const, hasRun: false, evidence: "Every work folder is in use." };
+    const project = { ...MOBILE, runtime: { ...MOBILE.runtime!, stepTrials: [trial, over, failed, { ...over, id: "other", milestoneId: "another" }] } };
+    await show({ project, onTryStep });
+    // A test is no answer: no card counts it.
+    expect(cards().map(said)).toEqual(counts);
+    const tests = side()!.querySelector(".step-trials")!;
+    expect([...tests.querySelectorAll(".step-action-what")].map(said)).toEqual(["Running1m ago", "No5m ago", "Did not finish5m ago"]);
+    expect([...tests.querySelectorAll("a")].filter((link) => /agent|run/.test(said(link))).map((link) => [said(link), link.getAttribute("href")])).toEqual([["Watch the agent", "#/runs/proj-mobile/check/t2"], ["See the run", "#/runs/proj-mobile/check/t1"]]);
+    expect(tests.querySelector("details")!.textContent).toContain("No test for it.As it was");
+    expect((button("Trying…") as HTMLButtonElement).disabled).toBe(true);
+
+    // TermLoop itself answers this one, and a viewer only sees the tests.
+    await open(1);
+    expect(button("Try this step")).toBeUndefined();
+    await show({ project, admin: false });
+    await open(0);
+    expect(side()!.querySelector(".step-trials")).not.toBeNull();
+    expect(button("Try this step")).toBeUndefined();
   });
 
   it("lets a viewer look at everything and ask for nothing", async () => {
@@ -612,23 +701,5 @@ describe("in the dashboard", () => {
     expect(did().textContent).toContain("WaitingTell Dana in Chat");
     expect(did().querySelector("button")).toBeNull();
     store.stop();
-  });
-});
-
-describe("after a Project was added", () => {
-  it("looks at its history only by the button, and then goes to its workflow", async () => {
-    const asked: string[] = [];
-    let ok = false;
-    const port = { findChangePath: async (projectId: string) => { asked.push(projectId); return ok ? { ok: true, value: { projectId, messages: [] } } : { ok: false, message: "No agent program on the server can answer. See Runtimes." }; } } as unknown as WorkflowPort;
-    window.location.hash = "#/add-project";
-    await act(async () => root.render(createElement(FindAfterSetup, { projectId: "p1", port, connected: true, branches: ["development", "master"] })));
-    expect(asked).toEqual([]);
-    await press(button("Find out how changes reach master"));
-    expect(host.querySelector("[role=alert]")!.textContent).toContain("See Runtimes");
-    expect(window.location.hash).toBe("#/add-project");
-    ok = true;
-    await press(button("Find out how changes reach master"));
-    expect(asked).toEqual(["p1", "p1"]);
-    expect(window.location.hash).toBe("#/projects/p1/workflow");
   });
 });

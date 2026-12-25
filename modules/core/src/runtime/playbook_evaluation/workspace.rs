@@ -629,9 +629,11 @@ impl CoreRuntime {
                     .map(EvaluationWorkspaceStep::Answered);
             }
         };
-        self.playbook_evaluation
-            .waiting
-            .remove(&(capability.tracker_id.clone(), task_id.clone()));
+        if !self.is_step_trial(run_id) {
+            self.playbook_evaluation
+                .waiting
+                .remove(&(capability.tracker_id.clone(), task_id.clone()));
+        }
         let Some(provider) = self.playbook_evaluation.workspaces.provider.clone() else {
             return Ok(EvaluationWorkspaceStep::Answered(
                 self.record_evaluation_workspace_failure(
@@ -750,6 +752,7 @@ impl CoreRuntime {
         match (prepared, task_id) {
             (Ok(prepared), Some(task_id)) if current => {
                 if let Some(read) = &prepared.watched_read
+                    && !self.is_step_trial(run_id)
                     && let Some(milestone_id) = self
                         .claimed_step_milestone(capability)
                         .map(|milestone| milestone.id.clone())
@@ -937,6 +940,9 @@ impl CoreRuntime {
         task_id: &str,
         failure: EvaluationWorkspaceFailure,
     ) -> Value {
+        if self.stop_step_trial_without_workspace(&capability.check_id, failure) {
+            return json!({"status": "idle"});
+        }
         let now = termloop_platform::current_epoch_ms();
         let retry_delay_ms = self
             .claimed_step_milestone(capability)
@@ -1030,7 +1036,7 @@ impl CoreRuntime {
                 pair,
             };
         }
-        match (
+        let commit = match (
             self.store.playbook_for_project(&capability.project_id),
             self.claimed_step_milestone_id(capability),
         ) {
@@ -1042,9 +1048,19 @@ impl CoreRuntime {
                     let change = self.change_in_direct_merge(task_id, branch, &commit);
                     Some((commit, change))
                 },
-                head,
+                head.clone(),
             ),
-            _ => EvaluationCommit::PullRequestHead { head },
+            _ => EvaluationCommit::PullRequestHead { head: head.clone() },
+        };
+        match commit {
+            // The branch does not have a change that is tried before it got
+            // there, so its pull request is looked at.
+            EvaluationCommit::Landed { commit: None, .. }
+                if self.is_step_trial(&capability.check_id) =>
+            {
+                EvaluationCommit::PullRequestHead { head }
+            }
+            commit => commit,
         }
     }
 

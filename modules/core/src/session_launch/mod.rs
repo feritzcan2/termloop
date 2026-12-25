@@ -105,6 +105,8 @@ pub struct AgentLaunchPlan {
     resume_ref: Option<termloop_domain::ResumeRef>,
     /// `resume_ref` names a conversation the workflow assistant goes on with.
     continues_conversation: bool,
+    /// The earlier conversation an agent action begins with a copy of.
+    continued_step: Option<outside_action::ContinuedStep>,
     history_source_handle: Option<String>,
     history_source_ref: Option<termloop_domain::ResumeRef>,
     history_source: Option<termloop_agents::DiscoveredAgentConversation>,
@@ -761,6 +763,7 @@ impl CoreRuntime {
             task_guard_requires_observation: false,
             resume_ref,
             continues_conversation: false,
+            continued_step: None,
             history_source_handle: None,
             history_source_ref: None,
             history_source: None,

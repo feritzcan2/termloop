@@ -10,14 +10,12 @@ use std::collections::BTreeMap;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    AgentEnvironmentSetup, ENVIRONMENT_ASKS_MAX, EnvironmentAsk, EnvironmentAskKind,
-    EnvironmentAskState, EnvironmentAttempt, EnvironmentAutomation,
+    AgentEnvironmentSetup, EnvironmentAttempt, EnvironmentAutomation,
     EnvironmentSetupFailure as Failure, EnvironmentSetupStep, ProjectRunEnvironment,
     RunEnvironmentSource as Source,
 };
 
 use super::recipe::{Missing, MissingReason};
-use super::registry::RefusedRegistry;
 use super::set_up::{Ended, EnvironmentSetupPlan, Tries};
 use super::{DetectedEnvironment, EnvironmentDetection, Survey};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
@@ -52,7 +50,7 @@ struct NextLook {
 
 /// What a setup cannot begin without. None of it is a failed attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Wait {
+pub(super) enum Wait {
     Docker,
     DockerUnsupported,
     TrackedBranch,
@@ -155,7 +153,6 @@ fn begin_anew(automation: &mut EnvironmentAutomation, survey: &Survey, missing: 
     automation.settled = false;
     automation.begun = 0;
     automation.attempts.clear();
-    automation.asks.clear();
     automation.next = Some(if is_same && automation.agent_setup.is_some() {
         // The recipe did not do for the same repository.
         Source::Agent
@@ -181,7 +178,7 @@ fn goes_past(
 ) {
     let next = match failed.source {
         // An agent has no password either.
-        Source::Recipe if failed.failure == Failure::RegistryRefused => {
+        Source::Recipe if failed.failure.is_of_a_registry() => {
             (!has_environment).then_some(Source::General)
         }
         Source::Recipe => Some(Source::Agent),
@@ -196,35 +193,6 @@ fn goes_past(
     automation.begun = 0;
 }
 
-/// The question a refused registry comes down to. It stays until the setup
-/// begins anew.
-fn with_registry(asks: &[EnvironmentAsk], registry: &RefusedRegistry) -> Vec<EnvironmentAsk> {
-    let mut asks = asks
-        .iter()
-        .filter(|ask| ask.value != registry.host)
-        .cloned()
-        .collect::<Vec<_>>();
-    if asks.len() >= ENVIRONMENT_ASKS_MAX {
-        asks.remove(0);
-    }
-    let why = registry.why.clone().unwrap_or_else(|| {
-        match registry.kind {
-            EnvironmentAskKind::Credential => "It refused to hand packages out.",
-            EnvironmentAskKind::PrivateRegistry => "No container reaches its address.",
-        }
-        .into()
-    });
-    asks.push(EnvironmentAsk {
-        id: termloop_platform::generate_uuid_v4(),
-        kind: registry.kind,
-        value: registry.host.clone(),
-        why,
-        state: EnvironmentAskState::Open,
-        asked_at_epoch_ms: termloop_platform::current_epoch_ms(),
-    });
-    asks
-}
-
 /// The reason in words that follow "because".
 fn reason_of(attempt: &EnvironmentAttempt) -> String {
     let said = match attempt.failure {
@@ -234,13 +202,10 @@ fn reason_of(attempt: &EnvironmentAttempt) -> String {
                 None => "the server recognised no build files in the repository".into(),
             };
         }
-        Failure::RegistryRefused => {
-            let host = attempt.detail.as_deref().unwrap_or_default();
-            return format!(
-                "the registry {host} wants a password or is on an address the server's containers do not reach"
-            );
-        }
         Failure::ImageFailed => "the tools could not be installed",
+        Failure::RegistryPasswordNeeded | Failure::RegistryPasswordRejected => {
+            return super::registry_wait::reason(attempt);
+        }
         Failure::CacheFailed => "the dependencies could not be downloaded",
         Failure::InstallFailed => "the dependencies could not be installed without the network",
         Failure::ToolFailed => "an installed tool did not answer",
@@ -285,14 +250,17 @@ impl CoreRuntime {
             })
     }
 
-    fn automation_of(&self, project_id: &str) -> EnvironmentAutomation {
+    pub(super) fn automation_of(&self, project_id: &str) -> EnvironmentAutomation {
         self.store
             .environment_automation(project_id)
             .cloned()
             .unwrap_or_else(|| EnvironmentAutomation::new(project_id))
     }
 
-    fn keep_automation(&mut self, automation: EnvironmentAutomation) -> Result<(), CoreError> {
+    pub(super) fn keep_automation(
+        &mut self,
+        automation: EnvironmentAutomation,
+    ) -> Result<(), CoreError> {
         self.store
             .keep_environment_automation(&self.write_authority, automation)
             .map_err(store_error)
@@ -311,7 +279,7 @@ impl CoreRuntime {
         self.keep_automation(automation)
     }
 
-    fn look_later(&mut self, project_id: &str, after_ms: u64, waits_for: Option<Wait>) {
+    pub(super) fn look_later(&mut self, project_id: &str, after_ms: u64, waits_for: Option<Wait>) {
         self.playbook_evaluation.workspaces.automatic.looks.insert(
             project_id.to_owned(),
             NextLook {
@@ -360,6 +328,7 @@ impl CoreRuntime {
         if !self.project_exists(project_id) || !self.prepares_environment_of(project_id) {
             return Ok(AutomaticStep::Nothing);
         }
+        self.note_named_registries(project_id, detected.registries.take());
         let Some(mut survey) = detected.survey.take() else {
             let wait = match detected.missing.first().map(|missing| missing.reason) {
                 Some(MissingReason::ContainerRuntimeUnavailable) => Wait::Docker,
@@ -389,13 +358,23 @@ impl CoreRuntime {
                 .attempts
                 .iter()
                 .any(|attempt| attempt.failure == Failure::AgentUnavailable);
-        if is_new || is_older_failure || (is_gone && automation.settled) || survey.lost_image {
+        if is_new || is_older_failure || (is_gone && automation.settled) {
             begin_anew(&mut automation, &survey, &detected.missing);
         } else if gets_an_agent {
             automation
                 .attempts
                 .retain(|attempt| attempt.failure != Failure::AgentUnavailable);
             automation.next = Some(Source::Agent);
+        } else if survey.lost_image
+            && automation.next.is_none()
+            && !automation
+                .attempts
+                .iter()
+                .any(|attempt| attempt.source == Source::General)
+        {
+            // What failed fails again for the same repository, and beginning
+            // with it anew at every look would never come to an end.
+            automation.next = Some(Source::General);
         } else if automation.settled {
             return self.refresh_dependencies(project_id, automation, &survey);
         }
@@ -540,13 +519,12 @@ impl CoreRuntime {
             Err(Ended::Failed(Failure::ConfigurationChanged, _)) => {
                 self.look_later(project_id, 0, None);
             }
-            Err(Ended::RegistryRefused(registry, output)) => {
-                automation.asks = with_registry(&automation.asks, registry);
+            Err(Ended::Registry(need, output)) => {
                 let failed = EnvironmentAttempt {
                     step: Some(step),
-                    detail: Some(registry.host.clone()),
+                    detail: Some(need.host.to_string()),
                     output: output.clone(),
-                    ..attempt(tries.source, Failure::RegistryRefused)
+                    ..attempt(tries.source, need.failure())
                 };
                 goes_past(&mut automation, has_environment, failed);
                 self.look_later(project_id, 0, None);
@@ -706,6 +684,7 @@ impl CoreRuntime {
         if let Some(wait) = waits_for {
             status["waitingFor"] = json!(wait.code());
         }
+        self.add_registry_wait(project_id, &mut status);
         Some(status)
     }
 }

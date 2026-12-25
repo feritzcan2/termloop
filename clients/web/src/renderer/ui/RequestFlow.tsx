@@ -10,7 +10,7 @@ import { Face, Mark } from "./FlowMark.js";
 import { MarkWord } from "./FlowParts.js";
 import { StatusIcon } from "./icons.js";
 import { usePolled, type RequestsAccess } from "./Requests.js";
-import { SetUpEnvironment } from "./SetUpEnvironment.js";
+import { WaitRemedyLink } from "./WaitRemedyLink.js";
 
 type RequestFlowRead = Readonly<{ flow: RequestFlow; requests: readonly RequestSummary[] }>;
 
@@ -86,7 +86,7 @@ function Step(props: Readonly<{ projectId: string; step: RequestStep; title: str
           {props.who}
           {counts.length ? <div className="line-answer">
             {others.length ? <ul className="line-counts">{others.map((value) => <li key={value.part}>{link(value, <><strong>{value.count}</strong> {PARTS[value.part].word}</>, PARTS[value.part].tone)}</li>)}</ul> : null}
-            {props.notes?.map((note) => <p key={note.text}>{note.text}<SetUpEnvironment projectId={props.projectId} remedy={note.remedy} /></p>)}
+            {props.notes?.map((note) => <p key={note.text}>{note.text}<WaitRemedyLink projectId={props.projectId} remedy={note.remedy} /></p>)}
             {failed ? <p className="line-error"><StatusIcon tone="error" /><span>{link(failed, `${failed.count} failed`)}</span></p> : null}
           </div> : null}
         </article>

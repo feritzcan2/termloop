@@ -7,7 +7,7 @@ import { dockerRefusal, resizeRefusal, type DockerAnswer, type DockerPort, type 
 /** Kept apart from the dashboard's other lists so none widens another. Only
     a full-scope connection sends them, and the daemon refuses any other. */
 export const DOCKER_ADMIN_METHODS = [
-  "containerEngine.capacity", "containerEngine.get", "containerEngine.resize", "containerEngine.resizeCancel",
+  "containerEngine.capacity", "containerEngine.get", "containerEngine.resize", "containerEngine.resizeCancel", "containerEngine.setLimits",
   "containerAssistant.get", "containerAssistant.send", "containerAssistant.cancel", "containerAssistant.apply", "containerAssistant.discard", "containerAssistant.clear",
 ] as const;
 
@@ -60,6 +60,10 @@ export function daemonDocker(current: () => Live | null, onChanged: () => void):
     get: (span) => call("Reading what Docker has", "containerEngine.get", { span }),
     resize: async (memoryMb, confirmed) => resized(await call("Setting Docker's memory", "containerEngine.resize", { memoryMb, ...confirming(confirmed) })),
     resizeCancel: async (changeId) => resized(await call("Calling it off", "containerEngine.resizeCancel", { changeId })),
+    setLimits: async (limits) => {
+      const result = await call("Saving the limits", "containerEngine.setLimits", { limits });
+      return result.ok ? { ok: true, value: result.value.limits } : result;
+    },
     assistant: async () => {
       const result = await call("Reading the conversation", "containerAssistant.get", {});
       return result.ok ? { ok: true, value: result.value.assistant } : result;

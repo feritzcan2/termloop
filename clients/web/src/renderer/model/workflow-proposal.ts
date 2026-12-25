@@ -47,7 +47,7 @@ export type ChangedAction = Readonly<{
 }>;
 
 /** What the proposal is compared with. */
-export type ProposalBase = Readonly<{ projectId: string; playbook: PlaybookDto | null; agents: readonly TeamAgentDto[]; jobs: readonly PlaybookJobDto[]; /** What it does to Build. */ build?: ProposedBuild | null }>;
+export type ProposalBase = Readonly<{ projectId: string; playbook: PlaybookDto | null; agents: readonly TeamAgentDto[]; jobs: readonly PlaybookJobDto[]; /** What it does to Build. */ build?: ProposedBuild | null; /** The branches the Project follows, in order. */ tracked?: readonly string[] }>;
 
 function differing(before: readonly Fact[], after: readonly Fact[]): (Fact & { before?: string })[] {
   const old = new Map(before.map((fact) => [fact.label, fact]));
@@ -92,10 +92,10 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
   steps.forEach((step, index) => {
     const at = before.findIndex((old) => old.id === step.id);
     if (at < 0) { marks.set(step.id, "added"); newExits.add(`${step.id}:yes`).add(`${step.id}:no`); return; }
-    if (stepChanges(before, at, steps, index, base.agents, agents).length) {
+    if (stepChanges(before, at, steps, index, base, agents).length) {
       marks.set(step.id, "changed");
       const still = (list: readonly PlaybookMilestoneDto[]) => list.map(({ onYesActions: _yes, onNoActions: _no, ...rest }): PlaybookMilestoneDto => rest);
-      if (before[at]!.title === step.title && !stepChanges(still(before), at, still(steps), index, base.agents, agents).length) onlyActs.add(step.id);
+      if (before[at]!.title === step.title && !stepChanges(still(before), at, still(steps), index, base, agents).length) onlyActs.add(step.id);
     }
     if (leadsTo(before, at, aloneBefore) !== leadsTo(steps, index, alone)) newExits.add(`${step.id}:yes`);
     const old = before[at]!;
@@ -133,10 +133,10 @@ function agentsAfter(proposal: WorkflowProposalDto, agents: readonly TeamAgentDt
   return [...proposal.content.teamAgents ?? [], ...agents];
 }
 
-function stepChanges(before: readonly PlaybookMilestoneDto[], at: number, steps: readonly PlaybookMilestoneDto[], index: number, agents: readonly TeamAgentDto[], agentsThen: ReturnType<typeof agentsAfter>) {
+function stepChanges(before: readonly PlaybookMilestoneDto[], at: number, steps: readonly PlaybookMilestoneDto[], index: number, { agents, tracked }: ProposalBase, agentsThen: ReturnType<typeof agentsAfter>) {
   // Compared without the places of steps that share a name, which also move
   // when a step before them is added.
-  const numbered = (list: readonly PlaybookMilestoneDto[], place: number, names: typeof agentsThen) => stepFacts(list, place, names).map((fact) => fact.quoted ? fact : { ...fact, text: fact.text.replace(/ \(step \d+\)/, "") });
+  const numbered = (list: readonly PlaybookMilestoneDto[], place: number, names: typeof agentsThen) => stepFacts(list, place, names, false, tracked).map((fact) => fact.quoted ? fact : { ...fact, text: fact.text.replace(/ \(step \d+\)/, "") });
   const changed = differing(numbered(before, at, agents), numbered(steps, index, agentsThen));
   // A step that goes on to whatever comes next did not change itself.
   return before[at]!.onYes || steps[index]!.onYes ? changed : changed.filter((fact) => fact.label !== "If yes");
@@ -156,7 +156,7 @@ export function proposalChanges(proposal: WorkflowProposalDto, base: ProposalBas
     if (!mark) continue;
     const steps = flow!.playbook.milestones;
     const [at, index] = [before.findIndex((old) => old.id === step.id), steps.findIndex((other) => other.id === step.id)];
-    const facts = mark === "added" ? [{ label: "Comes", text: index ? `after ${stepName(steps[index - 1]!)}` : "first" }, ...stepFacts(steps, index, names, workflow?.independentLines)] : mark === "removed" ? [] : stepChanges(before, at, steps, index, base.agents, names);
+    const facts = mark === "added" ? [{ label: "Comes", text: index ? `after ${stepName(steps[index - 1]!)}` : "first" }, ...stepFacts(steps, index, names, workflow?.independentLines, base.tracked)] : mark === "removed" ? [] : stepChanges(before, at, steps, index, base, names);
     // The title is no fact of its own.
     const renamed = mark === "changed" && before[at]!.title !== step.title;
     put("Step", step.id, stepName(step), mark, renamed ? [{ label: "Name", text: stepName(step), before: stepName(before[at]!) }, ...facts] : facts);
@@ -203,7 +203,7 @@ function times(count: number): string {
 }
 
 const PULL_REQUEST_NEEDS: Record<PlaybookPullRequestNeed, string> = {
-  runEnvironment: "a run environment that is turned on",
+  runEnvironment: "a prepared environment",
   githubConnection: "a GitHub App or access token that may write",
 };
 
@@ -238,7 +238,7 @@ export function proposalAttention(proposal: WorkflowProposalDto, playbook: Playb
   return told;
 }
 
-/** What a proposal adds that wants the run environment: "write" where nothing
+/** What a proposal adds that wants a prepared environment: "write" where nothing
     starts without it, "run" where agents would only read. Null when it adds
     neither, so what stood there before is not warned about again. */
 export function environmentUse(content: WorkflowProposalContentDto, playbook: PlaybookDto | null, agents: readonly Pick<TeamAgentDto, "id" | "permission">[], build: ProposedBuild | null): "write" | "run" | null {
