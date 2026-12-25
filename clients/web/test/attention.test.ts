@@ -41,7 +41,7 @@ describe("what waits for a person", () => {
 
   it("marks a missing password at its Project and at Packages, until it is stored", () => {
     const missing = { registries: [], needed: [{ host: "pkgs.acme.example", kind: "nuget", projectIds: ["proj-payments"] }] } as unknown as PackageRegistryStatusDto;
-    const environments = new Map([["proj-payments", { needs: "Needs a password", doing: null, since: null, registry: { host: "pkgs.acme.example", kind: "nuget" as const, reason: "missing" as const } }]]);
+    const environments = new Map([["proj-payments", { needs: "Needs a password", brief: null, line: "", since: null, registry: { host: "pkgs.acme.example", kind: "nuget" as const, reason: "missing" as const } }]]);
     expect(settings({ registries: missing })).toBe("Needs a password");
     expect(settings({ registries: missing }, "proj-ledger")).toBeNull();
     expect(marks({ registries: missing }).packages).toBe("pkgs.acme.example needs a password");
@@ -99,7 +99,7 @@ describe("what the menu lists", () => {
     ];
     const environments = new Map([["p", environmentNote(fixturePrepared("proj-ledger", NOW))]]);
     const lines = activeWork("p", { ...NOTHING, runs, environments });
-    expect(lines.map(({ words }) => words)).toEqual(["TermLoop is downloading the packages", "Reviewing #412", "Fixing #409", "Answering: Search payments", "Waiting to write: Refund endpoint"]);
+    expect(lines.map(({ words }) => words)).toEqual(["Downloading packages", "Reviewing #412", "Fixing #409", "Answering: Search payments", "Waiting to write: Refund endpoint"]);
     expect(lines[3]!.href).toBe("#/projects/p/requests/r");
     expect([...runningCounts({ ...NOTHING, runs })]).toEqual([["p", 3], ["q", 1]]);
   });

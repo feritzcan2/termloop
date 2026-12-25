@@ -56,8 +56,9 @@ describe("the words of an environment", () => {
     const { automation } = fixturePrepared("proj-checkout", NOW);
     expect(environmentState({ automation: { ...automation!, canRetry: false }, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: [], source: "recipe" } })).toMatchObject({ line: "TermLoop is installing the tools this Project needs.", why: null, again: null });
     const tools = [{ name: "dotnet", version: "9" }, { name: "node", version: "22" }, { name: "pnpm", version: "10" }, { name: "java", version: "21" }] as const;
-    const doing = (count: number) => environmentState({ automation: automation!, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: tools.slice(0, count) } })!.doing;
-    expect([1, 3, 4].map(doing)).toEqual(["TermLoop is installing .NET 9", "TermLoop is installing .NET 9, Node.js 22, and pnpm 10", "TermLoop is installing .NET 9, Node.js 22, and more"]);
+    const said = (count: number) => environmentState({ automation: automation!, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: tools.slice(0, count) } })!;
+    expect([0, 1, 3, 4].map((count) => said(count).line)).toEqual(["TermLoop is installing the tools this Project needs.", "TermLoop is installing .NET 9.", "TermLoop is installing .NET 9, Node.js 22, and pnpm 10.", "TermLoop is installing .NET 9, Node.js 22, and more."]);
+    expect([0, 4].map((count) => said(count).brief)).toEqual(["Installing tools", "Installing .NET 9"]);
     expect(environmentState({ automation: automation!, setUp: { state: "failed", step: "image", startedAtEpochMs: NOW, tools: [] } })!.line).toContain("not test it");
   });
 
@@ -134,7 +135,8 @@ describe("the pages", () => {
 
   it("say over a Project what is missing, and nothing once it is ready", async () => {
     await open("#/projects/proj-ledger");
-    expect(line()!.textContent).toBe("TermLoop is downloading the packages.");
+    expect(line()).toBeNull();
+    expect(host.querySelector(".menu-status")!.textContent).toMatch(/Downloading packages\dm$/);
     await open("#/projects/proj-checkout/workflow");
     expect(line()!.querySelector("[role=status]")!.textContent).toBe("Agents can write code here, but not test it. Why?");
     for (const id of ["payments", "billing", "search", "mailer"]) { await open(`#/projects/proj-${id}`); expect(line(), id).toBeNull(); }
@@ -154,7 +156,7 @@ describe("the pages", () => {
     expect(told.querySelectorAll("li details")).toHaveLength(2);
     expect(told.textContent).toContain("ERR_PNPM_FETCH_404");
     await press(line()!, "Try again");
-    expect(line()!.textContent).toBe("TermLoop is installing Node.js 22 and pnpm 10.");
+    expect(line()).toBeNull();
     await pass(20_000);
     expect(line()).toBeNull();
   });

@@ -23,8 +23,7 @@
 .menu-status a > :first-child { justify-self: center; }
 .menu-status .status-icon { width: 1rem; height: 1rem; margin-top: .1429rem; }
 .menu-status .status-dot { margin-top: .4286rem; background: var(--status-waiting); }
-.menu-status span { overflow-wrap: anywhere; }
-.menu-status-short span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.menu-status span { overflow-wrap: anywhere; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .menu-status time { color: var(--faint-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .menu-status .menu-status-more { display: block; justify-self: start; padding-left: 2.5714rem; }
 .nav-empty { padding: .3571rem .5714rem; color: var(--faint-foreground); }
