@@ -1,3 +1,4 @@
+use super::super::image_build::ImagePlan;
 use super::super::tests::{
     FakeCli, Folders, environment, exited, real_image, real_runtime, request, runtime,
 };
@@ -449,4 +450,38 @@ fn a_real_engine_says_when_memory_ended_something_inside() {
     assert!(container.remove());
     assert!(said.contains(KILLED_INSIDE) || said.contains(GONE_FOR_MEMORY));
     assert_eq!(measured.killed_for_memory, Some(true));
+}
+
+/// `cargo test -p termloop-core --lib a_real_setup -- --ignored
+/// --nocapture`
+#[test]
+#[ignore = "needs a Docker engine with alpine, the proxy image, and docker:29-dind-rootless, and the internet"]
+fn a_real_setup_gets_its_docker_when_it_asks() {
+    let folders = Folders::new();
+    std::fs::create_dir(folders.source().join("page")).unwrap();
+    std::fs::write(folders.source().join("page/index.html"), "served inside").unwrap();
+    let runtime = real_runtime(&folders);
+    let mut request = asking(&folders, OwnDocker::Prepared);
+    request.environment.memory_mb = 1_024;
+    let plan = ImagePlan {
+        base: real_image(),
+        copies: Vec::new(),
+        commands: Vec::new(),
+        script: None,
+        environment: Vec::new(),
+        paths: Vec::new(),
+    };
+    let builder = runtime.open_builder(&plan, &request).unwrap();
+    let had_one = builder.has_docker();
+    let got_one = builder.start_docker();
+    let ran = [CommandUser::Own, CommandUser::Root].map(|user| {
+        let command =
+            "id -u && docker run --rm -v /workspace/page:/page alpine cat /page/index.html";
+        let ran = builder.run_command(command, Some(120), user);
+        println!("{ran:?}");
+        ran.is_ok_and(|ran| ran.output.contains("served inside"))
+    });
+    assert!(builder.remove());
+    assert!(!had_one && got_one);
+    assert_eq!(ran, [true, true]);
 }
