@@ -523,7 +523,7 @@ const READS_ONLY = "the Project has no run environment turned on, so the agent o
 
 function commandsLine(commands: PlaybookRunCommandsDto): string {
   if (commands.ran === 0) return "none ran";
-  return `${commands.ran} ran, ${commands.failed} failed, ${commands.lastExitCode === undefined ? "the last timed out" : `last exit ${commands.lastExitCode}`}`;
+  return `${commands.ran} ran, ${commands.failed} did not exit with 0, ${commands.lastExitCode === undefined ? "the last timed out" : `last exit ${commands.lastExitCode}`}`;
 }
 
 const FIXER_REASONS: Record<string, string> = {

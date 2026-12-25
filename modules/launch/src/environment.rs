@@ -167,6 +167,14 @@ fn inspect_environment(
                     source: "invocation",
                     purpose: "launch-scoped wait for the account's connected services",
                 },
+                CLAUDE_NO_GIT_SNAPSHOT_VARIABLE => InspectableEnvironmentEntry {
+                    key,
+                    display_value: "<no Git name in the prompt>".into(),
+                    visibility: "redacted",
+                    classification: "public",
+                    source: "invocation",
+                    purpose: "keeps the server user's Git name out of the prompt",
+                },
                 "TERMLOOP_MCP_TOKEN" => InspectableEnvironmentEntry {
                     key,
                     display_value: "<redacted secret>".into(),

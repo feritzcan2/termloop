@@ -139,10 +139,30 @@ fn what_an_agent_found_out_counts_once_the_server_repeated_it() {
         assert_eq!(refused["status"], "refused");
         assert_eq!(refused["submissionsLeft"], 5);
         assert!(refused["output"].as_str().unwrap().contains("it broke"));
-        let accepted = bench.submit(ruby("bundle exec rake test"));
+        // Tests that fail are refused. Those still running after a while are
+        // stopped and have shown enough; a build that does not end has not.
+        let tested = |check: &str, test: &str| {
+            let mut setup = ruby(check);
+            setup["testCommand"] = test.into();
+            bench.submit(setup)
+        };
+        let refused = tested("bundle exec rake build", "true");
+        assert!(
+            refused["reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("testCommand: ")
+        );
+        let refused = tested("bundle exec rake build", "bundle exec rake wrong");
+        assert_eq!(refused["submissionsLeft"], 4);
+        assert!(refused["output"].as_str().unwrap().contains("rake wrong"));
+        let refused = bench.submit(ruby("rake runs forever"));
+        assert_eq!(refused["submissionsLeft"], 3);
+        assert_eq!(refused["status"], "refused");
+        let accepted = tested("bundle exec rake test", "rake runs forever");
         assert_eq!(
             accepted,
-            json!({"status": "accepted", "submissionsLeft": 4})
+            json!({"status": "accepted", "submissionsLeft": 2})
         );
         // Nothing more is taken.
         assert_eq!(
@@ -274,6 +294,7 @@ fn one_that_is_called_off_lets_its_agent_go() {
 #[test]
 #[ignore = "needs a Docker engine and the internet, and pulls buildpack-deps:bookworm"]
 fn a_real_engine_repeats_what_an_agent_found_out() {
+    use crate::runtime::playbook_evaluation::run_container::tests::git_copy::small_repository_of;
     use crate::runtime::playbook_evaluation::run_container::{ContainerProgram, ContainerRuntime};
 
     /// Everything this engine's own label is on.
@@ -300,6 +321,7 @@ fn a_real_engine_repeats_what_an_agent_found_out() {
     for (name, text) in FILES {
         std::fs::write(setting.repository.folder.join(name), text).unwrap();
     }
+    *setting.repository.git.lock().unwrap() = Some(small_repository_of(&setting.repository.folder));
     let engine = std::sync::Arc::new(ContainerRuntime::new(
         ContainerProgram::Docker,
         &setting.run.root,
@@ -315,6 +337,7 @@ fn a_real_engine_repeats_what_an_agent_found_out() {
             "fetchCommands": ["mkdir -p /cache/gems && cd /cache/gems && gem fetch rake -v 13.2.1"],
             "setupCommands": ["gem install --local ~/cache/gems/rake-13.2.1.gem"],
             "checkCommand": "~/gems/bin/rake test",
+            "testCommand": "git describe --always && ~/gems/bin/rake test",
         })
     };
     let set_up = setting.sets_up_with(|bench, _| {

@@ -44,6 +44,8 @@ use crate::task_source::OwnPullRequest;
 use crate::team_agents::{TEAM_AGENT_MISSING, TEAM_AGENT_UNAVAILABLE};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 
+#[cfg(any(test, feature = "local-work-host"))]
+mod local_host;
 mod requests;
 pub(crate) mod submission;
 #[cfg(test)]
@@ -74,7 +76,7 @@ pub(crate) struct AgentWorkRuntime {
     preparing: HashMap<String, String>,
     /// By run, as its workspace is leased.
     pub(crate) runs: HashMap<String, WorkRun>,
-    /// Stands in for GitHub in tests.
+    /// Stands in for GitHub in tests and in trials, see `local_host`.
     pub(crate) host: Option<Arc<dyn WorkHost>>,
 }
 
@@ -684,6 +686,7 @@ impl CoreRuntime {
         }
         let submission = WorkSubmission {
             run_id: run_id.clone(),
+            signed_in: self.signed_in_accounts(),
             container: run.container.clone(),
             checkout: run.checkout.clone(),
             state_directory: self.store.state_directory().to_path_buf(),

@@ -6,7 +6,6 @@
 //! Whatever runs in it is root there and nowhere else: it has no path, socket
 //! or credential of the server, and reaches only the hosts it was given.
 
-use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,8 +39,9 @@ const RUN: &str = r#"exec "$@" 2>&1"#;
 /// Names the run's user and its home in the image's own list. Java asks that
 /// list, not the environment, where the home is.
 const NAME_USER: &str = r#"if grep -q "^[^:]*:[^:]*:$1:" /etc/passwd; then sed -i "s|^\([^:]*:[^:]*:$1:[^:]*:[^:]*\):[^:]*:|\1:$3:|" /etc/passwd; else echo "termloop:x:$1:$2:TermLoop:$3:/bin/sh" >> /etc/passwd; fi && { grep -q "^[^:]*:[^:]*:$2:" /etc/group || echo "termloop:x:$2:" >> /etc/group; }"#;
-/// `.git` only points at a folder on the server.
-const TIDY_REPOSITORY: &str = "rm -rf /workspace/.git";
+/// `.git` only points at a folder on the server. The one that takes its place
+/// belongs to the server's user, not to the builder's root.
+const TIDY_REPOSITORY: &str = r#"rm -rf /workspace/.git && printf '[safe]\n\tdirectory = /workspace\n' >> "$HOME/.gitconfig""#;
 
 /// What an image is made of. The words of a recipe are this server's own; a
 /// `script` is a setup agent's and runs only in the builder.
@@ -305,21 +305,33 @@ impl ContainerRuntime {
 
     /// Copies the tracked branch into a builder, which mounts nothing of the
     /// server.
-    pub(super) fn copy_into_builder(&self, name: &str, source: &Path) -> Option<()> {
-        if source.as_os_str().is_empty() {
+    pub(super) fn copy_into_builder(
+        &self,
+        name: &str,
+        request: &RunContainerRequest,
+    ) -> Option<()> {
+        if request.source.as_os_str().is_empty() {
             return Some(());
         }
-        let from = format!("{}/.", mountable(source)?);
-        let to = format!("{name}:/workspace/");
-        let copied = ["cp", "--quiet", "--", &from, &to].map(str::to_owned);
-        [copied.to_vec(), inside(name, TIDY_REPOSITORY, &[])]
-            .iter()
-            .all(|arguments| {
-                self.cli
-                    .call(arguments, COPY_TIMEOUT, ANSWER_MAX_BYTES)
-                    .is_some_and(|answer| answer.success())
-            })
-            .then_some(())
+        let copy = |from: String, to: &str| {
+            let to = format!("{name}:{to}");
+            ["cp", "--quiet", "--", &from, &to].map(str::to_owned)
+        };
+        let did = |arguments: &[String]| {
+            self.cli
+                .call(arguments, COPY_TIMEOUT, ANSWER_MAX_BYTES)
+                .is_some_and(|answer| answer.success())
+        };
+        let source = format!("{}/.", mountable(&request.source)?);
+        if !did(&copy(source, "/workspace/")) || !did(&inside(name, TIDY_REPOSITORY, &[])) {
+            return None;
+        }
+        if let Some(git) = request.git.as_deref().and_then(mountable)
+            && !did(&copy(git.to_owned(), "/workspace/.git"))
+        {
+            did(&inside(name, "rm -rf /workspace/.git", &[]));
+        }
+        Some(())
     }
 }
 

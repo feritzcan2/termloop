@@ -117,6 +117,8 @@ fn observation_environment_conflicts(
 /// How long Claude waits for one MCP tool answer, in milliseconds.
 const CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE: &str = "MCP_TOOL_TIMEOUT";
 /// `0` makes print mode wait for the MCP servers before it starts.
+/// Without it Claude tells its model the name the person uses for Git.
+const CLAUDE_NO_GIT_SNAPSHOT_VARIABLE: &str = "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS";
 const CLAUDE_MCP_NONBLOCKING_VARIABLE: &str = "MCP_CONNECTION_NONBLOCKING";
 
 /// Claude reads its auto-compaction window from this variable ahead of the
