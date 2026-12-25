@@ -3,17 +3,17 @@ use strict;
 # input and output. It knows nothing of what they say and reaches nothing.
 # A frame: kind, connection, length, content. Kinds: 1 opened (which port),
 # 2 content, 3 over, 4 taken (how much), 5 gone.
-my ($first, $count) = @ARGV;
 my ($window, $most) = (262144, 256);
 $SIG{PIPE} = 'IGNORE';
 binmode STDIN;
 binmode STDOUT;
 my (@doors, %open, $last, $in);
 $in = '';
-for my $at (0 .. $count - 1) {
+for (@ARGV) {
+    my ($address, $port) = /^(\d+\.\d+\.\d+\.\d+):(\d+)$/ or die "address\n";
     socket(my $door, 2, 1, 0) or die "socket: $!\n";
     setsockopt($door, 1, 2, pack 'l', 1);
-    bind($door, pack('S n N x8', 2, $first + $at, 0)) or die "bind: $!\n";
+    bind($door, pack('S n C4 x8', 2, $port, split /\./, $address)) or die "bind: $!\n";
     listen($door, 128) or die "listen: $!\n";
     push @doors, $door;
 }

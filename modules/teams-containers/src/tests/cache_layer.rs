@@ -170,7 +170,15 @@ fn a_run_gets_a_layer_with_exactly_these_calls() {
     );
     assert_eq!(
         created,
-        create_arguments(ContainerProgram::Docker, &server, &name, &request, false).unwrap()
+        create_arguments(
+            ContainerProgram::Docker,
+            &server,
+            &name,
+            &request,
+            WayOut::Engine,
+            false
+        )
+        .unwrap()
     );
     assert!(has(&calls[13], TRY_LAYER) && has(&calls[14], COPY));
     assert_eq!(
@@ -474,7 +482,9 @@ fn a_real_engine_layers_a_run_over_a_cache_it_cannot_change() {
         request.run_id = "termloop-test-layer".into();
         request.environment = ProjectRunEnvironment {
             image: real_image(),
-            memory_mb: 1_024,
+            // More than is written below: the kernel can kill what fills it with
+            // a file.
+            memory_mb: 2_048,
             disk_mb: Some(1_024),
             cpus: 2,
             command_timeout_seconds: 120,
@@ -568,7 +578,7 @@ fn a_real_engine_layers_a_run_over_a_cache_it_cannot_change() {
     // A folder closed in the layer hides nothing.
     assert_eq!(
         other.0.run_command(
-            "mkdir -p ~/cache/shut/in && dd if=/dev/zero of=$HOME/cache/shut/in/big bs=1M count=1100 2>/dev/null; chmod 0 ~/cache/shut",
+            "mkdir -p ~/cache/shut/in && dd if=/dev/zero of=$HOME/cache/shut/in/big bs=1M count=1100; chmod 0 ~/cache/shut",
             None,
             CommandUser::Own,
         ),

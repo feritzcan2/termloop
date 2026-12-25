@@ -71,11 +71,18 @@ fn the_copy_is_mounted_beside_the_checkout_and_never_written_to() {
     let folders = Folders::new();
     let mut request = request(&folders, environment("alpine"));
     let mounts = |request: &RunContainerRequest| {
-        arguments::create_arguments(ContainerProgram::Docker, "server", "name", request, false)
-            .unwrap()
-            .into_iter()
-            .filter(|argument| argument.starts_with("type=bind"))
-            .collect::<Vec<_>>()
+        arguments::create_arguments(
+            ContainerProgram::Docker,
+            "server",
+            "name",
+            request,
+            WayOut::Engine,
+            false,
+        )
+        .unwrap()
+        .into_iter()
+        .filter(|argument| argument.starts_with("type=bind"))
+        .collect::<Vec<_>>()
     };
     assert_eq!(mounts(&request).len(), 1);
     request.git = Some("/state/slot-git/repository".into());

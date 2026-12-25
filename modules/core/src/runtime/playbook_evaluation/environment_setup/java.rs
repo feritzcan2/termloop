@@ -13,8 +13,6 @@ const DEFAULT: u32 = 21;
 const MAVEN: &str = "3.9";
 const GRADLE_DEFAULT: [u32; 3] = [8, 14, 3];
 const GRADLE_BUILDS: [&str; 2] = ["build.gradle", "build.gradle.kts"];
-/// Java programs do not read a proxy from the environment.
-const PROXY: &str = "-Dhttp.proxyHost=termloop-proxy -Dhttp.proxyPort=3128 -Dhttps.proxyHost=termloop-proxy -Dhttps.proxyPort=3128";
 /// `go-offline` misses what plugins ask for while they work, and cannot look
 /// into a Project of several modules: one build without its tests does both.
 /// Naming a test that is not there fetches what tests need, and runs none.
@@ -31,7 +29,6 @@ const GRADLE_HOSTS: [&str; 5] = [
 ];
 /// Fetches what compiling and testing needs, of every module.
 const GRADLE_FETCH: &str = "allprojects{p->p.tasks.register(\"termloopFetch\"){doLast{p.configurations.findAll{it.canBeResolved&&it.name.endsWith(\"Classpath\")}.each{c->try{c.files}catch(e){}}}}}";
-const MAVEN_SETTINGS: &str = r#"mkdir -p "$HOME/.m2" && printf %s "<settings><proxies><proxy><id>a</id><protocol>http</protocol><host>termloop-proxy</host><port>3128</port></proxy><proxy><id>b</id><protocol>https</protocol><host>termloop-proxy</host><port>3128</port></proxy></proxies></settings>" > "$HOME/.m2/settings.xml""#;
 
 pub(super) fn add(files: &Files, recipe: &mut Recipe) {
     let (maven, maven_left_out) = files.folders(&["pom.xml"]);
@@ -130,7 +127,7 @@ fn add_maven(recipe: &mut Recipe, folders: &[String], java: u32) {
             inside(
                 folder,
                 &format!(
-                    "{MAVEN_SETTINGS} && export MAVEN_ARGS=-Dmaven.repo.local=/cache/maven && {{ mvn -B dependency:go-offline || true; }} && mvn -B {MAVEN_FETCH}"
+                    "export MAVEN_ARGS='-Dmaven.repo.local=/cache/maven -Daether.connector.http.useSystemProperties=true' && {{ mvn -B dependency:go-offline || true; }} && mvn -B {MAVEN_FETCH}"
                 ),
             ),
         );
@@ -180,7 +177,7 @@ fn add_gradle(files: &Files, recipe: &mut Recipe, folders: &[String]) {
             inside(
                 folder,
                 &format!(
-                    "printf %s '{GRADLE_FETCH}' > \"$HOME/fetch.gradle\" && GRADLE_USER_HOME=/cache/gradle gradle --no-daemon --no-configuration-cache {PROXY} -I \"$HOME/fetch.gradle\" termloopFetch assemble"
+                    "printf %s '{GRADLE_FETCH}' > \"$HOME/fetch.gradle\" && GRADLE_USER_HOME=/cache/gradle gradle --no-daemon --no-configuration-cache -I \"$HOME/fetch.gradle\" termloopFetch assemble"
                 ),
             ),
         );

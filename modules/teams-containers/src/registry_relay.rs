@@ -1,10 +1,12 @@
 //! The way of a warm-up to private package registries. A container of its own
-//! on the run's network stands for them: it has no other network, no
+//! in the run's network stands for them: it has no other network, no
 //! password, and only hands connections to this process, which asks the
 //! registry. See `termloop_teams_registry`.
 //!
-//! The run's proxy sends connections for exactly those hosts and ports there,
-//! so every tool finds them where the repository says they are.
+//! Every tool finds them where the repository says they are. In a network that
+//! is the run's own, their names lead to addresses of its loopback, where the
+//! relay listens on their ports. Where there is a proxy, that sends
+//! connections for exactly those hosts and ports to the relay.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, mpsc};
@@ -19,7 +21,9 @@ use termloop_teams_registry::{
 use super::arguments::{FALLBACK_USER, labels};
 use super::cache::RunCacheMount;
 use super::proxy::network_name;
+use super::public_only::{WayOut, holder_name};
 use super::{CREATE_TIMEOUT, ContainerRuntime, RunContainerRequest, lock};
+use termloop_domain::RunNetwork;
 
 const RELAY_HOST: &str = "termloop-registry";
 const START_TIMEOUT: Duration = Duration::from_secs(60);
@@ -132,7 +136,10 @@ impl ContainerRuntime {
     ) -> Option<Arc<RegistryAccess>> {
         let fills = matches!(request.cache, RunCacheMount::Fill(_))
             && !request.makes_image
-            && request.environment.network.uses_proxy();
+            && matches!(
+                request.environment.network,
+                RunNetwork::AllowList | RunNetwork::Internet
+            );
         lock(&self.registries).clone().filter(|_| fills)
     }
 
@@ -161,23 +168,50 @@ impl ContainerRuntime {
             .collect()
     }
 
-    /// Starts the relay on the run's network, before the proxy that needs it.
+    /// The names that lead to the relay in a network of the run's own.
+    pub(super) fn registry_hosts(&self, request: &RunContainerRequest) -> Vec<(String, String)> {
+        let access = self.registries_for(request);
+        let doors = access.map_or_else(Vec::new, |access| doors(&access.registries));
+        doors
+            .into_iter()
+            .map(|(name, address, _)| (name, address))
+            .collect::<std::collections::BTreeSet<_>>()
+            .into_iter()
+            .collect()
+    }
+
+    /// Whether one is named by its number alone. No name can lead to the relay
+    /// then, which a proxy does.
+    pub(super) fn has_numbered_registry(&self, request: &RunContainerRequest) -> bool {
+        self.registries_for(request).is_some_and(|access| {
+            let mut hosts = access
+                .registries
+                .iter()
+                .map(|registry| registry.host.name());
+            hosts.any(|name| name.parse::<std::net::Ipv4Addr>().is_ok())
+        })
+    }
+
+    /// Starts the relay in the run's network, before anything that needs it.
     pub(super) fn start_relay(
         &self,
         server_id: &str,
         name: &str,
         request: &RunContainerRequest,
-        image: &str,
+        way: WayOut<'_>,
     ) -> Option<()> {
         let Some(access) = self.registries_for(request) else {
             return Some(());
         };
-        let arguments = relay_arguments(server_id, name, request, image, access.registries.len());
+        let arguments = relay_arguments(server_id, name, request, way, &access.registries)?;
+        let has_proxy = matches!(way, WayOut::Proxy(_));
         let (bridge, to, from) = self.cli.converse(&arguments)?;
         let (registries, client) = (access.registries.clone(), access.client.clone());
         let (started, starts) = mpsc::channel();
         std::thread::spawn(move || {
-            let _ = started.send(RegistryRelay::start(registries, &client, from, to));
+            let _ = started.send(RegistryRelay::start(
+                registries, &client, from, to, has_proxy,
+            ));
         });
         // Dropping the bridge ends a start that nobody waits for any more.
         let Ok(Ok(relay)) = starts.recv_timeout(START_TIMEOUT) else {
@@ -229,15 +263,63 @@ impl ContainerRuntime {
     }
 }
 
+/// Where the relay stands for each registry on the loopback of the run's own
+/// network: its name, the address of that name, and its port.
+fn doors(registries: &[RelayedRegistry]) -> Vec<(String, String, u16)> {
+    let mut names = Vec::<&str>::new();
+    registries
+        .iter()
+        .map(|registry| {
+            let name = registry.host.name();
+            let at = names.iter().position(|known| *known == name);
+            let at = at.unwrap_or_else(|| {
+                names.push(name);
+                names.len() - 1
+            });
+            let address = format!("127.77.0.{}", at + 1);
+            (name.to_owned(), address, registry.host.port())
+        })
+        .collect()
+}
+
 /// The relay's container: the run's network and nothing else. What it is told
 /// to run is fixed text.
 fn relay_arguments(
     server_id: &str,
     name: &str,
     request: &RunContainerRequest,
-    image: &str,
-    registries: usize,
-) -> Vec<String> {
+    way: WayOut<'_>,
+    registries: &[RelayedRegistry],
+) -> Option<Vec<String>> {
+    let (image, network, doors) = match way {
+        WayOut::Engine => return None,
+        WayOut::Proxy(image) => (
+            image,
+            [
+                "--network",
+                &network_name(name),
+                "--network-alias",
+                RELAY_HOST,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            (RELAY_PORT_FIRST..)
+                .take(registries.len())
+                .map(|port| format!("0.0.0.0:{port}"))
+                .collect::<Vec<_>>(),
+        ),
+        WayOut::Direct(image) => (
+            image,
+            vec![
+                "--network".into(),
+                format!("container:{}", holder_name(name)),
+            ],
+            doors(registries)
+                .into_iter()
+                .map(|(_, address, port)| format!("{address}:{port}"))
+                .collect(),
+        ),
+    };
     let mut arguments = [
         "run",
         "--rm",
@@ -249,12 +331,9 @@ fn relay_arguments(
     .map(str::to_owned)
     .to_vec();
     arguments.extend(labels(server_id, request));
+    arguments.extend(network);
     arguments.extend(
         [
-            "--network",
-            &network_name(name),
-            "--network-alias",
-            RELAY_HOST,
             "--user",
             &format!("{FALLBACK_USER}:{FALLBACK_USER}"),
             "--cap-drop=ALL",
@@ -276,10 +355,9 @@ fn relay_arguments(
             "-e",
             RELAY_BRIDGE,
             "--",
-            &RELAY_PORT_FIRST.to_string(),
-            &registries.to_string(),
         ]
         .map(str::to_owned),
     );
-    arguments
+    arguments.extend(doors);
+    Some(arguments)
 }

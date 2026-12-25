@@ -406,7 +406,14 @@ impl CoreRuntime {
         if automation.docker != had {
             self.keep_automation(automation.clone())?;
         }
-        let is_new = automation.fingerprint.as_ref() != Some(&survey.fingerprint);
+        // An agent's that needs a proxy which is not there any more. It is
+        // worked out anew; the present one stays until that worked.
+        let is_for_proxy = automation.settled
+            && automation
+                .agent_setup
+                .take_if(|setup| super::agent::names_the_proxy(setup))
+                .is_some();
+        let is_new = is_for_proxy || automation.fingerprint.as_ref() != Some(&survey.fingerprint);
         let saved = self.saved_run_environment(project_id);
         let is_gone = survey.lost_image || saved.is_none_or(|saved| !saved.enabled);
         let is_older_failure = !automation.settled

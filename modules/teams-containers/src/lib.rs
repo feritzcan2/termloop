@@ -12,6 +12,7 @@
 use std::borrow::Cow;
 use std::path::{Path, PathBuf};
 use std::process::{ChildStdin, ChildStdout};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -83,6 +84,7 @@ use killed::{Bounds, EXECUTE, Kill, Tried, note_of};
 use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
 use memory_gate::{MemoryGate, NoRoom, Pass, Patience, Wanted};
 use own_docker::{Beside, OwnDocker};
+use public_only::WayOut;
 use removal::RunParts;
 use run_output::{bounded_output, split};
 
@@ -368,6 +370,8 @@ pub struct ContainerRuntime {
     gate: Arc<MemoryGate>,
     jobs: Arc<balance::Jobs>,
     layer_support: SharedLayerSupport,
+    /// The engine cannot limit a run's own network, so its proxy has to.
+    needs_proxy: Arc<AtomicBool>,
     /// Those of a setup, which can be called off as a whole.
     limits: SetupLimits,
     /// Those of private packages that this one's warm-ups may reach.
@@ -412,6 +416,7 @@ impl ContainerRuntime {
             gate: Arc::default(),
             jobs: Arc::default(),
             layer_support: Arc::default(),
+            needs_proxy: Arc::default(),
             limits: SetupLimits::default(),
             registries: Mutex::default(),
         }
@@ -524,6 +529,19 @@ impl ContainerRuntime {
         self: &Arc<Self>,
         request: &RunContainerRequest,
     ) -> Result<Arc<RunContainer>, RunContainerFailure> {
+        let needed_proxy = self.needs_proxy.load(Ordering::Relaxed);
+        let created = self.create_once(request);
+        // Only now it is known, and all of the first try is gone.
+        if created.is_err() && !needed_proxy && self.needs_proxy.load(Ordering::Relaxed) {
+            return self.create_once(request);
+        }
+        created
+    }
+
+    fn create_once(
+        self: &Arc<Self>,
+        request: &RunContainerRequest,
+    ) -> Result<Arc<RunContainer>, RunContainerFailure> {
         let server_id = self
             .swept_server_id()
             .ok_or(RunContainerFailure::RuntimeUnavailable)?;
@@ -531,26 +549,34 @@ impl ContainerRuntime {
             return Err(RunContainerFailure::ImageMissing);
         }
         let mut request = Cow::Borrowed(request);
-        let proxy_image = if request.environment.network.uses_proxy() {
+        let is_open = request.environment.network == RunNetwork::Internet;
+        let way = if is_open || request.environment.network.uses_proxy() {
             match self.check_allow_list() {
-                Ok(image) => Some(image),
+                Ok(image)
+                    if is_open
+                        && !self.needs_proxy.load(Ordering::Relaxed)
+                        && !self.has_numbered_registry(&request) =>
+                {
+                    WayOut::Direct(image)
+                }
+                Ok(image) => WayOut::Proxy(image),
                 Err(
                     RunContainerFailure::NetworkUnavailable
                     | RunContainerFailure::ProxyImageMissing,
                 ) if request.does_without_the_internet() => {
-                    (self.warn)("a run got no network, as the engine has no proxy that limits it");
+                    (self.warn)("a run got no network, as the engine has nothing that limits it");
                     request.to_mut().environment.network = RunNetwork::None;
-                    None
+                    WayOut::Engine
                 }
                 Err(failure) => return Err(failure),
             }
         } else {
-            None
+            WayOut::Engine
         };
         let rootless = self.is_rootless();
         let asked_docker = request.docker;
         if asked_docker.has_place() {
-            self.plan_docker(request.to_mut(), rootless)?;
+            self.plan_docker(request.to_mut(), way, rootless)?;
         }
         let request = &*request;
         let name = format!(
@@ -559,18 +585,11 @@ impl ContainerRuntime {
             termloop_platform::generate_uuid_v4()
         );
         let layer = self.plan_cache_layer(&name, request, rootless)?;
-        let mut parts = self.parts_of(&name, request, layer);
+        let mut parts = self.parts_of(&name, request, way, layer);
         parts.tree = self.plan_tree_layer(&name, request, rootless);
         self.measures
             .begin(&request.run_id, parts.measured(&name).collect());
-        let created = self.create_all(
-            &server_id,
-            &name,
-            request,
-            proxy_image,
-            rootless,
-            &mut parts,
-        );
+        let created = self.create_all(&server_id, &name, request, way, rootless, &mut parts);
         if let Err(failure) = created {
             self.measures.begin(&request.run_id, vec![]);
             // A failed or slow answer does not say that nothing was created.
@@ -590,6 +609,7 @@ impl ContainerRuntime {
             runtime: self.clone(),
             run_id: request.run_id.clone(),
             name,
+            has_proxy: matches!(way, WayOut::Proxy(_)),
             installs_programs: request.installs_programs(),
             disk: DiskBudget::new(
                 folders,
@@ -640,15 +660,17 @@ impl ContainerRuntime {
         server_id: &str,
         name: &str,
         request: &RunContainerRequest,
-        proxy_image: Option<&str>,
+        way: WayOut<'_>,
         rootless: bool,
         parts: &RunParts,
     ) -> Result<(), NotCreated> {
         let (layer, tree) = (parts.layer.as_ref(), parts.tree.as_ref());
-        let mut arguments = create_arguments(self.program, server_id, name, request, rootless)
+        let mut arguments = create_arguments(self.program, server_id, name, request, way, rootless)
             .ok_or(RunContainerFailure::CreateFailed)?;
-        if let Some(image) = proxy_image {
-            self.start_proxy(server_id, name, request, image)?;
+        match way {
+            WayOut::Engine => {}
+            WayOut::Proxy(image) => self.start_proxy(server_id, name, request, image)?,
+            WayOut::Direct(image) => self.open_directly(server_id, name, request, image)?,
         }
         for (volume, _) in run_volumes(name, request) {
             self.created(&volume_arguments(server_id, &volume, request))?;
@@ -819,7 +841,7 @@ pub struct RunCommandOutput {
 pub enum CommandUser {
     /// The run's user, who owns its files and no program.
     Own,
-    /// The same one, without the variables that name the proxy.
+    /// The same one, without the variables that name a proxy.
     OwnWithoutProxy,
     /// Root of the container, with what installing programs takes.
     Root,
@@ -912,6 +934,8 @@ pub struct RunContainer {
     environment: ProjectRunEnvironment,
     /// Less than its environment's while others run, see [`balance`].
     allowed_mb: Mutex<u32>,
+    /// It gets out by a proxy alone.
+    has_proxy: bool,
     /// Its commands can be root there, see `run_command`.
     installs_programs: bool,
     reads_cache: bool,
@@ -1141,7 +1165,7 @@ impl RunContainer {
             commands_left: self.commands_max.saturating_sub(state.commands),
             seconds_left: self.time_left(&state).as_secs(),
         };
-        downloads::explained(user, self.environment.network, &mut output);
+        downloads::explained(user, self.has_proxy, &mut output);
         Ok(output)
     }
 
@@ -1163,7 +1187,7 @@ impl RunContainer {
             CommandUser::Own | CommandUser::OwnWithoutProxy => &[],
             CommandUser::Root => &["--user", "0:0"],
         };
-        let sent = downloads::as_sent(user, self.environment.network, command);
+        let sent = downloads::as_sent(user, self.has_proxy, self.environment.network, command);
         let arguments = [
             &["exec"],
             runs_as,

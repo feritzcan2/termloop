@@ -231,9 +231,10 @@ fn a_real_net_solution_compiles_only_what_differs_and_equals_a_clean_build() {
 }
 
 /// A run beside the server's own build waits for nothing, and when there is
-/// no memory for both the build ends.
+/// no memory for both the build ends. Each has a network of its own that
+/// another container holds, and the run keeps its one.
 #[test]
-#[ignore = "needs a Docker engine with buildpack-deps:bookworm"]
+#[ignore = "needs a Docker engine with buildpack-deps:bookworm and the proxy image, and the internet"]
 fn a_real_background_build_gives_way_to_a_run() {
     // Takes 100 MB each time, and holds them.
     let grows = |times: u32, then: u32| {
@@ -245,6 +246,7 @@ fn a_real_background_build_gives_way_to_a_run() {
     let engine = RealEngine::new(&folders);
     write(&folders.0, "source/a", "a\n");
     let mut request = asked(&folders, GCC, 1_400);
+    request.environment.network = RunNetwork::Internet;
     // Taken for smaller than it is, as a test must not fill the real one.
     let note_size = || {
         engine.gate.note_machine(Some(EngineMachine {
@@ -289,6 +291,7 @@ fn a_real_background_build_gives_way_to_a_run() {
         println!("the build: {:?}, {:?}", built.failure, built.commands);
         assert!(built.gave_way && built.kept_mb.is_none());
         assert!(run.0.is_running());
+        run.says("curl -sS -m 20 -o /dev/null https://registry.npmjs.org/");
         assert_ne!(
             engine.measured("check-1").unwrap().killed_for_memory,
             Some(true)

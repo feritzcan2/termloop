@@ -260,7 +260,8 @@ fn an_agent_with_the_internet_may_install_and_sends_nothing_out() {
         "- Network: `internet`.",
         "you may install what is missing, system packages too",
         "send nothing of the repository anywhere",
-        "private addresses and this server are refused",
+        "reached directly, with every protocol and port",
+        "Private addresses, cloud metadata, this server, and all of IPv6 are refused",
     ] {
         assert!(prompt.contains(says), "{says}");
     }

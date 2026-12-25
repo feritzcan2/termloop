@@ -1,9 +1,10 @@
-//! The only way out of a run whose network is an allow-list or the internet. The run's
-//! container is attached to an internal network of its own, on which nothing
-//! but the run's proxy exists and which has no route anywhere. The proxy, a
-//! Squid in a container of its own, is also attached to the engine's bridge
-//! and forwards HTTP and HTTPS to the hosts an admin named, or to every
-//! public address, see [`super::public_only`].
+//! The only way out of a run whose network is an allow-list, and of one with
+//! the internet where the engine cannot limit the run's own network, see
+//! [`super::public_only`]. The run's container is attached to an internal
+//! network of its own, on which nothing but the run's proxy exists and which
+//! has no route anywhere. The proxy, a Squid in a container of its own, is
+//! also attached to the engine's bridge and forwards HTTP and HTTPS to the
+//! hosts an admin named, or to every public address.
 //!
 //! The proxy never sees the workspace, the cache, or a credential; its one
 //! file is the configuration written here, mounted read-only.
@@ -14,9 +15,7 @@ use std::time::{Duration, Instant};
 use termloop_domain::{RunNetwork, one_line};
 
 use super::arguments::{container_user, labels};
-use super::public_only::{
-    CLOSED, CLOUD_ADDRESSES, NOT_PUBLIC_IPV4, NOT_PUBLIC_IPV6, guard_arguments, refused_ranges,
-};
+use super::public_only::{CLOUD_ADDRESSES, NOT_PUBLIC_IPV4, NOT_PUBLIC_IPV6, WayOut};
 use super::{
     ANSWER_MAX_BYTES, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram, ContainerRuntime,
     ENGINE_VARIABLES, INSPECT_TIMEOUT, RunContainerFailure, RunContainerRequest,
@@ -181,7 +180,7 @@ impl ContainerRuntime {
             &network_arguments(server_id, name, request),
         )
         .ok_or(RunContainerFailure::NetworkUnavailable)?;
-        self.start_relay(server_id, name, request, image)
+        self.start_relay(server_id, name, request, WayOut::Proxy(image))
             .ok_or(failed)?;
         let proxy = proxy_name(name);
         self.run_proxy(
@@ -195,7 +194,7 @@ impl ContainerRuntime {
         )
         .ok_or(failed)?;
         if public_only {
-            self.close_what_is_not_public(server_id, name, request, image)
+            self.close_what_is_not_public(server_id, name, request, WayOut::Proxy(image))
                 .ok_or(failed)?;
         }
         let began = Instant::now();
@@ -213,33 +212,6 @@ impl ContainerRuntime {
             }
             std::thread::sleep(READY_PAUSE);
         }
-    }
-
-    /// Before the run exists. Without it there is no run.
-    fn close_what_is_not_public(
-        &self,
-        server_id: &str,
-        name: &str,
-        request: &RunContainerRequest,
-        image: &str,
-    ) -> Option<()> {
-        let Some(ranges) = refused_ranges() else {
-            (self.warn)("this server's own addresses are not known, so no run may use a network");
-            return None;
-        };
-        let arguments = guard_arguments(server_id, name, request, image, &ranges);
-        let answer = self.cli.call(&arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES);
-        if answer
-            .as_ref()
-            .is_some_and(|answer| answer.success() && answer.stdout.starts_with(CLOSED))
-        {
-            return Some(());
-        }
-        self.warn_of(
-            "private addresses could not be closed to a run",
-            answer.as_ref(),
-        );
-        None
     }
 
     /// Starts the proxy's container, again after a short pause when the

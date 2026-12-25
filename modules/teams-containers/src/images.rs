@@ -174,6 +174,7 @@ impl ContainerRuntime {
             gate: self.gate.clone(),
             jobs: self.jobs.clone(),
             layer_support: self.layer_support.clone(),
+            needs_proxy: self.needs_proxy.clone(),
             limits,
             registries: Mutex::default(),
         }))

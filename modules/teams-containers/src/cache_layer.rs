@@ -15,6 +15,7 @@ use super::arguments::{HOME, LABEL_CACHE_USER, labels, run_user, volume_argument
 use super::cache::RunCacheMount;
 use super::kept_tree;
 use super::proxy::engine_error;
+use super::public_only::WayOut;
 use super::removal::RunParts;
 use super::{
     ANSWER_MAX_BYTES, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram, ContainerRuntime,
@@ -230,13 +231,13 @@ impl ContainerRuntime {
         server_id: &str,
         name: &str,
         request: &RunContainerRequest,
-        proxy_image: Option<&str>,
+        way: WayOut<'_>,
         rootless: bool,
         parts: &mut RunParts,
     ) -> Result<(), RunContainerFailure> {
         let mut uncached: Option<(String, bool)> = None;
         loop {
-            let created = self.create_parts(server_id, name, request, proxy_image, rootless, parts);
+            let created = self.create_parts(server_id, name, request, way, rootless, parts);
             let (said, repeats) = match created {
                 Ok(()) => {
                     if parts.layer.is_some() || parts.tree.is_some() {

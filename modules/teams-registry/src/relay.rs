@@ -27,9 +27,10 @@ use super::reach::{Reach, decoded};
 use super::{RegistryClient, RegistryCredential, RegistryHost, RegistryKind};
 
 /// The program at the other end, for the Perl every proxy image has. Its
-/// arguments are the first port and how many there are.
+/// arguments are where it listens for each registry, as `address:port`.
 pub const RELAY_BRIDGE: &str = include_str!("relay_bridge.pl");
-/// Where the first registry is; each further one has the next port.
+/// Where a run's proxy finds the first registry; each further one has the next
+/// port.
 pub const RELAY_PORT_FIRST: u16 = 4431;
 const REGISTRIES_MAX: usize = 16;
 /// Of one connection on its way to the container.
@@ -129,12 +130,14 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 impl RegistryRelay {
     /// Serves `registries`, one port each, to what the bridge says on `from`.
     /// Returns once the bridge listens, so the caller bounds the wait by
-    /// ending the bridge.
+    /// ending the bridge. `has_proxy` says that connections come by a proxy,
+    /// which asks for a tunnel first.
     pub fn start(
         registries: Vec<RelayedRegistry>,
         client: &RegistryClient,
         mut from: impl Read + Send + 'static,
         to: impl Write + Send + 'static,
+        has_proxy: bool,
     ) -> Result<Self, RelayFailure> {
         if registries.is_empty() || registries.len() > REGISTRIES_MAX {
             return Err(RelayFailure);
@@ -171,7 +174,7 @@ impl RegistryRelay {
             return Err(RelayFailure);
         }
         let doors = registries.iter().cloned().zip(acceptors).collect();
-        serve(runtime.handle(), doors, from, to).ok_or(RelayFailure)?;
+        serve(runtime.handle(), doors, from, to, has_proxy).ok_or(RelayFailure)?;
         Ok(Self {
             runtime: Some(runtime),
             registries,
@@ -269,6 +272,7 @@ fn serve(
     doors: Vec<(Arc<Registry>, TlsAcceptor)>,
     mut from: impl Read + Send + 'static,
     mut to: impl Write + Send + 'static,
+    has_proxy: bool,
 ) -> Option<()> {
     let (say, mut said) = mpsc::unbounded_channel::<Vec<u8>>();
     let thread = |name: &str| std::thread::Builder::new().name(name.into());
@@ -304,6 +308,7 @@ fn serve(
                                 room: room.clone(),
                                 say: say.clone(),
                             },
+                            has_proxy,
                         ));
                         let heard = Some(heard);
                         lines.insert(id, Line { heard, room, task });
@@ -387,10 +392,10 @@ impl Pipe {
     }
 }
 
-async fn connection(registry: Arc<Registry>, acceptor: TlsAcceptor, pipe: Pipe) {
+async fn connection(registry: Arc<Registry>, acceptor: TlsAcceptor, pipe: Pipe, has_proxy: bool) {
     let (mut inner, outer) = tokio::io::duplex(64 * 1024);
     let serving = async move {
-        if !takes_tunnel(&mut inner).await {
+        if has_proxy && !takes_tunnel(&mut inner).await {
             return;
         }
         let Ok(stream) = acceptor.accept(inner).await else {

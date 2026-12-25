@@ -11,6 +11,7 @@ use super::cache_layer::{CHANGES_FOLDER, PREPARE_LAYER};
 use super::kept_tree::PREPARE_TREE_LAYER;
 use super::packages::SEED_FOLDER;
 use super::proxy::{NO_PROXY, PROXY_URL, network_name};
+use super::public_only::{WayOut, holder_name};
 use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
 
 pub(super) const LABEL_SERVER: &str = "dev.termloop.server";
@@ -47,7 +48,8 @@ pub(super) const PROXY_VARIABLES: [&str; 10] = [
     "ALL_PROXY",
     "all_proxy",
 ];
-/// The same for tools that do not read those.
+/// The same for tools that do not read those, where a run with the internet
+/// has it by a proxy.
 pub(super) const OWN_PROXY_VARIABLES: [(&str, &str); 3] = [
     (
         "JAVA_TOOL_OPTIONS",
@@ -209,6 +211,13 @@ pub(super) fn prepare_arguments(
     arguments
 }
 
+/// How long its containers may exist, should nobody be there to remove them.
+pub(super) fn lifetime(request: &RunContainerRequest) -> Duration {
+    Duration::from_secs(request.environment.total_seconds.into())
+        + CONTAINER_LIFETIME_GRACE
+        + RUN_WAITS_MAX
+}
+
 /// The one command line that creates a run's container. `None` when the
 /// checkout's path cannot be written as a mount.
 pub(super) fn create_arguments(
@@ -216,6 +225,7 @@ pub(super) fn create_arguments(
     server_id: &str,
     name: &str,
     request: &RunContainerRequest,
+    way: WayOut<'_>,
     rootless: bool,
 ) -> Option<Vec<String>> {
     let environment = &request.environment;
@@ -248,19 +258,17 @@ pub(super) fn create_arguments(
             environment.memory_mb / parts
         )
     };
-    let lifetime = Duration::from_secs(environment.total_seconds.into())
-        + CONTAINER_LIFETIME_GRACE
-        + RUN_WAITS_MAX;
     let mut arguments = ["run", "--detach", "--rm", "--pull=never", "--name", name]
         .map(str::to_owned)
         .to_vec();
     arguments.extend(labels(server_id, request));
     arguments.extend([
         "--network".into(),
-        match environment.network {
-            RunNetwork::None => "none".into(),
-            RunNetwork::Open => "bridge".into(),
-            RunNetwork::AllowList | RunNetwork::Internet => network_name(name),
+        match way {
+            WayOut::Engine if environment.network == RunNetwork::Open => "bridge".into(),
+            WayOut::Engine => "none".into(),
+            WayOut::Proxy(_) => network_name(name),
+            WayOut::Direct(_) => format!("container:{}", holder_name(name)),
         },
         "--user".into(),
         if request.makes_image {
@@ -306,7 +314,7 @@ pub(super) fn create_arguments(
         "--env".into(),
         "CI=1".into(),
     ]);
-    let proxied = environment.network.uses_proxy();
+    let proxied = matches!(way, WayOut::Proxy(_));
     for variable in PROXY_VARIABLES {
         let value = match variable.to_ascii_uppercase().as_str() {
             "HTTP_PROXY" | "HTTPS_PROXY" if proxied => PROXY_URL,
@@ -315,7 +323,7 @@ pub(super) fn create_arguments(
         };
         arguments.extend(["--env".into(), format!("{variable}={value}")]);
     }
-    if environment.network == RunNetwork::Internet {
+    if proxied && environment.network == RunNetwork::Internet {
         for (variable, value) in OWN_PROXY_VARIABLES {
             arguments.extend(["--env".into(), format!("{variable}={value}")]);
         }
@@ -342,7 +350,7 @@ pub(super) fn create_arguments(
         "-c".into(),
         KEEPALIVE.into(),
         "termloop".into(),
-        lifetime.as_secs().to_string(),
+        lifetime(request).as_secs().to_string(),
     ]);
     Some(arguments)
 }

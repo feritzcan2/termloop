@@ -23,7 +23,7 @@ const TOTAL_SECONDS: u32 = 3_600;
 
 /// The most memory and CPUs one job may have.
 pub(crate) fn most_for_one_job(machine: EngineMachine) -> (u32, u32) {
-    // The engine's own part, and that of the job's proxy.
+    // The engine's own part, and that of a proxy, which a job can have.
     let kept = ENGINE_RESERVE_MB + PROXY_MEMORY_MB;
     (
         machine
