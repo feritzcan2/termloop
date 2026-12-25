@@ -257,6 +257,28 @@ async fn tool_call_inner(
     if principal.role().is_agent_creator() && !protocol::MCP_AGENT_CREATOR_TOOLS.contains(&name) {
         return core_tool_error(id, &termloop_core::CoreError::CapabilityDenied);
     }
+    // The one way out of every such agent: its answers, its change's summary,
+    // and the commands that could send something away.
+    let arguments = if principal.role().is_unattended() {
+        let accounts = state.core.lock().await.signed_in_accounts();
+        let (arguments, holds_one) = tokio::task::spawn_blocking(move || {
+            let holds_one = accounts.addresses().are_in(&arguments);
+            (arguments, holds_one)
+        })
+        .await
+        .unwrap_or((Value::Null, true));
+        if holds_one {
+            return tool_error(
+                id,
+                "invalidArguments",
+                termloop_core::PRIVATE_ADDRESS_REFUSED,
+                None,
+            );
+        }
+        arguments
+    } else {
+        arguments
+    };
     if repository_action::is_tool(name)
         && matches!(
             principal.role(),

@@ -214,6 +214,18 @@ impl PreparedRepository<'_> {
             .collect()
     }
 
+    /// A file as the base commit has it.
+    pub fn base_file(&self, path: &str) -> Result<Vec<u8>, GitError> {
+        let name = format!("{}:{path}", self.base.as_hex());
+        Ok(self
+            .run(
+                GitOperation::CommitChanges,
+                ["cat-file", "blob", &name],
+                None,
+            )?
+            .stdout)
+    }
+
     /// Which of `paths` the base commit's own ignore rules leave out. Paths
     /// need not exist anywhere. The server's personal ignore rules and the
     /// repository's untracked ones do not count.

@@ -34,7 +34,9 @@ impl PlaybookRunCommands {
             }
     }
 
-    /// For example "ran 3 commands, 1 failed, last exit 0".
+    /// For example "ran 3 commands, 1 did not exit with 0, last exit 0". Not
+    /// "failed": `grep` and `diff` answer with 1, and nobody may read that as
+    /// a failed test.
     pub fn phrase(&self) -> String {
         let count = match self.ran {
             0 => return "ran no commands".into(),
@@ -43,7 +45,7 @@ impl PlaybookRunCommands {
         };
         let failed = match self.failed {
             0 => String::new(),
-            failed => format!(", {failed} failed"),
+            failed => format!(", {failed} did not exit with 0"),
         };
         let last = match self.last_exit_code {
             Some(code) => format!("last exit {code}"),
@@ -64,9 +66,18 @@ mod tests {
         assert_eq!(commands.phrase(), "ran no commands");
         for (exit_code, phrase) in [
             (Some(0), "ran 1 command, last exit 0"),
-            (Some(101), "ran 2 commands, 1 failed, last exit 101"),
-            (None, "ran 3 commands, 2 failed, last timed out"),
-            (Some(0), "ran 4 commands, 2 failed, last exit 0"),
+            (
+                Some(101),
+                "ran 2 commands, 1 did not exit with 0, last exit 101",
+            ),
+            (
+                None,
+                "ran 3 commands, 2 did not exit with 0, last timed out",
+            ),
+            (
+                Some(0),
+                "ran 4 commands, 2 did not exit with 0, last exit 0",
+            ),
         ] {
             commands.record(exit_code);
             assert!(commands.is_valid());

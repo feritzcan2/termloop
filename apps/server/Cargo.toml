@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
+[features]
+# See termloop-core. The program then needs TERMLOOP_LOCAL_WORK_HOST, a folder.
+local-work-host = ["termloop-core/local-work-host"]
+
 [dependencies]
 termloop-terminal-wire = { path = "../../modules/terminal-wire" }
 termloop-agent-runtime = { path = "../../modules/agent-runtime" }

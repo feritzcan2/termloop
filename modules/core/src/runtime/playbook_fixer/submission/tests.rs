@@ -237,6 +237,7 @@ impl Fixture {
                 ..ProjectRunEnvironment::unconfigured("project")
             },
             source: self.root.join("source"),
+            git: None,
             cache: Default::default(),
         })
         .unwrap()
@@ -245,6 +246,7 @@ impl Fixture {
 
     fn submission(&self) -> ChangeSubmission {
         ChangeSubmission {
+            signed_in: Default::default(),
             run_id: "run".into(),
             container: self.container(),
             checkout: self.root.join("source"),
@@ -369,7 +371,6 @@ fn a_hostile_workspace_changes_nothing() {
     )
     .unwrap();
     for (path, reason) in [
-        (".git/config", "Git's own files"),
         ("app/.git/config", "Git's own files"),
         (".github/workflows/ci.yml", "protects"),
         ("new\nline", "plain text"),
@@ -393,7 +394,35 @@ fn a_hostile_workspace_changes_nothing() {
             std::fs::remove_file(written.join(first)).unwrap();
         }
     }
-    fixture.submission().execute(|_| true).unwrap();
+    // The copy's own repository is the agent's to use, and is no part of it.
+    fixture.write(".git/config", "[core]\n\tworktree = /etc\n");
+    fixture.write(".git/objects/info/alternates", "/source/.git/objects\n");
+    let pushed = fixture.submission().execute(|_| true).unwrap();
+    assert_eq!(pushed.files, 1);
+}
+
+#[test]
+fn a_change_may_not_add_a_private_address() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let accounts = fixture.root.join("account");
+    std::fs::create_dir_all(&accounts).unwrap();
+    std::fs::write(
+        accounts.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"dana@example.com"}}"#,
+    )
+    .unwrap();
+    let mut submission = fixture.submission();
+    submission.signed_in = SignedInAccounts::with_claude_folder(accounts);
+    fixture.write("app/main.txt", "by Dana@Example.com");
+    let before = fixture.remote_branch("feature/7");
+    let failure = submission.execute(|_| true).unwrap_err();
+    assert_eq!(failure.reason, PRIVATE_ADDRESS_REFUSED);
+    assert!(!failure.last, "the agent may leave it out and try again");
+    assert_eq!(fixture.remote_branch("feature/7"), before);
+    fixture.write("app/main.txt", "by the account's owner");
+    submission.execute(|_| true).unwrap();
 }
 
 #[test]

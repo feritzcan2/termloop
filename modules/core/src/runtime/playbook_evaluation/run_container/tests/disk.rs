@@ -53,6 +53,7 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         run_id: "check-1".into(),
         environment: on_disk(),
         source: "/state/slot".into(),
+        git: None,
         cache: RunCacheMount::None,
         makes_image: false,
     };
@@ -505,6 +506,7 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
                     ..on_disk()
                 },
                 source: folders.source(),
+                git: None,
                 cache: RunCacheMount::None,
             })
             .expect("the container starts")

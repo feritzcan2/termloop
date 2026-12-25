@@ -28,7 +28,7 @@ use crate::runtime::playbook_evaluation::run_container::{
 use crate::runtime::playbook_evaluation::run_output::{condensed, without_secrets};
 use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
-    EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
+    EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
     EvaluationWorkspaceRequest, Lease,
 };
 use crate::{CoreError, CoreRuntime, store_error};
@@ -51,7 +51,6 @@ pub(crate) struct RunningSetup {
     record: EnvironmentSetup,
     run_id: String,
     cancelled: Cancellation,
-    image: String,
     /// What was saved when it began.
     replaces: Option<ProjectRunEnvironment>,
     /// What the automatic one tries. `None` for one an admin pressed for.
@@ -98,6 +97,14 @@ pub struct EnvironmentSetupPlan {
     agent: Option<Arc<Workbench>>,
 }
 
+/// The commit it is made for. Every container gets the same copy of it, so
+/// what worked here works in a run.
+struct Checkout {
+    directory: PathBuf,
+    git: Option<PathBuf>,
+    commit: String,
+}
+
 /// One environment to make and try.
 struct Trying<'a> {
     plan: &'a ImagePlan,
@@ -105,6 +112,7 @@ struct Trying<'a> {
     environment: &'a ProjectRunEnvironment,
     probes: &'a [Probe],
     build: Option<&'a str>,
+    test: Option<&'a str>,
 }
 
 /// How it ended.
@@ -208,6 +216,11 @@ impl EnvironmentSetupPlan {
                 EvaluationWorkspaceFailure::StorageFailed => Failure::DiskLimit,
                 _ => Failure::RepositoryUnreadable,
             })?;
+        let workspace = Checkout {
+            git: containers.noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
+            directory: PathBuf::from(workspace.directory),
+            commit: workspace.commit,
+        };
         if self.known.is_none() && self.agent.is_none() {
             let trying = Trying {
                 plan: &proposal.plan,
@@ -215,6 +228,7 @@ impl EnvironmentSetupPlan {
                 environment: &proposal.environment,
                 probes: &proposal.recipe.probes,
                 build: proposal.recipe.build.as_deref(),
+                test: None,
             };
             return self.make(&containers, &workspace, &trying, reached, leftover);
         }
@@ -245,7 +259,7 @@ impl EnvironmentSetupPlan {
     /// one works.
     fn with_agent(
         &self,
-        (containers, workspace): (&Arc<ContainerRuntime>, &EvaluationWorkspace),
+        (containers, workspace): (&Arc<ContainerRuntime>, &Checkout),
         bench: &Workbench,
         ends_at: Instant,
         reached: &impl Fn(EnvironmentSetupStep),
@@ -357,7 +371,7 @@ impl EnvironmentSetupPlan {
     fn repeats(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         setup: &AgentEnvironmentSetup,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -375,6 +389,7 @@ impl EnvironmentSetupPlan {
             environment: &environment,
             probes: &usual.recipe.probes,
             build: Some(&setup.check_command),
+            test: setup.test_command.as_deref(),
         };
         let made = self.make(containers, workspace, &trying, reached, leftover);
         if made.is_err() && environment.has_cache() && leftover.is_none() {
@@ -389,14 +404,15 @@ impl EnvironmentSetupPlan {
 
     fn builder_request(
         &self,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         environment: &ProjectRunEnvironment,
         network: RunNetwork,
     ) -> RunContainerRequest {
         RunContainerRequest {
             run_id: self.request.run_id.clone(),
             environment: builder_environment(environment, network),
-            source: PathBuf::from(&workspace.directory),
+            source: workspace.directory.clone(),
+            git: workspace.git.clone(),
             cache: RunCacheMount::None,
             makes_image: true,
         }
@@ -408,7 +424,7 @@ impl EnvironmentSetupPlan {
     fn make(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         trying: &Trying<'_>,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -430,7 +446,7 @@ impl EnvironmentSetupPlan {
     fn make_once(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         trying: &Trying<'_>,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -446,6 +462,7 @@ impl EnvironmentSetupPlan {
         if trying.plan.script.is_none() {
             // A recipe's commands need nothing of the repository.
             builder.source = PathBuf::new();
+            builder.git = None;
         }
         containers
             .make_environment_image(trying.image_hash, trying.plan, &builder)
@@ -456,7 +473,8 @@ impl EnvironmentSetupPlan {
         let mut request = RunContainerRequest {
             run_id: self.request.run_id.clone(),
             environment: trying.environment.for_warm_up(),
-            source: PathBuf::from(&workspace.directory),
+            source: workspace.directory.clone(),
+            git: workspace.git.clone(),
             cache: RunCacheMount::Fill(self.volume.clone()),
             makes_image: false,
         };
@@ -519,7 +537,7 @@ impl EnvironmentSetupPlan {
             Some(_) => RunCacheMount::ReadOnly(self.volume.clone()),
             None => RunCacheMount::None,
         };
-        let trial = containers.try_out(&request, trying.probes, trying.build);
+        let trial = containers.try_out(&request, trying.probes, trying.build, trying.test);
         *leftover = trial.leftover;
         let tried = trial.result.map_err(|failure| match failure {
             TrialFailure::Container(failure) => container_failed(failure).into(),
@@ -595,7 +613,9 @@ impl Ended {
                     Failure::ImageFailed => "script failed in a clean container.",
                     Failure::CacheFailed => "A command of fetchCommands failed.",
                     Failure::InstallFailed => "A command of setupCommands failed.",
-                    Failure::BuildFailed => "checkCommand did not end with 0.",
+                    Failure::BuildFailed => {
+                        "checkCommand or testCommand did not end with 0; output starts with the one."
+                    }
                     Failure::DiskLimit => "It needs more disk space than a run may use.",
                     _ => "The image lost its usual tools: git does not answer.",
                 },
@@ -771,7 +791,6 @@ impl CoreRuntime {
             record,
             run_id: run_id.clone(),
             cancelled: cancelled.clone(),
-            image: proposal.environment.image.clone(),
             replaces: proposal.replaces.clone(),
             tries,
             agent: agent.clone().map(SetupAgent::new),
@@ -960,19 +979,21 @@ impl CoreRuntime {
         Some(shown)
     }
 
-    /// Those of `listed` that no Project's environment names and no setup is
-    /// about to use.
+    /// Those of `listed` that no Project's environment names. None while a
+    /// setup is under way: it may just have made one that nothing names yet,
+    /// and its end asks again.
     pub fn unneeded_environment_images(&self, listed: Vec<String>) -> Vec<String> {
-        let running = self.playbook_evaluation.workspaces.set_up.as_ref();
+        if self.playbook_evaluation.workspaces.set_up.is_some() {
+            return vec![];
+        }
         listed
             .into_iter()
             .filter(|image| {
-                running.is_none_or(|running| running.image != *image)
-                    && !self
-                        .store
-                        .project_run_environments()
-                        .iter()
-                        .any(|environment| environment.image == *image)
+                !self
+                    .store
+                    .project_run_environments()
+                    .iter()
+                    .any(|environment| environment.image == *image)
             })
             .collect()
     }

@@ -137,11 +137,12 @@ impl WorkHost for FakeWorkHost {
     }
 }
 
-const BRANCH: &str = "termloop/1a2b3c4d-add-a-page";
+pub(crate) const BRANCH: &str = "termloop/1a2b3c4d-add-a-page";
 
-fn submission(fixture: &Fixture) -> (WorkSubmission, Arc<FakeWorkHost>) {
+pub(crate) fn submission(fixture: &Fixture) -> (WorkSubmission, Arc<FakeWorkHost>) {
     let host = FakeWorkHost::new(fixture.host.clone(), &fixture.root.join("remote.git"));
     let submission = WorkSubmission {
+        signed_in: Default::default(),
         run_id: "run".into(),
         container: fixture.container(),
         checkout: fixture.root.join("source"),

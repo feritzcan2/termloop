@@ -82,7 +82,7 @@ export function fixerWaitLabel(reason: PlaybookFixerWaitReason | undefined): str
 export function commandsLabel(commands: PlaybookRunCommandsDto | undefined): string {
   if (!commands) return "";
   if (commands.ran === 0) return "Ran no commands";
-  const failed = commands.failed > 0 ? `, ${commands.failed} failed` : "";
+  const failed = commands.failed > 0 ? `, ${commands.failed} did not exit with 0` : "";
   const last = commands.lastExitCode === undefined ? "last timed out" : `last exit ${commands.lastExitCode}`;
   return `Ran ${commands.ran} ${commands.ran === 1 ? "command" : "commands"}${failed}, ${last}`;
 }

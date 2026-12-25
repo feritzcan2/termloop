@@ -380,6 +380,8 @@ fn a_folder_with_an_unusual_name_or_a_huge_file_is_left_out() {
 /// A repository that never needs Git.
 struct Repository {
     folder: PathBuf,
+    /// The small one for a container's copy, where a real engine gets it.
+    git: Mutex<Option<PathBuf>>,
     files: Mutex<TreeFiles>,
     commit: Mutex<String>,
 }
@@ -398,6 +400,14 @@ impl EvaluationWorkspaceProvider for Repository {
             compared_base_commit: None,
             rules_commit: None,
         })
+    }
+
+    fn git_for_a_copy(
+        &self,
+        _: &EvaluationWorkspaceRequest,
+        _: &EvaluationWorkspace,
+    ) -> Option<PathBuf> {
+        self.git.lock().unwrap().clone()
     }
 
     fn read_branch(
@@ -454,6 +464,10 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 ..Default::default()
             })
         };
+        // Stopped at its time limit.
+        if all.contains("runs forever") {
+            return Some(ContainerAnswer::default());
+        }
         if engine.fails.split('|').any(|part| all.contains(part)) {
             return Some(ContainerAnswer {
                 code: Some(7),
@@ -540,6 +554,7 @@ pub(crate) fn set_up_project(runtime: &mut CoreRuntime, root: &std::path::Path, 
     install(runtime, root, ENGINE);
     runtime.configure_evaluation_workspaces(Arc::new(Repository {
         folder: root.join("checkout"),
+        git: Mutex::default(),
         files: Mutex::new(tree(&NODE)),
         commit: Mutex::new(COMMIT.into()),
     }));
@@ -567,6 +582,7 @@ impl Setting {
         let mut run = Run::new("run");
         let repository = Arc::new(Repository {
             folder: run.root.join("checkout"),
+            git: Mutex::default(),
             files: Mutex::new(tree(&NODE)),
             commit: Mutex::new(COMMIT.into()),
         });
@@ -1111,11 +1127,13 @@ fn an_image_a_project_names_or_a_setup_makes_is_kept() {
     let plan = setting.started();
     let making = plan_image(&setting);
     assert_ne!(making, used);
+    // One of an agent's own script has a name nobody knows yet.
+    let listed = vec![used, making, "termloop-env/a:script".into()];
     assert!(
         setting
             .run
             .runtime
-            .unneeded_environment_images(vec![used, making])
+            .unneeded_environment_images(listed)
             .is_empty()
     );
     drop(plan);

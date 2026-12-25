@@ -105,6 +105,18 @@ pub struct EvaluationWorkspaceRequest {
     pub known_bases: Vec<(u64, String)>,
 }
 
+impl EvaluationWorkspaceRequest {
+    /// The branch the commit is on or goes to.
+    pub(crate) fn branch(&self) -> &str {
+        match (&self.commit, &self.target_branch) {
+            (EvaluationCommit::Landed { branch, .. }, _) => branch,
+            (EvaluationCommit::Comparison { pair, .. }, _) => &pair.target_branch,
+            (_, Some(branch)) => branch,
+            _ => self.tracked_branches.first().map_or("main", String::as_str),
+        }
+    }
+}
+
 /// A workspace that stands at exactly `commit`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvaluationWorkspace {
@@ -238,6 +250,18 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
     /// How much there is to build at a commit [`Self::read_branch`] read.
     /// Blocking: Git, but not the network.
     fn source_size(&self, _project_folder: &std::path::Path, _commit: &str) -> Option<SourceSize> {
+        None
+    }
+
+    /// A small repository of its own for a copy of the workspace, see
+    /// `termloop_gitio::WorkspaceCommit`: only what a run's container is
+    /// given. It lasts as long as the lease. Blocking: Git, but not the
+    /// network. A run does without it when it cannot be made.
+    fn git_for_a_copy(
+        &self,
+        _request: &EvaluationWorkspaceRequest,
+        _workspace: &EvaluationWorkspace,
+    ) -> Option<PathBuf> {
         None
     }
 
@@ -483,6 +507,9 @@ impl EvaluationWorkspacePlan {
                     run_id: self.request.run_id.clone(),
                     environment: run.environment,
                     source: PathBuf::from(&workspace.directory),
+                    git: run
+                        .containers
+                        .noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
                     cache: run.cache,
                     makes_image: false,
                 })

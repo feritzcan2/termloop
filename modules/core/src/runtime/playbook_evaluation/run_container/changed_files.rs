@@ -13,13 +13,14 @@ const LISTING_TIMEOUT: Duration = Duration::from_secs(2 * 60);
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// The topmost folders the commit does not have.
-const NEW_FOLDERS: &str = r#"cd /workspace && LC_ALL=C exec find . -type d ! -exec sh -c '[ -d "/source/$1" ] && [ ! -L "/source/$1" ]' sh {} \; -print -prune"#;
+const NEW_FOLDERS: &str = r#"cd /workspace && LC_ALL=C exec find . -path ./.git -prune -o -type d ! -exec sh -c '[ -d "/source/$1" ] && [ ! -L "/source/$1" ]' sh {} \; -print -prune"#;
 
 /// Every file, symlink and special file that is not the same on both sides,
 /// as `<kind> <sha256>  ./<path>`: kind `f` or, with an execute bit, `x`;
 /// `l` for a symlink with its target's digest; `o` for anything else. What
 /// only the commit has starts the line; what only the workspace has follows
-/// a tab. The arguments are folders of the workspace to leave out.
+/// a tab. The workspace's own `.git` is the run's to play with: nobody ever
+/// reads it, whatever it is. One in any other place is listed. The arguments are folders of the workspace to leave out.
 const DIFFERENCES: &str = r#"set -eu
 export LC_ALL=C
 work=$(mktemp -d /tmp/termloop-changes.XXXXXX)
@@ -36,14 +37,12 @@ list() {
   sort "$work/all"
 }
 (list /source -path ./.git -prune -o) > "$work/before"
-if [ "$#" -gt 0 ]; then
-  first=1
-  for folder; do
-    if [ "$first" = 1 ]; then set -- "(" -path "$folder"; first=0; else set -- "$@" -o -path "$folder"; fi
-  done
-  set -- "$@" ")" -prune -o
-fi
-(list /workspace "$@") > "$work/after"
+first=1
+for folder; do
+  if [ "$first" = 1 ]; then set --; first=0; fi
+  set -- "$@" -o -path "$folder"
+done
+(list /workspace "(" -path ./.git "$@" ")" -prune -o) > "$work/after"
 comm -3 "$work/before" "$work/after""#;
 
 /// The sizes of the argument files, one per line.

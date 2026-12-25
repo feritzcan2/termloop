@@ -1064,6 +1064,14 @@ impl CoreRuntime {
         Ok(())
     }
 
+    pub fn session_is_running(&self, session_id: &str) -> bool {
+        self.store.sessions().iter().any(|session| {
+            session.id == session_id
+                && session.lifecycle_state == "running"
+                && session.runtime_epoch == self.runtime_epoch
+        })
+    }
+
     pub fn obsolete_playbook_evaluator_sessions(&mut self) -> Result<Vec<String>, CoreError> {
         let now = termloop_platform::current_epoch_ms();
         let current = self

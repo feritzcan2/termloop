@@ -50,6 +50,7 @@ mod playbook_fixer;
 mod playbook_run_command;
 mod playbook_watch;
 mod product;
+mod project_leftovers;
 mod repository_action;
 mod request;
 mod runtime_health;
@@ -165,6 +166,7 @@ struct AppState {
     steward_launch_gate: StewardLaunchGate,
     tracker_runtime_wake: Arc<tokio::sync::Notify>,
     environment_setup_wake: Arc<tokio::sync::Notify>,
+    run_is_over: playbook_evaluation::RunIsOver,
     /// A request may have something to say in its thread.
     request_posts: Arc<tokio::sync::Notify>,
     resume_shutdown: tokio::sync::watch::Receiver<bool>,
@@ -365,6 +367,12 @@ fn configure_teams(
             .with_github(core.github_app_connection()),
     ));
     core.configure_evaluation_ci_results();
+    #[cfg(feature = "local-work-host")]
+    core.keep_work_on_this_machine(
+        std::env::var_os("TERMLOOP_LOCAL_WORK_HOST")
+            .expect("this trial build needs the folder TERMLOOP_LOCAL_WORK_HOST")
+            .into(),
+    );
     let run_containers = playbook_run_command::container_runtime(container_engine, state_directory);
     core.configure_run_containers(run_containers.clone());
     playbook_run_command::sweep_orphans(run_containers);
@@ -384,6 +392,7 @@ fn run_teams(state: &AppState) {
     container_engine::watch(state);
     environment_setup::watch(state);
     agent_run::watch(state);
+    project_leftovers::clear(state, None);
     engine_resize::recover(state);
     tokio::spawn(control::run_verdict_publications(state.clone()));
     tokio::spawn(playbook_action::run(state.clone()));
@@ -683,6 +692,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         steward_launch_gate: StewardLaunchGate::default(),
         tracker_runtime_wake: Arc::new(tokio::sync::Notify::new()),
         environment_setup_wake: Arc::new(tokio::sync::Notify::new()),
+        run_is_over: Default::default(),
         request_posts: Arc::default(),
         resume_shutdown,
         provider_process_directory: Arc::new(provider_process_directory.clone()),

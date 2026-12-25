@@ -326,6 +326,25 @@ impl AgentMcpRole {
         matches!(self, Self::Improver { target } if target.target_kind == ImproverSessionTargetKind::AgentCreator && target.target_id.is_none())
     }
 
+    /// Whether the server started it to work alone. Everything such an agent
+    /// writes is read by others, and nobody looks at it before.
+    pub fn is_unattended(&self) -> bool {
+        match self {
+            Self::PlaybookEvaluator { .. }
+            | Self::PlaybookFixer { .. }
+            | Self::AgentWork { .. }
+            | Self::WorkflowAssistant { .. }
+            | Self::ProductOwner { .. }
+            | Self::OutsideAction { .. }
+            | Self::ContainerAssistant { .. }
+            | Self::EnvironmentSetup { .. } => true,
+            Self::Interactive
+            | Self::Improver { .. }
+            | Self::Steward { .. }
+            | Self::Helper { .. } => false,
+        }
+    }
+
     pub(super) fn invocation_profile(&self) -> termloop_invocation::AgentMcpProfile {
         match self {
             Self::Interactive => termloop_invocation::AgentMcpProfile::Interactive,

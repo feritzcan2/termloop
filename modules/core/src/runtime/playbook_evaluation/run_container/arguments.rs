@@ -198,10 +198,17 @@ pub(super) fn create_arguments(
         vec![]
     } else {
         let source = mountable(&request.source)?;
-        vec![
+        let mut mounted = vec![
             "--mount".to_owned(),
             format!("type=bind,source={source},target=/source,readonly"),
-        ]
+        ];
+        if let Some(git) = request.git.as_deref().and_then(mountable) {
+            mounted.extend([
+                "--mount".into(),
+                format!("type=bind,source={git},target=/termloop-git,readonly"),
+            ]);
+        }
+        mounted
     };
     // Folders in memory count towards its limit, which bounds them together.
     // Each one's own bound keeps a full disk an error the command sees
