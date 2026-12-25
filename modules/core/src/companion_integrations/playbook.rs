@@ -835,6 +835,7 @@ impl CoreRuntime {
             runtime.remove("taskRoutes");
             runtime.remove("actionRuns");
             runtime.remove("stepTrials");
+            runtime.remove("actionTrials");
         }
         // Whoever decides about a step needs every Task that stands there, in
         // whatever line; the lines themselves would grow the result again.

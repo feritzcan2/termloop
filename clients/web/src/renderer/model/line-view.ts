@@ -1,6 +1,7 @@
 import type { PlaybookDto, PlaybookMilestoneDto } from "@termloop/contract/current";
 import { awaitedBranch } from "./change-model.js";
 import { laterBranch, type ChangePath } from "./change-path.js";
+import { fixerTitle } from "./workflow-actions.js";
 import { sideActions, type SideAction } from "./flow-actions.js";
 import { answeringTools, foldedTools, type FlowTool } from "./flow-tools.js";
 import { fixerOf, saidOf, yesGoesOn } from "./flow-words.js";
@@ -105,7 +106,7 @@ function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: 
   if (laterBranch(step, path) !== null) return [said(target.kind === "stay" ? "if it differs from the first pull request, waits for you" : "if it differs from the first pull request,", target.kind === "step" ? named(steps, target) : null)];
   const merge = awaitedBranch(step) !== null;
   const name = fixerOf(step, agents);
-  const fixer = name === null ? null : { name, job: cleanLine(step.fixerJob?.name, 80) || "Fix it", provider: agents.find((agent) => agent.id === step.fixerTeamAgentId)?.provider };
+  const fixer = name === null ? null : { name, job: fixerTitle(step), provider: agents.find((agent) => agent.id === step.fixerTeamAgentId)?.provider };
   const fixed = (text: string, to: ExitWords["to"] = null): ExitWords => ({ ...said(text, to), fixer });
   const tries = attempts ? `${attempts} ${attempts === 1 ? "try" : "tries"}` : null;
   switch (target.kind) {

@@ -25,6 +25,7 @@ export const TEAM_ADMIN_METHODS = [
   "playbook.actionRunAgain",
   "playbook.checkAgain",
   "playbook.tryStep",
+  "playbook.tryAction",
 ] as const;
 
 export type TeamMethod = (typeof TEAM_READ_METHODS)[number] | (typeof TEAM_ADMIN_METHODS)[number];
@@ -118,6 +119,10 @@ export function daemonTeam(current: () => Live | null): TeamPort {
     }),
     tryStep: (projectId, taskId, milestoneId) => attempt("Trying the step", async (live) => {
       await send(live, "playbook.tryStep", { projectId, taskId, milestoneId });
+      return null;
+    }),
+    tryAction: (projectId, taskId, milestoneId, answer, kind) => attempt("Trying the action", async (live) => {
+      await send(live, "playbook.tryAction", { projectId, taskId, milestoneId, answer, kind });
       return null;
     }),
     actAgain: (projectId, actionRunId) => attempt("Trying it again", async (live) => {

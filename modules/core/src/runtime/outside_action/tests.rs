@@ -14,6 +14,7 @@ use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
 mod continuation;
 mod developer_message;
+mod trials;
 
 const SEND: &str = "mcp__claude_ai_Chat__send_message";
 const FIND: &str = "mcp__claude_ai_Chat__find_user";

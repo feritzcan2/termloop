@@ -45,6 +45,8 @@ const WAIT_MAX_MS: u64 = 24 * 60 * 60_000;
 const APP_MISSING_RETRY_MS: u64 = 5 * 60_000;
 /// Runs a client is shown for one Project, the newest.
 const PROJECTED_RUNS_MAX: usize = 200;
+/// Trials of one action a client is shown, the newest.
+const TRIALS_PER_ACTION: usize = 5;
 
 /// What an action needs from the host. `GitHubClient` is the real one; tests
 /// use a fake.
@@ -214,6 +216,51 @@ pub(crate) fn due_at_epoch_ms(run: &PlaybookActionRun) -> u64 {
     })
 }
 
+/// The intent to carry out `action` for one change, before anything is known
+/// of the answer it follows.
+pub(crate) fn asked_run(
+    project_id: &str,
+    task_id: &str,
+    step: &PlaybookMilestone,
+    answer: PlaybookStepAnswer,
+    action: &PlaybookStepAction,
+    head_commit: &str,
+) -> PlaybookActionRun {
+    PlaybookActionRun {
+        id: termloop_platform::generate_uuid_v4(),
+        project_id: project_id.to_owned(),
+        task_id: task_id.to_owned(),
+        milestone_id: step.id.clone(),
+        milestone_title: step.title.clone(),
+        entry: 0,
+        head_commit: head_commit.to_owned(),
+        answer,
+        kind: action.kind(),
+        created_at_epoch_ms: 0,
+        state: PlaybookActionState::Waiting,
+        reason: None,
+        attempts: 0,
+        last_attempt_at_epoch_ms: None,
+        unconfirmed: false,
+        comment_id: None,
+        finished_at_epoch_ms: None,
+        name: match action {
+            PlaybookStepAction::Comment { .. } => None,
+            PlaybookStepAction::Agent(action) => Some(action.name.clone()),
+            PlaybookStepAction::PullRequest(action) => Some(action.name.clone()),
+        },
+        message: None,
+        waits: action.pull_request().is_some_and(|action| action.waits),
+        work: None,
+        pull_request: None,
+        sent_to: None,
+        opened: Vec::new(),
+        answered_by_agent: false,
+        note: None,
+        trial: false,
+    }
+}
+
 /// The run once nothing more is tried for it.
 pub(crate) fn given_up(
     run: PlaybookActionRun,
@@ -351,41 +398,14 @@ impl CoreRuntime {
             return Vec::new();
         };
         let entry = self.step_entry(project_id, &answer.task_id, &step.id);
-        let answered_by_agent =
-            answer.evaluator == PlaybookStepEvaluator::Routine && answer.hand_decision.is_none();
+        let answered_by_agent = trials::given_by_agent(answer);
         actions
             .iter()
             .map(|action| PlaybookActionRun {
-                id: termloop_platform::generate_uuid_v4(),
-                project_id: project_id.to_owned(),
-                task_id: answer.task_id.clone(),
-                milestone_id: step.id.clone(),
-                milestone_title: step.title.clone(),
                 entry,
-                head_commit: head.to_owned(),
-                answer: given,
-                kind: action.kind(),
                 created_at_epoch_ms: now_epoch_ms,
-                state: PlaybookActionState::Waiting,
-                reason: None,
-                attempts: 0,
-                last_attempt_at_epoch_ms: None,
-                unconfirmed: false,
-                comment_id: None,
-                finished_at_epoch_ms: None,
-                name: match action {
-                    PlaybookStepAction::Comment { .. } => None,
-                    PlaybookStepAction::Agent(action) => Some(action.name.clone()),
-                    PlaybookStepAction::PullRequest(action) => Some(action.name.clone()),
-                },
-                message: None,
-                waits: action.pull_request().is_some_and(|action| action.waits),
-                work: None,
-                pull_request: None,
-                sent_to: None,
-                opened: Vec::new(),
                 answered_by_agent,
-                note: None,
+                ..asked_run(project_id, &answer.task_id, step, given, action, head)
             })
             .filter(|run| match run.kind {
                 PlaybookStepActionKind::Comment => true,
@@ -669,69 +689,90 @@ impl CoreRuntime {
             .is_ok()
     }
 
+    fn action_run_row(&self, run: &PlaybookActionRun) -> serde_json::Value {
+        let mut row = serde_json::json!({
+            "taskId": run.task_id,
+            "milestoneId": run.milestone_id,
+            "milestoneTitle": run.milestone_title,
+            "kind": run.kind,
+            "answer": run.answer,
+            "headCommit": run.head_commit,
+            "state": run.state,
+            "createdAtEpochMs": run.created_at_epoch_ms,
+        });
+        if let Some(reason) = run.reason {
+            row["reason"] = serde_json::json!(reason);
+        }
+        if let Some(at) = run.finished_at_epoch_ms {
+            row["finishedAtEpochMs"] = serde_json::json!(at);
+        }
+        if let Some(id) = run.comment_id {
+            row["commentId"] = serde_json::json!(id);
+        }
+        if run.kind != PlaybookStepActionKind::Comment {
+            row["id"] = serde_json::json!(run.id);
+            row["name"] = serde_json::json!(run.name);
+        }
+        if let Some(note) = &run.note {
+            row["note"] = serde_json::json!(note);
+        }
+        if let Some(message) = &run.message {
+            row["message"] = serde_json::json!(message);
+        }
+        if let Some(sent_to) = &run.sent_to {
+            row["sentTo"] = serde_json::json!(sent_to);
+        }
+        if run.kind == PlaybookStepActionKind::PullRequest {
+            self.project_pull_request_run(run, &mut row);
+        }
+        if !run.opened.is_empty() {
+            row["pullRequests"] = run
+                .opened
+                .iter()
+                .map(|opened| serde_json::json!({ "number": opened.number, "url": opened.url() }))
+                .collect();
+        }
+        row
+    }
+
     /// The Project's actions, for clients.
     pub(crate) fn project_playbook_actions(
         &self,
         project_id: &str,
         result: &mut serde_json::Value,
     ) {
-        let runs = self
-            .store
-            .playbook_action_runs()
-            .iter()
-            .rev()
-            .filter(|run| run.project_id == project_id)
+        let runs = |trials: bool| {
+            self.store
+                .playbook_action_runs()
+                .iter()
+                .rev()
+                .filter(move |run| run.project_id == project_id && run.trial == trials)
+        };
+        let asked = runs(false)
             .take(PROJECTED_RUNS_MAX)
-            .map(|run| {
-                let mut row = serde_json::json!({
-                    "taskId": run.task_id,
-                    "milestoneId": run.milestone_id,
-                    "milestoneTitle": run.milestone_title,
-                    "kind": run.kind,
-                    "answer": run.answer,
-                    "headCommit": run.head_commit,
-                    "state": run.state,
-                    "createdAtEpochMs": run.created_at_epoch_ms,
-                });
-                if let Some(reason) = run.reason {
-                    row["reason"] = serde_json::json!(reason);
-                }
-                if let Some(at) = run.finished_at_epoch_ms {
-                    row["finishedAtEpochMs"] = serde_json::json!(at);
-                }
-                if let Some(id) = run.comment_id {
-                    row["commentId"] = serde_json::json!(id);
-                }
-                if run.kind != PlaybookStepActionKind::Comment {
-                    row["id"] = serde_json::json!(run.id);
-                    row["name"] = serde_json::json!(run.name);
-                }
-                if let Some(note) = &run.note {
-                    row["note"] = serde_json::json!(note);
-                }
-                if let Some(message) = &run.message {
-                    row["message"] = serde_json::json!(message);
-                }
-                if let Some(sent_to) = &run.sent_to {
-                    row["sentTo"] = serde_json::json!(sent_to);
-                }
-                if run.kind == PlaybookStepActionKind::PullRequest {
-                    self.project_pull_request_run(run, &mut row);
-                }
-                if !run.opened.is_empty() {
-                    row["pullRequests"] = run
-                        .opened
-                        .iter()
-                        .map(|opened| {
-                            serde_json::json!({ "number": opened.number, "url": opened.url() })
-                        })
-                        .collect();
-                }
-                row
-            })
+            .map(|run| self.action_run_row(run))
             .collect::<Vec<_>>();
-        if !runs.is_empty() {
-            result["actionRuns"] = serde_json::json!(runs);
+        if !asked.is_empty() {
+            result["actionRuns"] = serde_json::json!(asked);
+        }
+        let mut shown = std::collections::HashMap::<_, usize>::new();
+        let trials = runs(true)
+            .filter(|run| {
+                let of_action = shown
+                    .entry((
+                        &run.milestone_id,
+                        run.answer == PlaybookStepAnswer::Yes,
+                        run.kind as u8,
+                    ))
+                    .or_default();
+                *of_action += 1;
+                *of_action <= TRIALS_PER_ACTION
+            })
+            .take(PROJECTED_RUNS_MAX)
+            .map(|run| self.action_run_row(run))
+            .collect::<Vec<_>>();
+        if !trials.is_empty() {
+            result["actionTrials"] = serde_json::json!(trials);
         }
         let opens_one = self
             .store
@@ -752,6 +793,8 @@ impl CoreRuntime {
         }
     }
 }
+
+mod trials;
 
 #[cfg(test)]
 mod tests;

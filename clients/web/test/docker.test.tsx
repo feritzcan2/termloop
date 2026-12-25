@@ -193,7 +193,11 @@ describe("in the dashboard", () => {
     act(() => { store.start(); root.render(createElement(App, { source: store })); });
     await settle();
   };
-  const admin = (docker: FixtureDocker) => createFixtureTransport({ scenario: "admin", docker });
+  const admin = (docker: FixtureDocker): TeamsTransport => {
+    // Its passwords have a mark of their own.
+    const { registries: _registries, ...transport } = createFixtureTransport({ scenario: "admin", docker });
+    return transport;
+  };
   const viewer = (port = fixtureDocker("tooSmall", () => NOW)) => ({ ...createFixtureTransport({ scenario: "viewer" }), docker: port });
   const main = () => container.querySelector("main")!;
   const row = () => [...container.querySelectorAll<HTMLElement>(".nav-shared .nav-item")].at(-1)!;
@@ -395,7 +399,7 @@ describe("in the dashboard", () => {
     expect(finding().querySelector("h3")!.textContent).toBe("Setting Docker from 8 GB to 16 GB.");
     expect(finding().querySelector("li.now")!.textContent).toContain("Let 2 runs finish");
     expect(finding().textContent).toContain("Call off");
-    await settle(13_000);
+    await settle(16_000);
     expect(finding().querySelector("li.now")!.textContent).toContain("Restart Docker");
     expect(finding().textContent).not.toContain("Call off");
     await settle(20_000);

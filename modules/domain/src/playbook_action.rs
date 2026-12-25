@@ -321,26 +321,33 @@ pub struct PlaybookActionRun {
     /// with an earlier conversation started fresh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+    /// A person tried the action with this change. It is carried out like any
+    /// other, but follows no answer: the change never waits for it, and it
+    /// never stands in for the action of an answer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub trial: bool,
 }
 
 impl PlaybookActionRun {
     /// Whether both are the same action of the same answer.
     pub fn is_same_action(&self, other: &Self) -> bool {
-        (
-            &self.task_id,
-            &self.milestone_id,
-            self.entry,
-            &self.head_commit,
-            self.answer,
-            self.kind,
-        ) == (
-            &other.task_id,
-            &other.milestone_id,
-            other.entry,
-            &other.head_commit,
-            other.answer,
-            other.kind,
-        )
+        !self.trial
+            && !other.trial
+            && (
+                &self.task_id,
+                &self.milestone_id,
+                self.entry,
+                &self.head_commit,
+                self.answer,
+                self.kind,
+            ) == (
+                &other.task_id,
+                &other.milestone_id,
+                other.entry,
+                &other.head_commit,
+                other.answer,
+                other.kind,
+            )
     }
 
     /// Whether `next` is this run with another result.
@@ -512,6 +519,7 @@ mod tests {
             opened: Vec::new(),
             answered_by_agent: false,
             note: None,
+            trial: false,
         }
     }
 

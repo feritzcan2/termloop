@@ -14,4 +14,4 @@ import { createFixtureTransport, parseFixtureScenario } from "../transport/fixtu
     no view changes. */
 const query = new URLSearchParams(window.location.search);
 const scenario = parseFixtureScenario(query.get("fixture"));
-startDashboard(createFixtureTransport({ scenario, health: parseFixtureHealth(query.get("health")), docker: parseFixtureDocker(query.get("docker")), github: parseFixtureGitHub(query.get("github")), registries: parseFixtureRegistries(query.get("registries")), programs: parseFixturePrograms(query.get("programs")) }), createTerminalViewers(createFixtureTerminalSource()));
+startDashboard(createFixtureTransport({ scenario, health: parseFixtureHealth(query.get("health")), docker: parseFixtureDocker(query.get("docker")), github: parseFixtureGitHub(query.get("github")), slackRefuses: query.get("slack") === "refused", registries: parseFixtureRegistries(query.get("registries")), programs: parseFixturePrograms(query.get("programs")) }), createTerminalViewers(createFixtureTerminalSource()));

@@ -27,3 +27,8 @@ export function stepPullRequest(step: Acting, answer: PlaybookStepAnswer): Playb
 export function actionName(action: Pick<PlaybookStepActionDto, "name">): string {
   return cleanLine(action.name, 80) || "Unnamed action";
 }
+
+/** What the agent that fixes after a no is there for. */
+export function fixerTitle(step: Pick<PlaybookMilestoneDraftDto, "fixerJob">): string {
+  return cleanLine(step.fixerJob?.name, 80) || "Fix it";
+}

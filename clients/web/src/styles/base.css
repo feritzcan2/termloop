@@ -97,6 +97,7 @@ summary:hover { color: var(--foreground); }
 :is(.setup-dot, .github-dot).status-passed { color: var(--status-passed); }
 :is(.setup-dot, .github-dot).status-blocked { color: var(--status-blocked); }
 :is(.setup-dot, .github-dot).status-waiting { color: var(--status-waiting); }
+:is(.setup-dot, .github-dot).status-pending { color: var(--status-pending); }
 
 .gate { display: inline-flex; align-items: center; gap: .3rem; font-size: var(--text-caption); color: var(--muted-foreground); }
 .gate-icon { width: 1rem; height: 1rem; }
