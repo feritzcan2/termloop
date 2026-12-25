@@ -77,7 +77,7 @@ export function EnvironmentSection(props: { projectId: string; access: RunEnviro
     <h3>Building and testing</h3>
     {status.kind === "loading" ? <p className="setting quiet" aria-busy="true">Loading…</p>
       : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
-        : <><Status state={state!} password={password} {...props} />{status.value.agentDocker ? <AgentDockerSetting docker={status.value.agentDocker} projectId={props.projectId} access={access} onChanged={props.onChanged} /> : null}</>}
+        : <><Status state={state!} password={password} {...props} />{status.value.agentDocker ? <AgentDockerSetting docker={status.value.agentDocker} preparing={status.value.setUp?.state === "running"} projectId={props.projectId} access={access} onChanged={props.onChanged} /> : null}</>}
   </section>;
 }
 
