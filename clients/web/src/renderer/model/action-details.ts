@@ -15,7 +15,7 @@ export type ActionDetails = Readonly<{
   title: string;
   /** Who does it, and what comes of it. */
   byline: string;
-  /** What trying it does. */
+  /** What its trial does. */
   really: string;
   facts: readonly Fact[];
   /** What its agent is told or the comment says; null when a device that only

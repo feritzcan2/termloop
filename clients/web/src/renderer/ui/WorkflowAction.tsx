@@ -3,12 +3,12 @@ import type { ActionDetails, ActRef } from "../model/action-details.js";
 import type { ActionGroup } from "../model/action-groups.js";
 import type { StepGroup } from "../model/step-groups.js";
 import type { StepLearning } from "../model/step-learning.js";
-import type { StepTrial, TriableChange } from "../model/step-trials.js";
+import type { StepTrial } from "../model/step-trials.js";
 import { StepActions } from "./StepActions.js";
 import { StepChanges } from "./StepChanges.js";
 import type { ActAgain } from "./TryAgain.js";
 import { StepLearned } from "./StepLearning.js";
-import { StepTrials, TryStepForm } from "./TryStep.js";
+import { RunTrialForm, StepTrials, type TrialStart } from "./RunTrial.js";
 import { FactList } from "./WorkflowStep.js";
 
 /** What one card behind a step's answer does, and how that stands. */
@@ -24,14 +24,12 @@ export function ActionPanel(props: Readonly<{
   groups: readonly StepGroup[];
   projectId: string;
   onActAgain: ActAgain | null;
-  /** What came of trying it, the newest first. */
+  /** What came of its trials, the newest first. */
   trials: readonly StepTrial[];
   /** Absent for someone who may only look, and for a fixer. */
-  tryIt: Readonly<{ changes: readonly TriableChange[]; onTry: (taskId: string) => Promise<string | null> }> | null;
-  /** What the first run of its agent taught. */
+  runTrial: TrialStart | null;
+  /** What the trials of its agent taught. */
   learning: StepLearning | null;
-  /** Has its next run be its trial again. Absent for someone who may only look. */
-  onSetTrial: ((on: boolean) => Promise<string | null>) | null;
   /** Writes the start of a request to the assistant. */
   onRequest: ((request: string) => void) | null;
   now: number;
@@ -39,11 +37,11 @@ export function ActionPanel(props: Readonly<{
   onAsk: (() => void) | null;
 }>) {
   const { details } = props;
-  const [trying, setTrying] = useState(false);
+  const [asksForTrial, setAsksForTrial] = useState(false);
   return <div className="step-panel">
     <p className="step-byline">{details.byline}</p>
     <p>Runs after a {props.answer} at <button type="button" className="link-button" onClick={props.onStep}>{props.step}</button></p>
-    <StepLearned learning={props.learning} onSet={props.onSetTrial} onAsk={props.onRequest} />
+    <StepLearned learning={props.learning} onAsk={props.onRequest} />
     <StepTrials trials={props.trials} now={props.now} />
     <StepActions groups={props.actions} projectId={props.projectId} onActAgain={props.onActAgain} />
     <StepChanges groups={props.groups} projectId={props.projectId} />
@@ -55,10 +53,10 @@ export function ActionPanel(props: Readonly<{
         <p>{details.told.text ?? "Only an admin can read this"}</p>
       </details> : null}
     </section>
-    {props.onAsk || props.tryIt ? <div className="step-asks">
-      {props.tryIt ? <button type="button" className="button" aria-expanded={trying} onClick={() => setTrying(!trying)}>Try this action</button> : null}
+    {props.onAsk || props.runTrial ? <div className="step-asks">
+      {props.runTrial ? <button type="button" className="button" aria-expanded={asksForTrial} onClick={() => setAsksForTrial(!asksForTrial)}>Run trial</button> : null}
       {props.onAsk ? <button type="button" className="button" onClick={props.onAsk}>Ask to change this</button> : null}
     </div> : null}
-    {props.tryIt && trying ? <TryStepForm {...props.tryIt} hint={`${details.really} The change does not move.`} first={null} running={props.trials.some((trial) => trial.running)} /> : null}
+    {props.runTrial && asksForTrial ? <RunTrialForm {...props.runTrial} hint={() => `${details.really} The change does not move.`} first={null} running={props.learning?.state === "running" || props.trials.some((trial) => trial.running)} /> : null}
   </div>;
 }

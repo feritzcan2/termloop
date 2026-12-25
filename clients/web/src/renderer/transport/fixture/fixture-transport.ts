@@ -20,6 +20,8 @@ import { fixtureWorkflow, type FixtureWorkflowOptions } from "./fixture-workflow
 import type { DevelopersPort } from "../../state/developers.js";
 import type { ProjectSettingsPort } from "../../state/project-settings.js";
 import type { TeamsProjectSnapshot } from "../../state/teams-snapshot.js";
+import { projectChanges } from "../../model/change-model.js";
+import { waitsForStep } from "../../model/step-trials.js";
 import { demoAdvance, demoSnapshot, emptySnapshot, FIXTURE_ADMIN } from "./fixture-data.js";
 
 /** Which canned situation the fixture plays, chosen with `?fixture=` when
@@ -169,11 +171,12 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       const task = start?.tasks.find((value) => value.id === taskId);
       if (!start?.runtime || !task) return;
       const id = `trial-${now()}`;
+      const counts = projectChanges(start).some((change) => change.taskId === taskId && waitsForStep(change, milestoneId));
       const put = (trial: PlaybookStepTrialDto) => {
         const project = current?.projects.find((value) => value.project.id === projectId);
         if (project?.runtime) putProject({ ...project, runtime: { ...project.runtime, stepTrials: [trial, ...(project.runtime.stepTrials ?? []).filter((value) => value.id !== id)] } });
       };
-      const trial = { id, milestoneId, taskId, taskTitle: task.title, outcome: "inProgress", startedAtEpochMs: now(), hasRun: false } as const;
+      const trial = { id, milestoneId, taskId, taskTitle: task.title, outcome: "inProgress", startedAtEpochMs: now(), hasRun: false, ...(counts ? { first: true } : {}) } as const;
       put(trial);
       setTimer(() => put({ ...trial, outcome: "blocked", finishedAtEpochMs: now(), evidence: "The change has no test for an expired session." }), latencyMs + 3_000);
     },

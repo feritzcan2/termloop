@@ -17,7 +17,7 @@ import { actionDetails, type ActRef } from "../model/action-details.js";
 import { actionGroups } from "../model/action-groups.js";
 import { stepGroups } from "../model/step-groups.js";
 import { stepLearning } from "../model/step-learning.js";
-import { actionTrials, canBeTried, stepTrials, triableChanges } from "../model/step-trials.js";
+import { actionHasTrial, actionTrials, stepHasTrial, stepTrials, trialChanges } from "../model/step-trials.js";
 import { stepActions } from "../model/workflow-actions.js";
 import { stepLabel } from "../model/workflow-exits.js";
 import { STEP_ENTRIES_DEFAULT } from "../model/workflow-facts.js";
@@ -33,7 +33,7 @@ import { FlowNotices, PathStory } from "./PathFacts.js";
 import { loadedFrom, PageHead, type Loaded } from "./parts.js";
 import type { ActAgain, CheckAgain } from "./TryAgain.js";
 import type { SetTrial } from "./StepLearning.js";
-import type { TryAction, TryStep } from "./TryStep.js";
+import type { RunActionTrial, RunStepTrial } from "./RunTrial.js";
 import type { RequestsAccess } from "./Requests.js";
 import { hasRequests, LinesHeading, RequestLine, useRequestFlow } from "./RequestFlow.js";
 import { WorkflowHistory } from "./WorkflowHistory.js";
@@ -107,7 +107,7 @@ type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind 
 
 /** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
-export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; requests?: RequestsAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; onCheckAgain?: CheckAgain | null; onActAgain?: ActAgain | null; onTryStep?: TryStep | null; onTryAction?: TryAction | null; onSetTrial?: SetTrial | null; now: number }) {
+export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: readonly TeamAgentDto[]; access: WorkflowAccess; requests?: RequestsAccess; ask?: WorkflowAsk | undefined; /** The change to follow on every line. */ taskId?: string | undefined; runEnvironment?: RunEnvironmentAccess | undefined; onCheckAgain?: CheckAgain | null; onActAgain?: ActAgain | null; onRunStepTrial?: RunStepTrial | null; onRunActionTrial?: RunActionTrial | null; onSetTrial?: SetTrial | null; now: number }) {
   const { agents, access, now } = props;
   const { project, playbook: saved } = props.project;
   const playbook = saved?.milestones.length ? saved : null;
@@ -256,8 +256,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             actions={actionGroups(all, selected!.id, standingPath, act)} onActAgain={props.onActAgain ?? null}
             groups={act!.kind === "fixer" ? stepGroups(all, changes?.at.get(selected!.id) ?? [], counts.steps.get(selected!.id), selected!.id, standingPath).filter((group) => group.key === "fixing") : []}
             trials={standing ? actionTrials(props.project.runtime?.actionTrials, all, standing.id, act!, project.id, standingPath) : []} now={now}
-            tryIt={props.onTryAction && standing && !shown && stepActions(standing, act!.answer).some((action) => action.kind === act!.kind) ? { changes: triableChanges(all, standingPath), onTry: (taskId) => props.onTryAction!({ projectId: project.id, taskId, milestoneId: standing.id, ...act! }) } : null}
-            learning={standing && !shown ? stepLearning(standing, act!) : null} onSetTrial={standing && props.onSetTrial ? (on) => props.onSetTrial!({ projectId: project.id, milestoneId: standing.id, act: act!, on }) : null} onRequest={canAsk ? request : null}
+            runTrial={props.onRunActionTrial && standing && !shown && actionHasTrial(act!.kind) && stepActions(standing, act!.answer).some((action) => action.kind === act!.kind) ? { changes: trialChanges(all, standing.id, standingPath), onRun: (taskId) => props.onRunActionTrial!({ projectId: project.id, taskId, milestoneId: standing.id, ...act! }) } : null}
+            learning={standing && !shown ? stepLearning(standing, act!) : null} onRequest={canAsk ? request : null}
             onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
           /> : step && sent.length ? <SentMessages messages={sent} projectId={project.id} now={now} onAll={() => setDetails({ kind: "step", id: selected!.id })} />
           : step && counted ? <CountedChanges
@@ -269,9 +269,9 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             actions={actionGroups(all, selected!.id, standingPath)} onActAgain={props.onActAgain ?? null}
             groups={stepGroups(all, changes?.at.get(selected!.id) ?? [], counts.steps.get(selected!.id), selected!.id, standingPath)} releases={changes?.releases.get(awaitedBranch(selected!) ?? "") ?? []}
             trials={standing ? stepTrials(props.project.runtime?.stepTrials, all, standing.id, project.id, standingPath) : []} now={now}
-            tryIt={props.onTryStep && standing && !shown && canBeTried(standing) ? { changes: triableChanges(all, standingPath), onTry: (taskId) => props.onTryStep!({ projectId: project.id, taskId, milestoneId: standing.id }) } : null}
+            runTrial={props.onRunStepTrial && standing && !shown && stepHasTrial(standing) ? { changes: trialChanges(all, standing.id, standingPath), onRun: (taskId) => props.onRunStepTrial!({ projectId: project.id, taskId, milestoneId: standing.id }) } : null}
             onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
-            learning={standing && !shown ? stepLearning(standing, null) : null} onSetTrial={standing && props.onSetTrial ? (on) => props.onSetTrial!({ projectId: project.id, milestoneId: standing.id, act: null, on }) : null} onRequest={canAsk ? request : null}
+            learning={standing && !shown ? stepLearning(standing, null) : null} onRequest={canAsk ? request : null}
             add={canAsk && !shown ? { jobs, onRequest: request, offers: jobs.kind === "ready" ? jobsAfter(jobs.value, step.steps, step.index) : [] } : null}
           /> : details.kind === "changes" ? <>
             {jobs.kind === "failed" && (proposal?.content.jobs?.length || proposal?.content.removedJobIds?.length) ? <p className="access-error" role="alert">{jobs.message}</p> : null}
