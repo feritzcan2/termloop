@@ -40,9 +40,12 @@ function runLine(run: AgentRunDto): ActiveLine {
   const title = cleanLine(run.title, 200);
   const about = run.pullRequestNumber === undefined ? title && `: ${title}` : ` #${run.pullRequestNumber}`;
   const waits = run.outcome === "queued";
+  // A check may review, test or look at an environment: only its step says which.
+  const step = run.kind === "check" ? cleanLine(run.stepTitle, 80) : "";
+  const does = waits ? `Waiting to ${step ? "run " + step : later}` : step || now;
   return {
     key: `${run.kind}:${run.id}`,
-    words: `${waits ? `Waiting to ${later}` : now}${about}`,
+    words: `${does}${about}`,
     title: [title, cleanLine(run.agentName, 80), run.now ? nowWords(run.now) : ""].filter(Boolean).join(", "),
     href: pageOf(run),
     waits,

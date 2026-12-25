@@ -115,6 +115,11 @@ describe("what the menu lists", () => {
     expect(lines[3]!.href).toBe("#/projects/p/requests/r");
     expect([...runningCounts({ ...NOTHING, runs })]).toEqual([["p", 3], ["q", 1]]);
   });
+
+  it("names the step a check answers, as not every check is a review", () => {
+    const check = (outcome: "running" | "queued") => ({ id: outcome, kind: "check", projectId: "p", outcome, atEpochMs: NOW, stepTitle: "Unit tests", pullRequestNumber: 412 }) as AgentRunDto;
+    expect(activeWork("p", { ...NOTHING, runs: [check("running"), check("queued")] }).map(({ words }) => words)).toEqual(["Unit tests #412", "Waiting to run Unit tests #412"]);
+  });
 });
 
 describe("the watch", () => {
