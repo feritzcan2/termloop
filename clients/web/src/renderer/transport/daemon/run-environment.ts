@@ -47,12 +47,12 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
         return failure(error, "Reading how far the Project is");
       }
     },
-    retry: async (projectId) => {
+    retry: async (projectId, takeOver) => {
       const live = current();
       if (!live) return NOT_CONNECTED;
       if (!runEnvironmentAllowed("project.runEnvironmentRetry", live.connection.scope, live.identity)) return VIEWER;
       try {
-        return { ok: true, value: await live.connection.call("project.runEnvironmentRetry", { projectId }) };
+        return { ok: true, value: await live.connection.call("project.runEnvironmentRetry", { projectId, ...(takeOver ? { takeOver } : {}) }) };
       } catch (error) {
         return failure(error, "Trying again");
       }

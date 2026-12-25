@@ -2,7 +2,7 @@ import type { PackageRegistryKind, ProjectEnvironmentAttemptDto, ProjectEnvironm
 import type { RunEnvironmentStatus } from "../state/run-environment.js";
 import { cleanLine } from "./untrusted.js";
 
-const STEPS: Record<ProjectRunEnvironmentSetUpStep, string> = { image: "installing the tools", cache: "installing packages", trial: "building it once" };
+const STEPS: Record<ProjectRunEnvironmentSetUpStep, string> = { image: "installing the tools", cache: "installing packages", trial: "building it once", agent: "an agent works it out" };
 
 const WAITS: Record<ProjectEnvironmentWait, string> = {
   docker: "Docker does not answer",
@@ -65,7 +65,9 @@ export type EnvironmentState = Readonly<{
   /** What did not work, the newest last. */
   attempts: readonly EnvironmentAttemptView[];
   /** The button that begins anew, or null. */
-  again: "Try again" | "Prepare again" | null;
+  again: "Try again" | "Prepare again" | "Let TermLoop prepare it" | null;
+  /** That button takes it back from the person who set it up or turned it off. */
+  takeOver: boolean;
   /** The page about Docker is where it is mended. */
   docker: boolean;
   /** What an admin has to give a password for, whatever else is on. */
@@ -88,11 +90,12 @@ function preparing(setUp: ProjectRunEnvironmentSetUpDto | undefined, attempts: P
 /** Null on a server that does not prepare environments. */
 export function environmentState({ automation, setUp }: Pick<RunEnvironmentStatus, "automation" | "setUp">): EnvironmentState | null {
   if (!automation) return null;
-  const { state, level, waitingFor, canRetry } = automation;
+  const { state, level, waitingFor, canRetry, canTakeOver } = automation;
   const said = cleanLine(automation.explanation, 1_200);
-  const plain = { open: false, working: false, why: null, attempts: [], again: null, docker: false, registry: null } as const;
+  const plain = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, docker: false, registry: null } as const;
   const works = { ...plain, open: true, working: true } as const;
   const again = canRetry ? "Try again" : null;
+  const back = canTakeOver ? { again: "Let TermLoop prepare it", takeOver: true } as const : null;
   // Another try, while agents already have a place to write.
   if (state === "settingUp" || state === "general" && runs(setUp)) return { ...works, line: preparing(runs(setUp) ? setUp : undefined, automation.attempts) };
   const attempts = attemptViews(automation.attempts);
@@ -111,8 +114,9 @@ export function environmentState({ automation, setUp }: Pick<RunEnvironmentStatu
     case "failed": return { ...plain, open: true, line: "Agents cannot write or test code here.", why: said, attempts, again };
     // A try of the same kind failed after the one that is on: it is from before.
     case "ready": return { ...plain, line: said, attempts: automation.attempts.some(({ source }) => source === level) ? attempts : [], again: canRetry ? "Prepare again" : null };
-    case "manual": return { ...plain, line: "Set up by hand. The server leaves it as it is." };
-    case "off": return { ...plain, line: "Turned off. Agents only read code here." };
+    // Without the way back an admin took it already, and the reason says how far the server is.
+    case "manual": return back ? { ...plain, ...back, line: "Set up by hand. The server leaves it as it is." } : { ...plain, line: said, attempts, again };
+    case "off": return { ...plain, ...back, line: "Turned off. Agents only read code here." };
     default: return { ...plain, line: said };
   }
 }
