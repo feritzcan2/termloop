@@ -22,6 +22,7 @@ fn context() -> AgentWorkContext {
             command_timeout_seconds: 300,
             commands_max: 40,
             unbuilt: None,
+            docker: Default::default(),
             setup: vec![],
         },
         repository_rules: RepositoryRules::None,

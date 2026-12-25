@@ -3027,7 +3027,7 @@
     "environmentSubmitParams": {
       "x-codegen": true,
       "x-codegen-name": "EnvironmentSubmitParams",
-      "description": "Either script and checkCommand with what else is needed, or needs alone.",
+      "description": "Either script and checkCommand with what else is needed, or needs alone, or needsDocker alone.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -3082,6 +3082,10 @@
           "properties": {
             "host": { "description": "As the repository names it, without a path.", "type": "string", "minLength": 1, "maxLength": 260 }
           }
+        },
+        "needsDocker": {
+          "description": "Asks for a Docker beside your container, for tests that start containers. Your run goes on, and the repeats of your submissions have it too.",
+          "type": "boolean"
         }
       }
     },
@@ -3093,9 +3097,9 @@
       "required": ["status", "submissionsLeft"],
       "properties": {
         "status": {
-          "description": "accepted: it works in a clean container and is in use. refused: reason and output say why. noted: an admin is asked.",
+          "description": "accepted: it works in a clean container and is in use. refused: reason and output say why. noted: an admin is asked. granted: your container has a Docker now; go on.",
           "type": "string",
-          "enum": ["accepted", "refused", "noted"]
+          "enum": ["accepted", "refused", "noted", "granted"]
         },
         "reason": { "type": "string", "maxLength": 1000 },
         "output": {

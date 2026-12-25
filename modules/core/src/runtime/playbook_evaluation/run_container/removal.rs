@@ -8,6 +8,7 @@ use termloop_domain::RunNetwork;
 
 use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writable_volumes};
 use super::cache_layer::{CacheLayer, is_layer};
+use super::own_docker::{docker_name, docker_volumes};
 use super::proxy::{network_name, proxy_name};
 use super::public_only::guard_name;
 use super::registry_relay::relay_name;
@@ -48,8 +49,12 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
         layer: Option<CacheLayer>,
     ) -> RunParts {
-        let volumes = run_volumes(name, request);
+        let mut volumes = run_volumes(name, request);
         let mut containers = vec![name.to_owned()];
+        if request.docker.has_place() {
+            containers.push(docker_name(name));
+            volumes.extend(docker_volumes(name));
+        }
         if !writable_volumes(name, request).is_empty() {
             containers.push(prepare_name(name));
         }

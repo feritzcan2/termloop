@@ -6,10 +6,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use termloop_domain::{
-    AgentEnvironmentSetup, EnvironmentBuild, EnvironmentBuildOutcome, EnvironmentSetup,
-    EnvironmentSetupFailure as Failure, EnvironmentSetupState, EnvironmentSetupStep,
-    ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
-    RunEnvironmentSource, RunNetwork, may_not_be_public,
+    AgentDockerRule, AgentEnvironmentSetup, EnvironmentBuild, EnvironmentBuildOutcome,
+    EnvironmentSetup, EnvironmentSetupFailure as Failure, EnvironmentSetupState,
+    EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp,
+    RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork, may_not_be_public,
 };
 use termloop_platform::Cancellation;
 
@@ -21,6 +21,7 @@ use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
 use crate::runtime::playbook_evaluation::run_container::cache::RunCacheMount;
 use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
 use crate::runtime::playbook_evaluation::run_container::images::ImageFailure;
+use crate::runtime::playbook_evaluation::run_container::own_docker::OwnDocker;
 use crate::runtime::playbook_evaluation::run_container::trial::{Probe, TrialFailure, Tried};
 use crate::runtime::playbook_evaluation::run_container::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
@@ -92,6 +93,7 @@ pub struct EnvironmentSetupPlan {
     must_build: bool,
     known: Option<AgentEnvironmentSetup>,
     agent: Option<Arc<Workbench>>,
+    docker: AgentDockerRule,
 }
 
 /// One environment to make and try.
@@ -115,6 +117,8 @@ struct Made {
     build: Option<EnvironmentBuild>,
     /// The agent's, when one worked it out.
     agent_setup: Option<AgentEnvironmentSetup>,
+    /// Whether the Docker it was tried with started. `None` without one.
+    docker: Option<bool>,
 }
 
 pub(super) enum Ended {
@@ -196,6 +200,12 @@ impl EnvironmentSetupPlan {
         containers
             .ensure_proxy_image()
             .map_err(|failure| image_failed(failure, Failure::DownloadFailed))?;
+        if matches!(self.docker, AgentDockerRule::Has)
+            || (self.docker == AgentDockerRule::MayAsk && self.agent.is_some())
+        {
+            // Without it the setup goes on as if there were none.
+            containers.ensure_docker_image();
+        }
         self.goes_on()?;
         let workspace = self
             .provider
@@ -249,11 +259,14 @@ impl EnvironmentSetupPlan {
     ) -> Result<Made, Ended> {
         self.goes_on()?;
         let usual = &self.proposal;
+        let mut request = self.builder_request(workspace, &usual.environment, RunNetwork::Internet);
+        request.docker = match self.docker {
+            AgentDockerRule::Has => OwnDocker::Started,
+            AgentDockerRule::MayAsk => OwnDocker::Prepared,
+            _ => OwnDocker::Off,
+        };
         let builder = containers
-            .open_builder(
-                &usual.plan,
-                &self.builder_request(workspace, &usual.environment, RunNetwork::Internet),
-            )
+            .open_builder(&usual.plan, &request)
             .map_err(|failure| image_failed(failure, Failure::ContainerFailed))?;
         if let Some(need) = self.closed_registry(&builder) {
             if !builder.remove() {
@@ -395,6 +408,7 @@ impl EnvironmentSetupPlan {
             source: PathBuf::from(&workspace.directory),
             cache: RunCacheMount::None,
             makes_image: true,
+            docker: OwnDocker::Off,
         }
     }
 
@@ -455,6 +469,7 @@ impl EnvironmentSetupPlan {
             source: PathBuf::from(&workspace.directory),
             cache: RunCacheMount::Fill(self.volume.clone()),
             makes_image: false,
+            docker: OwnDocker::Off,
         };
         let mut cache = None;
         if trying.environment.has_cache() {
@@ -515,6 +530,11 @@ impl EnvironmentSetupPlan {
             Some(_) => RunCacheMount::ReadOnly(self.volume.clone()),
             None => RunCacheMount::None,
         };
+        request.docker = if self.tries_with_docker() {
+            OwnDocker::Started
+        } else {
+            OwnDocker::Off
+        };
         let trial = containers.try_out(&request, trying.probes, trying.build);
         *leftover = trial.leftover;
         let tried = trial.result.map_err(|failure| match failure {
@@ -541,7 +561,13 @@ impl EnvironmentSetupPlan {
             cache,
             build,
             agent_setup: None,
+            docker: self.tries_with_docker().then_some(trial.had_docker),
         })
+    }
+
+    fn tries_with_docker(&self) -> bool {
+        let is_granted = |bench: &Arc<Workbench>| bench.has_docker();
+        self.docker == AgentDockerRule::Has || self.agent.as_ref().is_some_and(is_granted)
     }
 
     fn goes_on(&self) -> Result<(), Ended> {
@@ -581,6 +607,13 @@ impl Ended {
                     | Failure::DiskLimit
             ),
         }
+    }
+
+    fn is_out_of_ideas(&self) -> bool {
+        matches!(
+            self,
+            Self::Failed(Failure::AgentGaveUp | Failure::TimedOut, _)
+        )
     }
 
     /// The same for the agent whose submission it was.
@@ -755,12 +788,19 @@ impl CoreRuntime {
         self.store
             .keep_environment_setup(&self.write_authority, record.clone(), None)
             .map_err(store_error)?;
+        let docker = self.automation_of(project_id).docker.rule();
         let known = tries.as_ref().and_then(|tries| tries.known.clone());
         let agent = tries
             .as_ref()
             .filter(|tries| tries.source == RunEnvironmentSource::Agent)
             .filter(|_| self.environment_setup_agent().is_some())
-            .map(|_| Arc::new(Workbench::new(self.package_registries.clone(), project_id)));
+            .map(|_| {
+                Arc::new(Workbench::new(
+                    self.package_registries.clone(),
+                    project_id,
+                    docker,
+                ))
+            });
         let must_build = tries.as_ref().is_some_and(|tries| tries.source.is_tried());
         let cancelled = Cancellation::default();
         let tracked_branches = self.tracked_branches(project_id);
@@ -807,6 +847,7 @@ impl CoreRuntime {
             must_build,
             known,
             agent,
+            docker,
             proposal,
         }))
     }
@@ -919,6 +960,13 @@ impl CoreRuntime {
                 Err(ended) => Err(ended),
             };
             self.automatic_set_up_ended(&project_id, record.step, tries, ended)?;
+        }
+        match &result {
+            Ok(made) => self.docker_of_setup_ended(&project_id, made.docker)?,
+            Err(ended) if ended.is_of_the_project() || ended.is_out_of_ideas() => {
+                self.docker_of_setup_ended(&project_id, None)?;
+            }
+            Err(_) => {}
         }
         let mut made = None;
         match result {

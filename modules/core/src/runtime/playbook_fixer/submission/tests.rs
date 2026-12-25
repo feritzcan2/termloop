@@ -230,6 +230,7 @@ impl Fixture {
         ))
         .start(&RunContainerRequest {
             makes_image: false,
+            docker: Default::default(),
             run_id: "run".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,

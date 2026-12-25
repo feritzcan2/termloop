@@ -6,7 +6,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-run-environment",
-    version: 3,
+    version: 4,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-run-environment.md"
     ),
@@ -43,6 +43,37 @@ pub struct PlaybookEvaluatorRunEnvironment {
     pub setup: Vec<PlaybookEvaluatorSetupCommand>,
     /// Why the Project itself is not built or tested there, if it is not.
     pub unbuilt: Option<UnbuiltReason>,
+    pub docker: OwnDockerContext,
+}
+
+/// What an agent is told of a Docker of its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OwnDockerContext {
+    #[default]
+    Off,
+    /// The Project has it on, but this is about a change from outside.
+    ForMembersOnly,
+    /// It is on and did not start.
+    Unavailable,
+    Running,
+}
+
+/// How to use it, or whom to send to.
+pub(super) fn own_docker_text(docker: OwnDockerContext) -> &'static str {
+    match docker {
+        OwnDockerContext::Running => {
+            "this run has its own, empty at the start and removed with the run. `docker` and `docker compose` work, and so do tests that start containers. A published port is on `localhost`. Mount only folders below `/workspace` and `$HOME`; `--privileged` does not work. Images are downloaded each time, and containers share this run's memory and disk, so start only what you need."
+        }
+        OwnDockerContext::Off => {
+            "none, and none can be installed. When something needs it, leave that part out and say in one plain sentence of your result that it needs Docker, which an admin can turn on in the Project's settings, \"Building and testing\", \"Docker for agents\"."
+        }
+        OwnDockerContext::ForMembersOnly => {
+            "none in this run, because the change comes from somebody outside the repository's members. When something needs it, leave that part out and say so in one plain sentence of your result."
+        }
+        OwnDockerContext::Unavailable => {
+            "this Project has it on, but it could not start for this run. When something needs it, leave that part out and say so in one plain sentence of your result."
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +221,7 @@ pub(super) fn bind_run_environment(
                 hosts => format!("`{}`", hosts.join("`, `")),
             },
         ),
+        ("docker", own_docker_text(environment.docker).to_owned()),
         (
             "command_seconds",
             environment.command_timeout_seconds.to_string(),

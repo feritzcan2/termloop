@@ -29,6 +29,7 @@ pub(crate) mod images;
 mod killed;
 pub(crate) mod measures;
 pub(crate) mod memory_gate;
+pub mod own_docker;
 pub mod proxy;
 mod public_only;
 pub(crate) mod registry_relay;
@@ -55,6 +56,7 @@ use images::SetupLimits;
 use killed::{Bounds, EXECUTE, Kill, Tried, note_of};
 use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
 use memory_gate::{MemoryGate, NoRoom, Pass, Patience, Wanted};
+use own_docker::{Beside, OwnDocker};
 use removal::RunParts;
 
 /// What a command's output may add to the agent's context.
@@ -458,8 +460,12 @@ impl ContainerRuntime {
         } else {
             None
         };
-        let request = &*request;
         let rootless = self.is_rootless();
+        let asked_docker = request.docker;
+        if asked_docker.has_place() {
+            self.plan_docker(request.to_mut(), rootless)?;
+        }
+        let request = &*request;
         let name = format!(
             "{}{}",
             self.name_prefix,
@@ -484,10 +490,14 @@ impl ContainerRuntime {
             return Err(failure);
         }
         let total = Duration::from_secs(request.environment.total_seconds.into());
-        let folders = writable_volumes(&name, request)
+        let docker = self.beside(&server_id, &name, request, rootless);
+        let mut folders = writable_volumes(&name, request)
             .into_iter()
             .map(|(_, folder)| folder)
-            .collect();
+            .collect::<Vec<_>>();
+        if docker.is_some() {
+            folders.push(own_docker::DATA_FOLDER);
+        }
         let container = Arc::new(RunContainer {
             runtime: self.clone(),
             run_id: request.run_id.clone(),
@@ -500,6 +510,8 @@ impl ContainerRuntime {
                 request.environment.effective_disk_mb(),
             ),
             parts,
+            asked_docker,
+            docker,
             environment: request.environment.clone(),
             reads_cache: request.cache.is_for_reading(),
             commands_max: if request.makes_image {
@@ -523,6 +535,10 @@ impl ContainerRuntime {
             container.remove();
             return Err(RunContainerFailure::CreateFailed);
         }
+        // A builder is not filled yet, which would undo its configuration.
+        if request.docker == OwnDocker::Started && !request.makes_image {
+            container.start_docker();
+        }
         Ok(container)
     }
 
@@ -536,7 +552,7 @@ impl ContainerRuntime {
         rootless: bool,
         layer: Option<&CacheLayer>,
     ) -> Result<(), NotCreated> {
-        let arguments = create_arguments(self.program, server_id, name, request, rootless)
+        let mut arguments = create_arguments(self.program, server_id, name, request, rootless)
             .ok_or(RunContainerFailure::CreateFailed)?;
         if let Some(image) = proxy_image {
             self.start_proxy(server_id, name, request, image)?;
@@ -546,6 +562,13 @@ impl ContainerRuntime {
         }
         self.create_filled_cache(server_id, request, rootless)?;
         let mut volumes = writable_volumes(name, request);
+        if request.docker.has_place() {
+            for (volume, folder) in own_docker::docker_volumes(name) {
+                self.created(&volume_arguments(server_id, &volume, request))?;
+                volumes.push((volume, folder));
+            }
+            own_docker::mount_in(name, &mut arguments);
+        }
         if let Some(layer) = layer {
             self.create_layer(server_id, request, layer)?;
             volumes.push((layer.changes.clone(), CHANGES_FOLDER));
@@ -631,6 +654,8 @@ pub struct RunContainerRequest {
     /// Its commands are root in a container that can become an image, see
     /// [`image_build`]. It mounts no checkout; an empty `source` copies none.
     pub makes_image: bool,
+    /// Whether it gets a Docker of its own.
+    pub docker: OwnDocker,
 }
 
 impl RunContainerRequest {
@@ -752,6 +777,9 @@ pub struct RunContainer {
     parts: RunParts,
     /// `None` when nothing of it is on disk.
     disk: Option<DiskBudget>,
+    /// What was wanted for it, and the one it has a place for.
+    asked_docker: OwnDocker,
+    docker: Option<Beside>,
     environment: ProjectRunEnvironment,
     /// Its commands can be root there, see `run_command`.
     installs_programs: bool,
@@ -804,6 +832,7 @@ impl RunContainer {
             commands_max: RUN_COMMANDS_MAX,
             setup: setup.to_vec(),
             unbuilt: self.unbuilt(),
+            docker: self.docker_context(),
         }
     }
 
@@ -1002,6 +1031,9 @@ impl RunContainer {
         let was_killed = failed && self.was_killed_just_now(user);
         let expected_mb = pass.expected_mb;
         let seen = pass.end(was_killed);
+        if was_killed {
+            self.wants_more_than_docker();
+        }
         if was_killed || answer.code == Some(0) {
             self.note_kill(&text, was_killed);
         }
@@ -1029,7 +1061,7 @@ impl RunContainer {
         }
         Ok(Tried {
             exit_code: answer.code,
-            output,
+            output: self.with_docker_news(output),
             left_out,
             kill: was_killed.then_some(Kill {
                 was_alone: seen.was_alone,

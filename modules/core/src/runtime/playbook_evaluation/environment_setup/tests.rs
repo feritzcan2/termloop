@@ -33,7 +33,7 @@ const RUST: [(&str, &str); 3] = [
 
 const GRADLE: &str = "GRADLE";
 
-fn tree(files: &[(&str, &str)]) -> TreeFiles {
+pub(super) fn tree(files: &[(&str, &str)]) -> TreeFiles {
     TreeFiles {
         files: files
             .iter()
@@ -410,6 +410,10 @@ impl EvaluationWorkspaceProvider for Repository {
             self.commit.lock().unwrap().clone(),
             self.files.lock().unwrap().clone(),
         ))
+    }
+
+    fn github_repository(&self, _: &std::path::Path) -> Option<String> {
+        Some("acme/widgets".into())
     }
 
     fn source_size(&self, _: &std::path::Path, _: &str) -> Option<files::SourceSize> {
@@ -1148,5 +1152,6 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
 
 mod agent;
 mod automation;
+mod docker;
 mod killed;
 mod registry_wait;

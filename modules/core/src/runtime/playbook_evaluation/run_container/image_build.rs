@@ -15,6 +15,7 @@ use super::arguments::{
     installing_confinement, labels, mountable,
 };
 use super::images::{EnvironmentImage, ImageFailure, LABEL_ENVIRONMENT, printed};
+use super::own_docker::OwnDocker;
 use super::{
     ANSWER_MAX_BYTES, COPY_TIMEOUT, CREATE_TIMEOUT, ContainerAnswer, ContainerRuntime,
     RunCommandRefusal, RunContainer, RunContainerFailure, RunContainerRequest, lock,
@@ -188,6 +189,9 @@ impl ContainerRuntime {
             builder.remove();
             return Err(failure);
         }
+        if request.docker == OwnDocker::Started {
+            builder.start_docker();
+        }
         Ok(builder)
     }
 
@@ -270,7 +274,7 @@ impl ContainerRuntime {
     }
 
     /// Downloads one of the closed list's images when it is not there.
-    fn have_image(&self, image: &str) -> Result<(), ImageFailure> {
+    pub(super) fn have_image(&self, image: &str) -> Result<(), ImageFailure> {
         if self
             .has_image(image)
             .map_err(|_| ImageFailure::RuntimeUnavailable)?
@@ -327,6 +331,16 @@ fn is_unknown_image(text: &str) -> bool {
     ["manifest unknown", "not found", "no matching manifest"]
         .iter()
         .any(|said| text.contains(said))
+}
+
+/// What the engine said, in one bounded line.
+pub(super) fn engine_words(failure: &ImageFailure) -> String {
+    let said = match failure {
+        ImageFailure::Failed(said) | ImageFailure::Download(said) => said,
+        ImageFailure::NoSpace => "the engine's disk is full",
+        _ => "the engine did not answer",
+    };
+    crate::runtime::playbook_fixer::submission::one_line(said, 400)
 }
 
 /// Why a step of the making did not work.

@@ -9,7 +9,7 @@ use super::*;
 
 pub(super) const ENVIRONMENT_SETUP_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.environment-setup",
-    version: 1,
+    version: 2,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.environment-setup.md"),
 };
 
@@ -25,6 +25,23 @@ pub struct EnvironmentSetupContext {
     pub command_minutes: u32,
     pub total_minutes: u32,
     pub attempts: Vec<EnvironmentSetupAttempt>,
+    pub docker: termloop_domain::AgentDockerRule,
+}
+
+fn docker_text(rule: termloop_domain::AgentDockerRule) -> &'static str {
+    use termloop_domain::AgentDockerRule as Rule;
+    match rule {
+        Rule::Has => {
+            "your container has its own, empty at the start. `docker` and `docker compose` work, and so do tests that start containers; a published port is on `localhost`. The repeats of your submissions and every later run have one too, each empty again, but none while `script` and `fetchCommands` run. Mount only folders below `/workspace` and the home directory; `--privileged` does not work."
+        }
+        Rule::MayAsk => {
+            "none yet. The repository has something that may need one. When its tests really start containers, call `environment_submit` with `needsDocker: true` and nothing else. After `granted` your container has its own Docker, and so have the repeats of your submissions and every later run. Do not ask when the build and the tests do without."
+        }
+        Rule::NotNeeded => "none, and none can be installed. Leave out tests that need one.",
+        Rule::AdminDecides | Rule::TurnedOff => {
+            "none. An admin of this server decides that for this repository, so do not ask and leave out tests that need one."
+        }
+    }
 }
 
 /// Its text comes from the repository and is only ever quoted.
@@ -67,6 +84,7 @@ pub fn environment_setup_headless(
         .collect::<Vec<_>>()
         .join("\n");
     let bindings = [
+        ("docker", docker_text(context.docker).to_owned()),
         ("command_minutes", context.command_minutes.to_string()),
         ("commands_max", context.commands_max.to_string()),
         ("total_minutes", context.total_minutes.to_string()),

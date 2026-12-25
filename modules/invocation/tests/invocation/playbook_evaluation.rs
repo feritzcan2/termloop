@@ -914,6 +914,7 @@ fn run_environment() -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
         command_timeout_seconds: 600,
         commands_max: 60,
         unbuilt: None,
+        docker: Default::default(),
         setup: vec![
             command("npm ci", Outcome::Exited(0), "added 3 packages"),
             command(

@@ -397,6 +397,10 @@
       "params": { "$ref": "#/$defs/projectRunEnvironmentRetryParams" },
       "result": { "$ref": "#/$defs/projectEnvironmentAutomationAnswer" }
     },
+    "project.agentDockerSet": {
+      "params": { "$ref": "#/$defs/projectAgentDockerSetParams" },
+      "result": { "$ref": "#/$defs/projectAgentDockerSetResult" }
+    },
     "project.worktreeSummary": {
       "params": {
         "$ref": "#/$defs/projectIdParams"
@@ -2854,6 +2858,7 @@
         "project.runEnvironmentSetUp",
         "project.runEnvironmentSetUpCancel",
         "project.runEnvironmentRetry",
+        "project.agentDockerSet",
         "project.worktreeSummary",
         "project.worktreeChangeList",
         "project.worktreeDiff",
@@ -6988,7 +6993,59 @@
           "automation": {
             "description": "How far the server is with preparing this Project's environment by itself.",
             "$ref": "#/$defs/projectEnvironmentAutomationDto"
+          },
+          "agentDocker": {
+            "description": "Whether jobs of this Project get a Docker of their own. Omitted by a server that has none to give.",
+            "$ref": "#/$defs/projectAgentDockerDto"
           }
+      }
+    },
+    "projectAgentDockerNeedDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectAgentDockerNeedDto",
+      "description": "What on the tracked branch looks as if the Project's tests need Docker. compose: a compose file. testcontainers: a Testcontainers package. aspire: a .NET Aspire AppHost. dockerfile: a Dockerfile in a folder of tests.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "file"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["compose", "testcontainers", "aspire", "dockerfile"] },
+        "file": { "description": "Its path in the repository. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 300 }
+      }
+    },
+    "projectAgentDockerDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectAgentDockerDto",
+      "description": "A Docker beside each job's container, empty at the start and gone at the end. It has wider rights on the server than the job itself. The server turns it on when it finds the need on the tracked branch and a setup worked with it; a person can turn it on or off, and that stays.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["on", "explanation"],
+      "properties": {
+        "on": { "type": "boolean" },
+        "decidedBy": { "description": "Omitted while nobody decided.", "type": "string", "enum": ["person", "server"] },
+        "need": { "$ref": "#/$defs/projectAgentDockerNeedDto" },
+        "asks": { "description": "There and true when the need is there but the server does not turn it on by itself, because the repository is public or may be. An admin decides.", "type": "boolean" },
+        "explanation": { "description": "One or two sentences for people. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 800 }
+      }
+    },
+    "projectAgentDockerSetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectAgentDockerSetParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "on"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1 },
+        "on": { "type": "boolean" }
+      }
+    },
+    "projectAgentDockerSetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectAgentDockerSetResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agentDocker"],
+      "properties": {
+        "agentDocker": { "$ref": "#/$defs/projectAgentDockerDto" }
       }
     },
     "projectEnvironmentLevel": {

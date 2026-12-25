@@ -34,6 +34,9 @@ impl CoreRuntime {
         if let Some(automation) = self.environment_automation_status(&project_id) {
             found["automation"] = automation;
         }
+        if let Some(docker) = self.agent_docker_status(&project_id) {
+            found["agentDocker"] = docker;
+        }
         Ok(found)
     }
 

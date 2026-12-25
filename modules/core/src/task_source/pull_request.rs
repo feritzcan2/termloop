@@ -93,14 +93,26 @@ impl OwnPullRequest {
         repository: &GitHubRepository,
         pull_request: &termloop_providers::TrackedBranchPullRequest,
     ) -> bool {
+        self.is_at(
+            repository,
+            pull_request.summary.number,
+            &pull_request.summary.head_branch,
+            pull_request.head_oid.as_deref(),
+        )
+    }
+
+    pub(crate) fn is_at(
+        &self,
+        repository: &GitHubRepository,
+        number: u64,
+        branch: &str,
+        head: Option<&str>,
+    ) -> bool {
         self.repository
             .eq_ignore_ascii_case(&format!("{}/{}", repository.owner, repository.name))
-            && self.number == pull_request.summary.number
-            && self.branch == pull_request.summary.head_branch
-            && pull_request
-                .head_oid
-                .as_ref()
-                .is_some_and(|head| self.commits.contains(head))
+            && self.number == number
+            && self.branch == branch
+            && head.is_some_and(|head| self.commits.iter().any(|commit| commit == head))
     }
 }
 

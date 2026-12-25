@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 use termloop_domain::may_not_be_public;
 use termloop_observability::{ContainerCommandRecord, ContainerPoint};
 
+use super::own_docker::job_of;
 use super::{ContainerAnswer, ContainerRuntime, INSPECT_TIMEOUT, RunContainer, lock};
 
 const STATS_TIMEOUT: Duration = Duration::from_secs(15);
@@ -185,7 +186,8 @@ impl ContainerRuntime {
             return Vec::new();
         };
         let text = String::from_utf8_lossy(&answer.stdout);
-        let used = text.lines().filter_map(usage).collect::<HashMap<_, _>>();
+        let mut used = text.lines().filter_map(usage).collect::<HashMap<_, _>>();
+        self.join_dockers(&mut used);
         let by_container = used
             .iter()
             .map(|(name, usage)| ((*name).to_owned(), usage.memory_mb));
@@ -233,6 +235,23 @@ impl ContainerRuntime {
             _ => watch.worst = Some(new),
         }
         points
+    }
+
+    /// A run and its own Docker are one job, also for what they use.
+    fn join_dockers(&self, used: &mut HashMap<&str, Usage>) {
+        let dockers = used
+            .keys()
+            .filter_map(|name| Some((*name, job_of(name)?)))
+            .filter(|(_, job)| self.is_own_name(job) && used.contains_key(job))
+            .collect::<Vec<_>>();
+        for (docker, job) in dockers {
+            if let Some(docker) = used.remove(docker)
+                && let Some(job) = used.get_mut(job)
+            {
+                job.memory_mb = job.memory_mb.saturating_add(docker.memory_mb);
+                job.cpu_percent = job.cpu_percent.saturating_add(docker.cpu_percent);
+            }
+        }
     }
 
     /// What this run used so far, while it has its place.
@@ -382,6 +401,15 @@ impl RunContainer {
         drop(state);
         self.runtime.measures.note(&self.run_id, |measure| {
             measure.killed_for_memory = Some(killed);
+        });
+    }
+
+    /// Something in its own Docker was. Nobody can tell whether a later try
+    /// made up for it, so it stays counted.
+    pub(super) fn note_kill_in_docker(&self) {
+        lock(&self.state).killed.insert(String::new());
+        self.runtime.measures.note(&self.run_id, |measure| {
+            measure.killed_for_memory = Some(true);
         });
     }
 

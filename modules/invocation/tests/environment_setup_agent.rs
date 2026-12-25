@@ -1,7 +1,15 @@
-use termloop_domain::AgentLaunchSelection;
+use termloop_domain::{AgentDockerRule, AgentLaunchSelection};
 use termloop_invocation::*;
 
 fn launch(agent: &str, output: &str) -> Result<LaunchPayload, InvocationError> {
+    launch_with(agent, output, AgentDockerRule::NotNeeded)
+}
+
+fn launch_with(
+    agent: &str,
+    output: &str,
+    docker: AgentDockerRule,
+) -> Result<LaunchPayload, InvocationError> {
     environment_setup_headless(
         agent,
         "/tmp/empty",
@@ -27,6 +35,7 @@ fn launch(agent: &str, output: &str) -> Result<LaunchPayload, InvocationError> {
                 detail: None,
                 output: Some(output.into()),
             }],
+            docker,
         },
     )
 }
@@ -64,4 +73,21 @@ fn what_a_repository_printed_stays_a_quoted_line() {
         self::launch("codex", ""),
         Err(InvocationError::UnsupportedAgent(_))
     ));
+}
+
+#[test]
+fn it_is_told_whether_it_has_a_docker_and_asks_only_where_it_may() {
+    use AgentDockerRule::*;
+    for (rule, said, may_ask) in [
+        (Has, "Docker: your container has its own, empty", false),
+        (MayAsk, "Docker: none yet.", true),
+        (NotNeeded, "Docker: none, and none can be installed.", false),
+        (AdminDecides, "Docker: none. An admin", false),
+        (TurnedOff, "Docker: none. An admin", false),
+    ] {
+        let launch = launch_with("claude", "", rule).unwrap();
+        let prompt = launch.delivered_prompt().unwrap();
+        assert!(prompt.contains(said), "{rule:?}");
+        assert_eq!(prompt.contains("needsDocker"), may_ask, "{rule:?}");
+    }
 }
