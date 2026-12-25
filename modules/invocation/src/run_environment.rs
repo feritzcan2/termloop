@@ -47,6 +47,37 @@ pub struct PlaybookEvaluatorRunEnvironment {
     /// Tests that failed there on the tracked branch, as the setup's agent
     /// said: untrusted.
     pub known_failures: Option<String>,
+    pub docker: OwnDockerContext,
+}
+
+/// What an agent is told of a Docker of its own.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum OwnDockerContext {
+    #[default]
+    Off,
+    /// The Project has it on, but this is about a change from outside.
+    ForMembersOnly,
+    /// It is on and did not start.
+    Unavailable,
+    Running,
+}
+
+/// How to use it, or whom to send to.
+pub(super) fn own_docker_text(docker: OwnDockerContext) -> &'static str {
+    match docker {
+        OwnDockerContext::Running => {
+            "this run has its own, empty at the start and removed with the run. `docker` and `docker compose` work, and so do tests that start containers. A published port is on `localhost`. Mount only folders below `/workspace` and `$HOME`; `--privileged` does not work. Images are downloaded each time, and containers share this run's memory and disk, so start only what you need."
+        }
+        OwnDockerContext::Off => {
+            "none, and none can be installed. When something needs it, leave that part out and say in one plain sentence of your result that it needs Docker, which an admin can turn on in the Project's settings, \"Building and testing\", \"Docker for agents\"."
+        }
+        OwnDockerContext::ForMembersOnly => {
+            "none in this run, because the change comes from somebody outside the repository's members. When something needs it, leave that part out and say so in one plain sentence of your result."
+        }
+        OwnDockerContext::Unavailable => {
+            "this Project has it on, but it could not start for this run. When something needs it, leave that part out and say so in one plain sentence of your result."
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,6 +225,7 @@ pub(super) fn bind_run_environment(
                 hosts => format!("`{}`", hosts.join("`, `")),
             },
         ),
+        ("docker", own_docker_text(environment.docker).to_owned()),
         (
             "command_seconds",
             environment.command_timeout_seconds.to_string(),

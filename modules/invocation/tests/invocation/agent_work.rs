@@ -23,6 +23,7 @@ fn context() -> AgentWorkContext {
             commands_max: 40,
             unbuilt: None,
             known_failures: None,
+            docker: Default::default(),
             setup: vec![],
         },
         repository_rules: RepositoryRules::None,

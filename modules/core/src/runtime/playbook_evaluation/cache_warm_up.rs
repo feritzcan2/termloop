@@ -4,6 +4,7 @@
 //! It fills a new volume, which replaces the one runs read only when every
 //! command succeeded. What no run reads any more is then removed.
 
+use crate::runtime::playbook_evaluation::run_container::own_docker::OwnDocker;
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -144,6 +145,7 @@ impl CacheWarmUpPlan {
             git,
             cache: RunCacheMount::Fill(self.volume),
             makes_image: false,
+            docker: OwnDocker::Off,
         });
         let succeeded = commands
             .iter()

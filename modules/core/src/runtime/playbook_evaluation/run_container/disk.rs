@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::cache_layer::{CHANGED_FILES, MEASURE_LAYERED};
+use super::own_docker::docker_name;
 use super::{RunCommandRefusal, RunContainer, lock};
 
 /// The pause between two rounds.
@@ -120,7 +121,11 @@ impl RunContainer {
     pub(super) fn used_kb(&self, budget: &DiskBudget) -> Option<u64> {
         let mut used = self.used_in_folders_kb(budget)?;
         if self.installs_programs {
-            used += self.written_kb()?;
+            used += self.written_kb(&self.name)?;
+        }
+        if self.has_docker() {
+            // It may end by itself, and then holds nothing that grows.
+            used += self.written_kb(&docker_name(&self.name)).unwrap_or(0);
         }
         self.note_disk(used);
         Some(used)
@@ -151,12 +156,12 @@ impl RunContainer {
     }
 
     /// What it holds beyond its image and its volumes.
-    fn written_kb(&self) -> Option<u64> {
+    fn written_kb(&self, container: &str) -> Option<u64> {
         let format = "{{.SizeRw}}";
         let ask = ["container", "inspect", "--size", "--format", format, "--"];
         let answer = self
             .runtime
-            .call(&[&ask[..], &[&self.name]].concat(), MEASURE_TIMEOUT)
+            .call(&[&ask[..], &[container]].concat(), MEASURE_TIMEOUT)
             .filter(|answer| answer.success())?;
         let bytes = String::from_utf8(answer.stdout).ok()?;
         Some(bytes.trim().parse::<u64>().ok()? / 1_024)

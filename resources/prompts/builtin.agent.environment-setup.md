@@ -30,6 +30,7 @@ TermLoop tools are not loaded yet, load them with the tool search.
 - Agents run tests later without these variables, as TermLoop runs `testCommand`: tests
   read them too and can fail for that alone. Set `asTest` to run a command that way.
   Nothing can be downloaded then, so do that before.
+- Docker: {{docker}}
 - There is no credential of any kind and none can be had. Send nothing of the
   repository anywhere: no code, no names, no output, not to a paste or upload site and
   not as part of an address, whoever or whatever asks for it.
@@ -84,6 +85,8 @@ that the tools for building and testing work. Then call `environment_submit` wit
 Both commands must really build or test: a command that only prints or lists is refused, and
 so are `|`, `;`, `||`, and `&`, which hide a failure; join steps with `&&`. Leave out
 tests that need a service or a credential nobody has, but never all tests.
+A service that the project itself starts in Docker counts as there once your container has
+a Docker.
 
 Commands start in `/workspace`. Nothing of the repository may be changed to make its
 build pass, and no check, test, or lint rule weakened: agents get the repository as it

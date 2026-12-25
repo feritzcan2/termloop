@@ -53,6 +53,7 @@ const SPEAKS_OUTSIDE: &[&str] = &[
 
 const REPEATED: &str = "[TermLoop: the first try of this command was killed because the container engine ran out of memory. TermLoop ran it once more with the memory to itself. This is the second result.]";
 const RUN_IT_AGAIN: &str = "[TermLoop: this command was killed because the container engine ran out of memory. TermLoop did not repeat it, because it may have changed something already. Run exactly the same command again: it waits its turn and then has the memory to itself.]";
+const KILLED_BESIDE_DOCKER: &str = "[TermLoop: this command was killed for memory. This job and its own Docker share their memory, and this command now gets more of what is free. Stop containers you no longer need, and run it again. If it is killed once more, use less memory or say that this could not be done here.]";
 const DOES_NOT_FIT: &str = "[TermLoop: this command was killed for memory although no other command was running. It needs more than a job can have here, so the same command will fail again. Use less memory, for example fewer parallel workers, or say that this could not be done here.]";
 
 /// How one try ended.
@@ -137,6 +138,9 @@ impl RunContainer {
         let Some(kill) = first.kill else {
             return Ok((first.exit_code, first.output, first.left_out));
         };
+        if self.has_docker() {
+            return Ok(first.told(KILLED_BESIDE_DOCKER));
+        }
         let limit_mb = self.environment.memory_mb;
         if !kill.may_fit_alone(limit_mb) {
             return Ok(first.told(DOES_NOT_FIT));

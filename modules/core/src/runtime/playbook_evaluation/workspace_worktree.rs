@@ -182,6 +182,14 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
         repository_rules::read(project_folder, workspace)
     }
 
+    fn github_repository(&self, project_folder: &Path) -> Option<String> {
+        crate::companion_integrations::repository_pull_requests::observe_project_github_repository(
+            project_folder,
+        )
+        .ok()
+        .map(|repository| format!("{}/{}", repository.owner, repository.name))
+    }
+
     fn source_size(&self, project_folder: &Path, commit: &str) -> Option<SourceSize> {
         let runner = GitRunner::discover()
             .and_then(|runner| runner.with_absolute_timeout(PREPARATION_DEADLINE))

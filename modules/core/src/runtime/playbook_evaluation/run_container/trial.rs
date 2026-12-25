@@ -43,6 +43,8 @@ pub(crate) enum TrialFailure {
 pub(crate) struct Trial {
     /// The Project's own build, when it has one.
     pub(crate) result: Result<Option<Tried>, TrialFailure>,
+    /// Its commands could use a Docker of its own.
+    pub(crate) had_docker: bool,
     /// The container, when it could not be removed.
     pub(crate) leftover: Option<Arc<RunContainer>>,
 }
@@ -61,16 +63,19 @@ impl ContainerRuntime {
             Err(failure) => {
                 return Trial {
                     result: Err(TrialFailure::Container(failure)),
+                    had_docker: false,
                     leftover: None,
                 };
             }
         };
+        let had_docker = container.has_docker();
         let mut result = container.try_out(probes, build, test);
         if container.is_over_disk_budget() {
             result = Err(TrialFailure::Container(RunContainerFailure::DiskLimit));
         }
         Trial {
             result,
+            had_docker,
             leftover: (!container.remove()).then_some(container),
         }
     }

@@ -147,6 +147,7 @@ impl CoreRuntime {
             request,
             run: None,
             gives_rules: false,
+            own_pull_requests: Vec::new(),
         })
     }
 
@@ -207,8 +208,10 @@ impl CoreRuntime {
                 containers,
                 environment,
                 cache,
+                has_docker: self.gives_docker_to_jobs(project_id),
             }),
             gives_rules: true,
+            own_pull_requests: self.own_pull_requests(project_id),
         })
     }
 

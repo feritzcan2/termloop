@@ -36,6 +36,7 @@ use super::pull_request_facts::{PullRequestFactsSource, read_pull_request};
 use super::review_feedback::{PullRequestWatchSource, WatchedRunRead, read_for_run};
 use super::run_commands::{EndedRunContainer, RUN_PREPARATION_ALLOWANCE_MS};
 use super::run_container::cache::RunCacheMount;
+use super::run_container::own_docker::OwnDocker;
 use super::run_container::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, PreparedRun, RunContainer,
     RunContainerFailure, RunContainerRequest,
@@ -45,6 +46,7 @@ use crate::runtime::agent_run_activity::RunJournals;
 use crate::runtime::request::REQUEST_WORKSPACES;
 use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;
+use crate::task_source::OwnPullRequest;
 use crate::{CoreError, CoreRuntime};
 use engine_places::EnginePlaces;
 
@@ -247,6 +249,11 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
         Err(EvaluationWorkspaceFailure::RepositoryUnavailable)
     }
 
+    /// The Project's repository on GitHub, as `owner/name`. Blocking: Git.
+    fn github_repository(&self, _project_folder: &std::path::Path) -> Option<String> {
+        None
+    }
+
     /// How much there is to build at a commit [`Self::read_branch`] read.
     /// Blocking: Git, but not the network.
     fn source_size(&self, _project_folder: &std::path::Path, _commit: &str) -> Option<SourceSize> {
@@ -443,6 +450,8 @@ pub struct EvaluationWorkspacePlan {
     run: Option<RunContainerPlan>,
     /// Whether its agent is given the repository's own rules.
     gives_rules: bool,
+    /// Those this server opened itself.
+    own_pull_requests: Vec<OwnPullRequest>,
 }
 
 /// The container a leased run gets.
@@ -450,6 +459,8 @@ pub(super) struct RunContainerPlan {
     pub(super) containers: Arc<ContainerRuntime>,
     pub(super) environment: ProjectRunEnvironment,
     pub(super) cache: RunCacheMount,
+    /// The Project's jobs get a Docker of their own.
+    pub(super) has_docker: bool,
 }
 
 /// Where a watched step's feedback is read; without a source it is given as
@@ -473,7 +484,7 @@ impl EvaluationWorkspacePlan {
                 _ => None,
             },
         );
-        self.request.known_bases = facts.bases;
+        self.request.known_bases.clone_from(&facts.bases);
         if let termloop_invocation::PlaybookPullRequest::Read { base_branch, .. } =
             &facts.pull_request
         {
@@ -500,6 +511,17 @@ impl EvaluationWorkspacePlan {
             self.request.repository.as_deref(),
             &workspace.commit,
         );
+        let docker = match &self.run {
+            Some(run) if run.has_docker => {
+                let own = &self.own_pull_requests;
+                if facts.is_by_members(&self.request, own, &workspace.commit) {
+                    OwnDocker::Started
+                } else {
+                    OwnDocker::ForMembersOnly
+                }
+            }
+            _ => OwnDocker::Off,
+        };
         let run = self
             .run
             .map(|run| {
@@ -512,6 +534,7 @@ impl EvaluationWorkspacePlan {
                         .noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
                     cache: run.cache,
                     makes_image: false,
+                    docker,
                 })
             })
             .transpose()
@@ -642,6 +665,7 @@ impl CoreRuntime {
                     containers,
                     environment,
                     cache: self.run_cache_mount(&capability.project_id),
+                    has_docker: self.gives_docker_to_jobs(&capability.project_id),
                 })
             }
         };
@@ -726,6 +750,7 @@ impl CoreRuntime {
                 request,
                 run,
                 gives_rules: true,
+                own_pull_requests: self.own_pull_requests(&capability.project_id),
             },
         )))
     }

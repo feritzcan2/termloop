@@ -10,8 +10,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    AgentEnvironmentSetup, AgentLaunchSelection, EnvironmentVariable, ProjectRunEnvironment,
-    RunEnvironmentSource, may_not_be_public,
+    AgentDockerRule, AgentEnvironmentSetup, AgentLaunchSelection, EnvironmentVariable,
+    ProjectRunEnvironment, RunEnvironmentSource, may_not_be_public,
 };
 use termloop_platform::Cancellation;
 
@@ -63,18 +63,26 @@ struct Bench {
     needs: Option<RegistryNeed>,
     agent_is_gone: bool,
     is_over: bool,
+    /// Its container and all repeats have a Docker.
+    has_docker: bool,
 }
 
 pub struct Workbench {
     registries: PackageRegistries,
     project_id: String,
+    docker: AgentDockerRule,
     bench: Mutex<Bench>,
     changed: Condvar,
 }
 
 impl Workbench {
-    pub(super) fn new(registries: PackageRegistries, project_id: &str) -> Self {
+    pub(super) fn new(
+        registries: PackageRegistries,
+        project_id: &str,
+        docker: AgentDockerRule,
+    ) -> Self {
         Self {
+            docker,
             registries,
             project_id: project_id.to_owned(),
             bench: Mutex::default(),
@@ -131,6 +139,37 @@ impl Workbench {
         self.changed.notify_all();
     }
 
+    pub(super) fn has_docker(&self) -> bool {
+        self.lock().has_docker
+    }
+
+    /// Gives its container a Docker at once, where the server itself found
+    /// what needs one. Blocking, for the seconds it takes to start.
+    fn grants_docker(&self) -> Value {
+        let refused = |why: &str| self.answer("refused", Some(why.into()), None);
+        match self.docker {
+            AgentDockerRule::Has | AgentDockerRule::MayAsk => {}
+            AgentDockerRule::NotNeeded => {
+                return refused(
+                    "The server found nothing in the repository that needs a Docker. Leave out tests that do.",
+                );
+            }
+            AgentDockerRule::AdminDecides | AgentDockerRule::TurnedOff => {
+                return refused(
+                    "An admin of this server decides that for this repository. Go on without one and leave out tests that need it.",
+                );
+            }
+        }
+        let builder = self.lock().builder.clone();
+        if !builder.is_some_and(|builder| builder.start_docker()) {
+            return refused(
+                "A Docker could not be started on this server. Go on without one and leave out tests that need it.",
+            );
+        }
+        self.lock().has_docker = true;
+        self.answer("granted", None, None)
+    }
+
     fn agent_left(&self) {
         self.lock().agent_is_gone = true;
         self.changed.notify_all();
@@ -160,6 +199,9 @@ impl Workbench {
     /// Takes what the agent hands over. Blocking, until the server repeated
     /// it. What can be seen to be wrong at once costs no submission.
     pub fn submit(&self, submission: Value) -> Value {
+        if submission["needsDocker"] == true && submission.get("script").is_none() {
+            return self.grants_docker();
+        }
         let submission = match self.read(submission) {
             Ok(submission) => submission,
             Err(reason) => return self.answer("refused", Some(reason), None),

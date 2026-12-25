@@ -11,6 +11,7 @@ pub(super) const TEAMS_METHODS: &[&str] = &[
     "project.runEnvironmentSetUp",
     "project.runEnvironmentSetUpCancel",
     "project.runEnvironmentRetry",
+    "project.agentDockerSet",
     "project.runCacheWarm",
     "taskSource.pullRequestCreate",
     "taskSource.pullRequestUpdate",

@@ -1,4 +1,4 @@
-import type { ContainerRuntimeDto, ContainerRuntimeState, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
+import type { ContainerRuntimeDto, ContainerRuntimeState, ProjectAgentDockerDto, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
 import type { RunEnvironmentPort, RunEnvironmentResult, RunEnvironmentStatus } from "../../state/run-environment.js";
 
 const ON = ["proj-payments", "proj-checkout", "proj-billing", "proj-infra", "proj-search", "proj-notify"];
@@ -57,6 +57,15 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
   }
 }
 
+/** Whether each demo Project's jobs get a Docker: every state there is. */
+export function fixtureAgentDocker(projectId: string): ProjectAgentDockerDto {
+  switch (projectId) {
+    case "proj-payments": return { on: true, decidedBy: "server", need: { kind: "testcontainers", file: "package.json" }, explanation: "The repository has tests that use Testcontainers (package.json). The server turned it on, because the setup worked with it. An admin can turn it off." };
+    case "proj-checkout": return { on: false, asks: true, need: { kind: "compose", file: "compose.yaml" }, explanation: "The repository has a Compose file (compose.yaml). The repository is public, or GitHub does not say, so an admin decides." };
+    default: return { on: false, explanation: "Nothing in the repository seems to need it." };
+  }
+}
+
 /** Only an admin is sent what a command printed. */
 function shownTo(admin: boolean, prepared: Prepared): Prepared {
   if (admin || !prepared.automation) return prepared;
@@ -72,6 +81,8 @@ const STEPS = ["image", "cache", "trial"] as const;
 export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: ContainerRuntimeState = "available", givenAt?: (host: string) => number | undefined): RunEnvironmentPort {
   const saved = new Map<string, ProjectRunEnvironmentDto>();
   const begun = new Map<string, number>();
+  const dockers = new Map<string, ProjectAgentDockerDto>();
+  const agentDocker = (projectId: string) => dockers.get(projectId) ?? fixtureAgentDocker(projectId);
   const settle = <T>(value: RunEnvironmentResult<T>) => new Promise<RunEnvironmentResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   const environment = (projectId: string) => saved.get(projectId) ?? fixtureEnvironment(projectId);
   const refused = { ok: false, message: "This device can only view, so it cannot change settings." } as const;
@@ -90,7 +101,7 @@ export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: Con
   return {
     read: (projectId) => {
       const now = shownTo(admin, prepared(projectId));
-      return settle({ ok: true, value: { configuration: environment(projectId), runtime: state === "available" ? FIXTURE_RUNTIME : { program: "docker", state }, ...now } });
+      return settle({ ok: true, value: { configuration: environment(projectId), runtime: state === "available" ? FIXTURE_RUNTIME : { program: "docker", state }, agentDocker: agentDocker(projectId), ...now } });
     },
     retry: (projectId, takeOver) => {
       if (!admin) return settle(refused);
@@ -98,6 +109,13 @@ export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: Con
       if (!now?.canRetry && !(takeOver && now?.canTakeOver)) return settle({ ok: true, value: { accepted: false, refusal: now?.state === "settingUp" ? "alreadyRunning" : "notManaged" } });
       begun.set(projectId, Date.now());
       return settle({ ok: true, value: { accepted: true } });
+    },
+    setAgentDocker: (projectId, on) => {
+      if (!admin) return settle(refused);
+      const { need } = agentDocker(projectId);
+      const value: ProjectAgentDockerDto = { on, decidedBy: "person", ...(need ? { need } : {}), explanation: on ? "An admin turned it on." : "An admin turned it off, and it stays off." };
+      dockers.set(projectId, value);
+      return settle({ ok: true, value });
     },
     saveRules: (projectId, _base, next) => {
       if (!admin) return settle(refused);

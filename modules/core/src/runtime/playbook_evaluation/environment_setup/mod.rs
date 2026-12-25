@@ -8,13 +8,15 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use termloop_domain::{
-    EnvironmentTool, ProjectRunEnvironment, RunEnvironmentSource, RunNetwork, RunWorkspaceStorage,
-    SharedRunLimits,
+    AgentDockerNeed, EnvironmentTool, ProjectRunEnvironment, RunEnvironmentSource, RunNetwork,
+    RunWorkspaceStorage, SharedRunLimits,
 };
 
+use super::pull_request_facts::PullRequestFactsSource;
 use super::run_container::image_build::ImagePlan;
 use super::run_container::images::{EngineMachine, EnvironmentImage};
 use super::run_container::proxy::AllowListState;
@@ -33,6 +35,8 @@ use termloop_gitio::TreeFiles;
 pub mod agent;
 pub(crate) mod automation;
 mod compiled;
+pub(crate) mod docker;
+mod docker_need;
 pub(crate) mod files;
 mod java;
 mod node;
@@ -50,6 +54,7 @@ const WORK_DISK_MB: u64 = 10_240;
 /// Of a downloaded image, once it is unpacked and copied.
 const UNPACKED: u64 = 4;
 const PROXY_IMAGE_MB: u32 = 90;
+const PRIVACY_TIMEOUT: Duration = Duration::from_secs(8);
 const MISSING_MAX: usize = 20;
 /// Changes when the server makes images in another way, which renews them.
 const IMAGE_LAYOUT: u32 = 1;
@@ -89,6 +94,10 @@ pub struct EnvironmentDetection {
     measured: Option<Need>,
     /// What an admin chose for every job, if anything.
     chosen_limits: Option<SharedRunLimits>,
+    /// Who says whether the repository is private.
+    facts_source: Option<Arc<dyn PullRequestFactsSource>>,
+    /// Its jobs have a Docker, whose image has to be there.
+    has_docker: bool,
 }
 
 /// What the look found.
@@ -113,6 +122,9 @@ pub(super) struct Survey {
     /// The Project's saved image is not on the engine any more.
     lost_image: bool,
     general: Option<Proposal>,
+    docker_need: Option<AgentDockerNeed>,
+    /// `None` when nobody could say, or nothing needs to know.
+    is_private: Option<bool>,
 }
 
 /// What the engine has for all proposals of one look.
@@ -186,7 +198,13 @@ impl EnvironmentDetection {
         };
         let dependencies = dependencies_of(&found);
         let registries = registries::NamedRegistries::of(&found);
-        let mut recipe = recognise(&Files::new(found));
+        let files = Files::new(found);
+        let docker_need = docker_need::docker_need(&files);
+        let is_private = docker_need.as_ref().and_then(|_| self.is_private());
+        if self.has_docker {
+            engine.containers.ensure_docker_image();
+        }
+        let mut recipe = recognise(&files);
         let mut missing = recipe.missing.clone();
         missing.truncate(MISSING_MAX);
         let is_complete = recipe.is_complete();
@@ -245,9 +263,22 @@ impl EnvironmentDetection {
                 }),
                 general,
                 commit,
+                docker_need,
+                is_private,
             }),
             registries: Some(registries),
         }
+    }
+
+    fn is_private(&self) -> Option<bool> {
+        let repository = self
+            .provider
+            .as_ref()?
+            .github_repository(&self.project_folder)?;
+        self.facts_source.as_ref()?.repository_is_private(
+            &termloop_providers::GitHubRepository::from_slug(&repository)?,
+            PRIVACY_TIMEOUT,
+        )
     }
 
     fn engine(&self) -> Result<Engine<'_>, MissingReason> {
@@ -536,6 +567,8 @@ impl CoreRuntime {
                 .filter(|project| project.measured.is_some())
                 .map(|project| project.need(false)),
             chosen_limits: self.store.shared_run_limits().copied(),
+            facts_source: pool.facts_source.clone(),
+            has_docker: self.gives_docker_to_jobs(&project_id),
             project_folder,
             project_id,
         })

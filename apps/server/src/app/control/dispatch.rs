@@ -1985,6 +1985,9 @@ async fn dispatch_inner(
             "project.runEnvironmentRetry" => {
                 super::super::environment_setup::retry(request.params, state).await
             }
+            "project.agentDockerSet" => {
+                super::super::environment_setup::set_docker(request.params, state).await
+            }
             "project.runCacheWarm" => {
                 super::super::playbook_run_command::warm_cache(request.params, state).await
             }

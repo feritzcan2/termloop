@@ -245,6 +245,18 @@ pub(super) async fn cancel(params: Value, state: &AppState) -> Result<Value, Cor
     Ok(answer(cancelled.err()))
 }
 
+/// `project.agentDockerSet`. The image is downloaded meanwhile; a job that
+/// starts before it is there goes on without a Docker and is told so.
+pub(super) async fn set_docker(params: Value, state: &AppState) -> Result<Value, CoreError> {
+    let (answer, runtime) = state.core.lock().await.set_agent_docker(&params)?;
+    if let Some(runtime) = runtime {
+        tokio::task::spawn_blocking(move || runtime.ensure_docker_image());
+    }
+    state.environment_setup_wake.notify_one();
+    invalidate(state, vec![ProjectionTopic::Project]).await;
+    Ok(answer)
+}
+
 /// What a Project's own commands printed is for admins only.
 pub(super) fn without_output(environment: &mut Value) {
     if let Some(set_up) = environment.get_mut("setUp").and_then(Value::as_object_mut) {

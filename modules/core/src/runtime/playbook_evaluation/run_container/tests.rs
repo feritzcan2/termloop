@@ -126,10 +126,10 @@ impl RunContainer {
 }
 
 /// A state directory and a checkout, removed with the value.
-struct Folders(PathBuf);
+pub(super) struct Folders(pub(super) PathBuf);
 
 impl Folders {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let root = std::env::temp_dir().join(format!(
             "termloop-run-container-{}",
             termloop_platform::generate_opaque_id()
@@ -138,7 +138,7 @@ impl Folders {
         Self(root)
     }
 
-    fn source(&self) -> PathBuf {
+    pub(super) fn source(&self) -> PathBuf {
         self.0.join("source")
     }
 }
@@ -149,7 +149,7 @@ impl Drop for Folders {
     }
 }
 
-fn environment() -> ProjectRunEnvironment {
+pub(super) fn environment() -> ProjectRunEnvironment {
     ProjectRunEnvironment {
         enabled: true,
         image: "node:22".into(),
@@ -158,7 +158,10 @@ fn environment() -> ProjectRunEnvironment {
     }
 }
 
-fn request(folders: &Folders, environment: ProjectRunEnvironment) -> RunContainerRequest {
+pub(super) fn request(
+    folders: &Folders,
+    environment: ProjectRunEnvironment,
+) -> RunContainerRequest {
     RunContainerRequest {
         run_id: "check-1".into(),
         environment,
@@ -166,10 +169,11 @@ fn request(folders: &Folders, environment: ProjectRunEnvironment) -> RunContaine
         git: None,
         cache: RunCacheMount::None,
         makes_image: false,
+        docker: OwnDocker::Off,
     }
 }
 
-fn runtime(folders: &Folders, cli: Arc<FakeCli>) -> Arc<ContainerRuntime> {
+pub(super) fn runtime(folders: &Folders, cli: Arc<FakeCli>) -> Arc<ContainerRuntime> {
     Arc::new(ContainerRuntime::with_cli(
         ContainerProgram::Docker,
         &folders.0,
@@ -179,14 +183,15 @@ fn runtime(folders: &Folders, cli: Arc<FakeCli>) -> Arc<ContainerRuntime> {
 
 /// This machine's own engine. Whatever it creates is named for a test and
 /// carries this state directory's own server label.
-fn real_runtime(folders: &Folders) -> Arc<ContainerRuntime> {
-    let mut runtime = ContainerRuntime::new(ContainerProgram::Docker, &folders.0);
+pub(super) fn real_runtime(folders: &Folders) -> Arc<ContainerRuntime> {
+    let mut runtime = ContainerRuntime::new(ContainerProgram::Docker, &folders.0)
+        .with_warnings(|why| println!("warned: {why}"));
     runtime.name_prefix = "termloop-test-";
     Arc::new(runtime)
 }
 
 /// An image that is there already, as nothing here pulls one.
-fn real_image() -> String {
+pub(super) fn real_image() -> String {
     std::env::var("TERMLOOP_TEST_RUN_IMAGE").unwrap_or_else(|_| "alpine".into())
 }
 
@@ -211,6 +216,7 @@ fn the_container_is_created_with_exactly_these_arguments() {
     let source = PathBuf::from("/state/pool/slot 1");
     let request = RunContainerRequest {
         makes_image: false,
+        docker: OwnDocker::Off,
         run_id: "check-1".into(),
         environment: ProjectRunEnvironment {
             memory_mb: 4_096,
@@ -670,6 +676,8 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
     // A minute and a bit before the end only that bit is left; after it the
     // agent is told to report.
     let ending = |left: Duration| RunContainer {
+        asked_docker: OwnDocker::Off,
+        docker: None,
         commands_max: RUN_COMMANDS_MAX,
         installs_programs: false,
         run_id: "check-1".into(),
@@ -866,6 +874,7 @@ fn a_real_engine_isolates_a_run() {
     let prepared = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            docker: OwnDocker::Off,
             run_id: "termloop-test-run".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -971,6 +980,7 @@ fn a_real_engine_isolates_a_run() {
     let left_behind = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            docker: OwnDocker::Off,
             run_id: "termloop-test-orphan".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,
@@ -1008,6 +1018,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
     let prepared = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            docker: OwnDocker::Off,
             run_id: "termloop-test-changes".into(),
             environment: ProjectRunEnvironment {
                 enabled: true,

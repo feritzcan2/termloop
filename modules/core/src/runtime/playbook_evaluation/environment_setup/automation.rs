@@ -16,6 +16,7 @@ use termloop_domain::{
 };
 
 use super::super::run_container::PreparedRun;
+use super::docker;
 use super::recipe::{Missing, MissingReason};
 use super::set_up::{Ended, EnvironmentSetupPlan, Tries};
 use super::{DetectedEnvironment, EnvironmentDetection, Survey};
@@ -42,6 +43,12 @@ pub(crate) struct AutomaticSetups {
     /// Only a Teams server prepares environments by itself.
     is_on: bool,
     looks: BTreeMap<String, NextLook>,
+}
+
+impl AutomaticSetups {
+    pub(super) fn is_on(&self) -> bool {
+        self.is_on
+    }
 }
 
 struct NextLook {
@@ -361,6 +368,13 @@ impl CoreRuntime {
         };
         let now = termloop_platform::current_epoch_ms();
         let mut automation = self.automation_of(project_id);
+        let had = automation.docker.clone();
+        automation
+            .docker
+            .saw(survey.docker_need.take(), survey.is_private);
+        if automation.docker != had {
+            self.keep_automation(automation.clone())?;
+        }
         let is_new = automation.fingerprint.as_ref() != Some(&survey.fingerprint);
         let saved = self.saved_run_environment(project_id);
         let is_gone = survey.lost_image || saved.is_none_or(|saved| !saved.enabled);
@@ -378,7 +392,9 @@ impl CoreRuntime {
                 .attempts
                 .iter()
                 .any(|attempt| attempt.failure == Failure::AgentUnavailable);
-        if is_new || is_older_failure || (is_gone && automation.settled) {
+        // It is ready, but was made without the Docker its tests may need.
+        let is_for_docker = automation.settled && docker::is_worth_a_setup(&automation, has_agent);
+        if is_new || is_older_failure || is_for_docker || (is_gone && automation.settled) {
             begin_anew(&mut automation, &survey, &detected.missing);
         } else if gets_an_agent {
             automation
@@ -458,7 +474,10 @@ impl CoreRuntime {
                 known: automation
                     .agent_setup
                     .clone()
-                    .filter(|_| source == Source::Agent),
+                    .filter(|_| source == Source::Agent)
+                    // What was found out without a Docker does not say
+                    // whether one is needed. An agent looks again.
+                    .filter(|_| !(has_agent && docker::may_ask_for_one(&automation.docker))),
             };
             // Before it begins: a server that stops in it knows that it did.
             let mut begun = automation.clone();

@@ -36,6 +36,7 @@ impl CoreRuntime {
             commands_max: BUILDER_COMMANDS_MAX,
             command_minutes: BUILDER_COMMAND_SECONDS / 60,
             total_minutes: u32::try_from(AGENT_TIME.as_secs() / 60).unwrap_or(u32::MAX),
+            docker: self.docker_rule_of(project_id),
             attempts: attempts
                 .into_iter()
                 .map(|attempt| EnvironmentSetupAttempt {

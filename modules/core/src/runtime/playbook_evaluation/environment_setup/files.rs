@@ -18,7 +18,7 @@ const FOLDERS_MAX: usize = 3;
 const SOURCE_FILE_MAX_BYTES: usize = 1_024 * 1_024;
 const NAME_MAX_BYTES: usize = 90;
 
-const WANTED: [&str; 45] = [
+const WANTED: [&str; 50] = [
     "package.json",
     ".nvmrc",
     ".node-version",
@@ -64,6 +64,12 @@ const WANTED: [&str; 45] = [
     "rebar.config",
     "Project.toml",
     "shard.yml",
+    // Only to see whether tests need Docker.
+    "Directory.Packages.props",
+    "libs.versions.toml",
+    "requirements-dev.txt",
+    "requirements-test.txt",
+    "Dockerfile",
 ];
 /// Never a part of the Project that has to be built.
 const NOT_ENTERED: [&str; 12] = [
@@ -84,6 +90,7 @@ const NOT_ENTERED: [&str; 12] = [
 pub(crate) fn wants(name: &str) -> bool {
     WANTED.contains(&name)
         || super::registries::wants(name)
+        || super::docker_need::is_compose_file(name)
         || (is_dotnet_file(name) && plain(name))
 }
 
