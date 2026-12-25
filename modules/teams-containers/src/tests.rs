@@ -5,6 +5,7 @@ pub(super) use crate::test_support::{FakeCli, exited};
 use termloop_domain::RunNetwork;
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
+mod balance;
 mod cache;
 mod cache_layer;
 mod disk;
@@ -614,6 +615,7 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
         parts: container.parts.clone(),
         disk: None,
         environment: container.environment.clone(),
+        allowed_mb: Mutex::new(container.environment.memory_mb),
         reads_cache: false,
         ends_at_epoch_ms: 0,
         ends_at: Instant::now() + left,

@@ -81,8 +81,9 @@ fn a_command_is_expected_to_need_what_it_used_before() {
             .unwrap()
             .expected_mb
     };
-    // Nothing is known.
-    assert_eq!(expected("make"), 2_048);
+    // Nothing is known of it, whatever its Project needs.
+    assert_eq!(expected("make"), START_MB);
+    assert_eq!(gate.expected_of_project(&acme), 2_048);
     for peak in [1_000, 2_000] {
         gate.learn_run(&run_record(&acme, peak, false));
     }
@@ -91,9 +92,11 @@ fn a_command_is_expected_to_need_what_it_used_before() {
         ..run_record(&acme, 4_000, true)
     };
     gate.learn_run(&set_up);
-    assert_eq!((expected("make"), gate.measured(&acme)), (2_048, None));
+    assert_eq!(gate.expected_of_project(&acme), 2_048);
+    assert_eq!(gate.measured(&acme), None);
     gate.learn_run(&run_record(&acme, 1_500, false));
-    assert_eq!(expected("make"), 2_600);
+    assert_eq!(gate.expected_of_project(&acme), 2_600);
+    assert_eq!(expected("make"), START_MB);
     assert_eq!(gate.measured(&acme), Some((2_000, 3)));
 
     // The same command, in this Project only.
@@ -102,10 +105,9 @@ fn a_command_is_expected_to_need_what_it_used_before() {
     uses(&gate, &[("a", 200)]);
     assert_eq!(pass.end(false).peak_mb, Some(300));
     assert_eq!(expected("make lint"), 390);
-    assert_eq!(expected("make"), 2_600);
     let shop = limited("shop", 4_096);
     let elsewhere = try_now(&gate, wanted(&shop, "a", "make lint")).unwrap();
-    assert_eq!(elsewhere.expected_mb, 2_048);
+    assert_eq!(elsewhere.expected_mb, START_MB);
     drop(elsewhere);
     // Never more than the run may use.
     let pass = try_now(&gate, wanted(&acme, "a", "make all")).unwrap();
@@ -143,7 +145,7 @@ fn a_killed_command_raises_what_is_expected() {
         .end(true);
     assert_eq!(expected("quick"), 4_096);
     gate.learn_run(&run_record(&acme, 1_000, true));
-    assert_eq!(expected("another"), 4_096);
+    assert_eq!(gate.expected_of_project(&acme), 4_096);
     assert_eq!(gate.measured(&acme), None);
 }
 
@@ -159,7 +161,7 @@ fn light_runs_say_nothing_about_a_new_command() {
             .unwrap()
             .expected_mb
     };
-    assert_eq!(expected("make"), 2_048);
+    assert_eq!(expected("make"), START_MB);
     assert_eq!(expected("cat a b | head"), EXPECTED_MIN_MB);
 
     // One that was killed by what others used, and ends when it is alone.
@@ -206,7 +208,7 @@ fn what_an_earlier_server_kept_counts() {
             .expected_mb
     };
     assert_eq!(expected("make"), 1_300);
-    assert_eq!((expected("make test"), expected("")), (2_048, 2_048));
+    assert_eq!((expected("make test"), expected("")), (START_MB, START_MB));
 }
 
 #[test]
@@ -253,13 +255,14 @@ fn a_command_starts_only_beside_what_leaves_it_room() {
 #[test]
 fn one_that_fits_passes_another_only_for_a_while() {
     let gate = gate(4_096);
-    let state = |waited_for: Duration| {
+    let state = |waited_for: Duration, in_use: u32| {
         let mut state = gate.state();
         state.running.insert(
             "a".into(),
             Running {
                 expected_mb: 2_048,
                 seen_mb: None,
+                now_mb: in_use,
                 is_alone: false,
                 had_company: false,
             },
@@ -275,14 +278,16 @@ fn one_that_fits_passes_another_only_for_a_while() {
             .into();
         state
     };
-    let now = state(Duration::ZERO);
+    let now = state(Duration::ZERO, 1_000);
     assert!(!now.may_start(1) && now.may_start(2));
     drop(now);
-    let later = state(MAY_BE_PASSED_FOR);
+    let later = state(MAY_BE_PASSED_FOR, 3_500);
     assert!(!later.may_start(1) && !later.may_start(2));
     drop(later);
+    // From then on only what is really in use keeps it waiting.
+    assert!(state(MAY_BE_PASSED_FOR, 3_456).may_start(1));
     // Nothing runs any more: the first one, and only then the next.
-    let mut free = state(MAY_BE_PASSED_FOR);
+    let mut free = state(MAY_BE_PASSED_FOR, 3_500);
     free.running.clear();
     assert!(free.may_start(1) && !free.may_start(2));
 }
@@ -343,14 +348,11 @@ fn one_in_line_starts_when_there_is_room_and_leaves_with_its_run() {
 }
 
 #[test]
-fn an_unknown_command_is_guessed_by_its_project_and_never_by_the_limit() {
+fn a_new_project_is_guessed_and_never_by_the_limit() {
     let expected = |engine_mb: u32, guess: Option<u32>, limit_mb: u32| {
         let gate = gate(engine_mb);
         gate.note_guess("acme", guess);
-        let acme = limited("acme", limit_mb);
-        let pass = try_now(&gate, wanted(&acme, "a", "make")).unwrap();
-        assert_eq!(pass.expected_mb, gate.expected_of_project(&acme));
-        pass.expected_mb
+        gate.expected_of_project(&limited("acme", limit_mb))
     };
     // Whatever the limit is, half of the guess.
     assert_eq!(expected(16_384, Some(4_096), 15_616), 2_048);
@@ -360,16 +362,26 @@ fn an_unknown_command_is_guessed_by_its_project_and_never_by_the_limit() {
     // What a large one needs still leaves room for two others.
     assert_eq!(expected(7_936, Some(12_288), 7_168), 1_984);
     assert_eq!(expected(7_936, Some(12_288), 1_000), 1_000);
+}
 
-    // Three run beside each other on a common engine with all of it as their
-    // limit; before, with a limit of three quarters, two did.
+#[test]
+fn an_unknown_command_waits_only_while_the_memory_is_in_use() {
     let gate = gate(7_936);
+    // Its runs take nearly all there is.
     gate.note_guess("acme", Some(8_192));
     let acme = limited("acme", 7_168);
-    let run = |container| try_now(&gate, wanted(&acme, container, "make"));
-    let running = [run("a"), run("b"), run("c")];
-    assert!(running.iter().all(Result::is_ok));
-    assert_eq!(run("d").err(), Some(NoRoom::Busy));
+    let run = |container, command| try_now(&gate, wanted(&acme, container, command));
+    let _tests = run("a", "make test").unwrap();
+    uses(&gate, &[("a", 2_500), ("a-docker", 1_100)]);
+    let build = run("b", "make").unwrap();
+    uses(&gate, &[("a", 2_500), ("a-docker", 1_100), ("b", 3_400)]);
+    assert_eq!(run("c", "make").err(), Some(NoRoom::Busy));
+    // What only looks still gets through.
+    assert!(run("c", "env | sort").is_ok());
+    // It took much, but no longer does.
+    uses(&gate, &[("a", 2_500), ("a-docker", 1_100), ("b", 300)]);
+    assert!(run("c", "make").is_ok());
+    drop(build);
 }
 
 #[test]
@@ -378,16 +390,17 @@ fn a_killed_command_has_the_memory_to_itself_until_it_ends() {
     let acme = limited("acme", 15_616);
     let run = |container, command| try_now(&gate, wanted(&acme, container, command));
     let first = run("a", "make").unwrap();
-    let beside = run("b", "ls").unwrap();
+    let beside = run("b", "make lint").unwrap();
     uses(&gate, &[("a", 1_000)]);
     let seen = first.end(true);
     assert_eq!(seen.peak_mb, Some(1_000));
     assert!(!seen.was_alone && !seen.was_kept_alone);
-    // Something light runs, which is something.
     assert_eq!(run("a", "make").err(), Some(NoRoom::Busy));
     beside.end(false);
     let again = run("a", "make").unwrap();
-    assert_eq!(run("b", "ls").err(), Some(NoRoom::Busy));
+    assert_eq!(run("b", "make docs").err(), Some(NoRoom::Busy));
+    // What takes next to nothing is no company, and keeps nobody waiting.
+    assert!(run("b", "ls").is_ok());
     let seen = again.end(false);
     assert!(seen.was_alone && seen.was_kept_alone);
     // It ended, so it is a command like any other.
@@ -399,11 +412,12 @@ fn a_killed_command_has_the_memory_to_itself_until_it_ends() {
         alone: true,
         ..wanted(&acme, "a", "make lint")
     };
-    let light = run("b", "ls").unwrap();
+    let other = run("b", "make all").unwrap();
     assert_eq!(try_now(&gate, only).err(), Some(NoRoom::Busy));
-    drop(light);
+    drop(other);
+    let _light = run("b", "ls").unwrap();
     let kept = try_now(&gate, only).unwrap();
-    assert!(run("b", "ls").is_err());
+    assert!(run("c", "make all").is_err());
     drop(kept);
-    assert!(run("b", "ls").is_ok());
+    assert!(run("c", "make all").is_ok());
 }

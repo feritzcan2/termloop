@@ -6,13 +6,11 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::super::balance::{LEAST_MB, WORTH_MB};
 use super::super::{ContainerAnswer, INSPECT_TIMEOUT, RunContainer, lock};
 use super::Beside;
 
 const SHARED_EVERY: Duration = Duration::from_secs(2);
-/// A smaller change is not worth a call.
-const WORTH_MB: u32 = 64;
-const LEAST_MB: u32 = 256;
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// What the container uses, without file cache that can be taken back, and
@@ -34,6 +32,9 @@ pub(super) enum Lean {
 }
 
 pub(super) struct Share {
+    /// Of both together. What it is may have changed while the Docker
+    /// started, so the first look always sets it.
+    pub(super) total_mb: u32,
     pub(super) docker_mb: u32,
     pub(super) lean: Lean,
 }
@@ -41,6 +42,7 @@ pub(super) struct Share {
 impl Share {
     pub(super) fn new(docker_mb: u32) -> Self {
         Self {
+            total_mb: 0,
             docker_mb,
             lean: Lean::None,
         }
@@ -48,8 +50,8 @@ impl Share {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Memory {
-    pub(super) used_mb: u32,
+pub(in super::super) struct Memory {
+    pub(in super::super) used_mb: u32,
     pub(super) kills: u64,
 }
 
@@ -77,7 +79,7 @@ pub(super) fn docker_share(total_mb: u32, job_mb: u32, docker_mb: u32, lean: Lea
 }
 
 impl RunContainer {
-    pub(super) fn memory_of(&self, container: &str) -> Option<Memory> {
+    pub(in super::super) fn memory_of(&self, container: &str) -> Option<Memory> {
         self.runtime
             .call(
                 &["exec", "--", container, "sh", "-c", MEMORY],
@@ -87,7 +89,7 @@ impl RunContainer {
             .and_then(|answer| memory_in(&answer.stdout))
     }
 
-    pub(super) fn limit_memory(&self, container: &str, mb: u32) -> bool {
+    pub(in super::super) fn limit_memory(&self, container: &str, mb: u32) -> bool {
         let limit = format!("{mb}m");
         let update = ["update", "--memory", &limit, "--memory-swap", &limit, "--"];
         self.runtime
@@ -118,43 +120,46 @@ impl RunContainer {
             .map(|_| ())
     }
 
-    pub(super) fn share_memory_once(&self, beside: &Beside) {
+    /// False when the engine did not do it.
+    pub(in super::super) fn share_memory_once(&self, beside: &Beside) -> bool {
+        let _one_at_a_time = lock(&beside.sharing);
         let Some(docker) = self.look_at_docker(beside) else {
-            return;
+            return false;
         };
         let Some(job) = self.memory_of(&self.name) else {
-            return;
+            return false;
         };
-        let total_mb = self.environment.memory_mb;
-        let Some((had_mb, lean)) = lock(&beside.state)
+        let total_mb = self.allowed_mb();
+        let Some((had_total_mb, had_mb, lean)) = lock(&beside.state)
             .share
             .as_ref()
-            .map(|share| (share.docker_mb, share.lean))
+            .map(|share| (share.total_mb, share.docker_mb, share.lean))
         else {
-            return;
+            return false;
         };
         let docker_mb = docker_share(total_mb, job.used_mb, docker, lean);
-        if docker_mb.abs_diff(had_mb) < WORTH_MB {
-            return;
+        if total_mb == had_total_mb && docker_mb.abs_diff(had_mb) < WORTH_MB {
+            return true;
         }
-        let parts = [
-            (self.name.as_str(), total_mb - docker_mb),
-            (beside.name.as_str(), docker_mb),
+        let job_mb = total_mb - docker_mb;
+        let mut parts = [
+            (
+                self.name.as_str(),
+                job_mb,
+                had_total_mb.saturating_sub(had_mb),
+            ),
+            (beside.name.as_str(), docker_mb, had_mb),
         ];
         // First the one that gives, so that both are never more than all.
-        let [first, second] = if docker_mb > had_mb {
-            parts
-        } else {
-            [parts[1], parts[0]]
-        };
-        if !self.limit_memory(first.0, first.1) {
-            return;
-        }
-        if self.limit_memory(second.0, second.1)
-            && let Some(share) = &mut lock(&beside.state).share
-        {
+        parts.sort_by_key(|(_, mb, had)| mb > had);
+        let done = parts
+            .iter()
+            .all(|(name, mb, _)| self.limit_memory(name, *mb));
+        if done && let Some(share) = &mut lock(&beside.state).share {
+            share.total_mb = total_mb;
             share.docker_mb = docker_mb;
         }
+        done
     }
 
     /// A command of the job was killed for memory: it wants more of it.

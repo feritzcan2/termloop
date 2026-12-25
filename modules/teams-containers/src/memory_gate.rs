@@ -2,9 +2,12 @@
 //! most of the time, so a run holds nothing but what its container uses at
 //! rest; its commands are what needs memory.
 //!
-//! A command is expected to need what it, or its Project, was seen to use
-//! before. What does not fit waits in line, and one that fits may pass it for
-//! a while. Nothing here is ever held under the core lock.
+//! It rather starts one too many than lets an agent wait for nothing: a
+//! command counts with what it was itself seen to use before, one that nobody
+//! knows with little, and one that runs with what it uses now. When that goes
+//! wrong the engine kills one, which then runs again with nothing beside it.
+//! What does not fit waits in line, and after a while only for memory that is
+//! really in use. Nothing here is ever held under the core lock.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
@@ -21,7 +24,8 @@ pub mod light;
 
 /// Kept free for the engine itself.
 pub const ENGINE_RESERVE_MB: u32 = 512;
-/// How long later commands may pass one that does not fit.
+/// How long later commands may pass one that does not fit, and how long that
+/// one waits for more than memory in use.
 const MAY_BE_PASSED_FOR: Duration = Duration::from_secs(2 * 60);
 /// How often one in line looks whether its run is over.
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
@@ -31,6 +35,9 @@ const MEASURED_RUNS_RECENT: usize = 10;
 const MEASURED_COMMANDS_RECENT: usize = 5;
 const KNOWN_COMMANDS_MAX: usize = 2_000;
 const EXPECTED_MIN_MB: u32 = 128;
+/// What a command nobody measured has to find free. Agents hardly ever send
+/// the same one twice, and most stay far below what their Project may need.
+const START_MB: u32 = 512;
 /// What a command of a Project may need that nobody looked at yet.
 const UNKNOWN_MB: u32 = 2_048;
 /// One that was over before anybody looked is a light one.
@@ -50,10 +57,17 @@ type Peaks<K> = HashMap<K, VecDeque<Peak>>;
 struct Running {
     expected_mb: u32,
     seen_mb: Option<u32>,
+    now_mb: u32,
     /// Nothing may start beside it.
     is_alone: bool,
     /// Something ran beside it at any time.
     had_company: bool,
+}
+
+impl Running {
+    fn is_light(&self) -> bool {
+        !self.is_alone && self.expected_mb.max(self.seen_mb.unwrap_or(0)) <= EXPECTED_MIN_MB
+    }
 }
 
 struct Waiting {
@@ -208,28 +222,34 @@ impl State {
         match self.commands.get(&wanted.key()) {
             Some(peaks) => with_margin(peaks, limit_mb),
             None if light::only_reads(wanted.command) => EXPECTED_MIN_MB.min(limit_mb),
-            // Runs that did little so far say nothing about a new command.
-            None => self
-                .expected_of_project(environment)
-                .max(self.unknown(environment)),
+            None => START_MB.min(limit_mb),
         }
     }
 
-    /// Whether `needs_mb` fits beside the running commands and what every
-    /// other container uses at rest. Alone it always does: a small engine
-    /// would otherwise never run anything.
-    fn fits(&self, needs_mb: u32, container: &str) -> bool {
+    /// Whether what `waiting` needs fits beside the running commands and what
+    /// every other container uses at rest. Alone it always does: a small
+    /// engine would otherwise never run anything.
+    fn fits(&self, waiting: &Waiting) -> bool {
         let Some(machine) = self.machine.filter(|_| !self.running.is_empty()) else {
             return true;
         };
-        let running = self
-            .running
-            .values()
-            .map(|running| running.expected_mb.max(running.seen_mb.unwrap_or(0)));
+        let only_in_use = waiting.since.elapsed() >= MAY_BE_PASSED_FOR;
+        let needs_mb = if only_in_use {
+            EXPECTED_MIN_MB
+        } else {
+            waiting.needs_mb
+        };
+        let running = self.running.values().map(|running| {
+            if only_in_use {
+                running.now_mb
+            } else {
+                running.expected_mb.max(running.now_mb)
+            }
+        });
         let resting = self
             .used
             .iter()
-            .filter(|(name, _)| *name != container && !self.running.contains_key(*name))
+            .filter(|(name, _)| *name != &waiting.container && !self.running.contains_key(*name))
             .map(|(_, mb)| *mb);
         let taken = running
             .chain(resting)
@@ -241,16 +261,23 @@ impl State {
 
     fn fits_now(&self, waiting: &Waiting) -> bool {
         if waiting.wants_all {
-            return self.running.is_empty();
+            return self.running.values().all(Running::is_light);
         }
         let is_shared = self.running.values().all(|running| !running.is_alone);
-        is_shared && self.fits(waiting.needs_mb, &waiting.container)
+        (is_shared || waiting.needs_mb <= EXPECTED_MIN_MB) && self.fits(waiting)
     }
 
     fn may_start(&self, ticket: u64) -> bool {
+        // What takes next to nothing keeps nobody waiting by going first.
+        let is_light = self.waiting.iter().any(|waiting| {
+            waiting.ticket == ticket && !waiting.wants_all && waiting.needs_mb <= EXPECTED_MIN_MB
+        });
         for waiting in &self.waiting {
             if waiting.ticket == ticket {
                 return self.fits_now(waiting);
+            }
+            if is_light {
+                continue;
             }
             // With nothing running the first in line starts right now.
             if self.running.is_empty() || waiting.since.elapsed() >= MAY_BE_PASSED_FOR {
@@ -321,11 +348,14 @@ impl MemoryGate {
             let running = Running {
                 expected_mb,
                 seen_mb: None,
+                now_mb: state.used.get(wanted.container).copied().unwrap_or(0),
                 is_alone,
-                had_company: !state.running.is_empty(),
+                had_company: !state.running.values().all(Running::is_light),
             };
-            for others in state.running.values_mut() {
-                others.had_company = true;
+            if !running.is_light() {
+                for others in state.running.values_mut() {
+                    others.had_company = true;
+                }
             }
             state.running.insert(wanted.container.to_owned(), running);
         }
@@ -348,6 +378,7 @@ impl MemoryGate {
         let mut state = self.state();
         for (container, running) in &mut state.running {
             if let Some(now) = used.get(container) {
+                running.now_mb = *now;
                 running.seen_mb = Some(running.seen_mb.unwrap_or(0).max(*now));
             }
         }
@@ -363,6 +394,26 @@ impl MemoryGate {
         state.machine = machine.or(state.machine);
         drop(state);
         self.changed.notify_all();
+    }
+
+    /// What containers that are none of these used at the last look.
+    pub(super) fn used_by_others(&self, jobs: &[&str]) -> u64 {
+        let state = self.state();
+        let others = state
+            .used
+            .iter()
+            .filter(|(name, _)| !jobs.contains(&name.as_str()));
+        others.map(|(_, mb)| u64::from(*mb)).sum()
+    }
+
+    /// How much of what is free it should get beside others: most for what
+    /// must have the memory to itself, little while its agent thinks.
+    pub(super) fn weight_of(&self, container: &str) -> u32 {
+        match self.state().running.get(container) {
+            Some(running) if running.is_alone => 64,
+            Some(_) => 4,
+            None => 1,
+        }
     }
 
     pub(super) fn machine(&self) -> Option<EngineMachine> {
@@ -432,6 +483,12 @@ pub(super) struct Pass<'a> {
 }
 
 impl Pass<'_> {
+    pub(super) fn is_light(&self) -> bool {
+        let state = self.gate.state();
+        let running = state.running.get(self.wanted.container);
+        running.is_some_and(Running::is_light)
+    }
+
     /// The command is over: learns from it, and says what was seen of it.
     pub(super) fn end(self, was_killed: bool) -> Seen {
         let mut state = self.gate.state();

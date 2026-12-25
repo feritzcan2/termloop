@@ -172,6 +172,7 @@ impl ContainerRuntime {
             measures: self.measures.clone(),
             journals: self.journals.clone(),
             gate: self.gate.clone(),
+            jobs: self.jobs.clone(),
             layer_support: self.layer_support.clone(),
             limits,
             registries: Mutex::default(),

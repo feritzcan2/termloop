@@ -21,6 +21,7 @@ use termloop_platform::{
 };
 
 mod arguments;
+mod balance;
 pub mod cache;
 mod cache_layer;
 pub mod changed_files;
@@ -87,6 +88,8 @@ const INSPECT_TIMEOUT: Duration = Duration::from_secs(10);
 const CREATE_TIMEOUT: Duration = Duration::from_secs(60);
 const COPY_TIMEOUT: Duration = Duration::from_secs(3 * 60);
 const KILL_TIMEOUT: Duration = Duration::from_secs(15);
+/// How often an engine that does not answer in time is asked the same.
+const PATIENT_ATTEMPTS: usize = 6;
 /// Bounds the program's own answers: identifiers and error text.
 const ANSWER_MAX_BYTES: usize = 64 * 1_024;
 
@@ -350,6 +353,7 @@ pub struct ContainerRuntime {
     measures: Arc<Measures>,
     pub journals: RunJournals,
     gate: Arc<MemoryGate>,
+    jobs: Arc<balance::Jobs>,
     layer_support: SharedLayerSupport,
     /// Those of a setup, which can be called off as a whole.
     limits: SetupLimits,
@@ -393,6 +397,7 @@ impl ContainerRuntime {
             measures: Arc::default(),
             journals: RunJournals::default(),
             gate: Arc::default(),
+            jobs: Arc::default(),
             layer_support: Arc::default(),
             limits: SetupLimits::default(),
             registries: Mutex::default(),
@@ -552,6 +557,7 @@ impl ContainerRuntime {
             asked_docker,
             docker,
             environment: request.environment.clone(),
+            allowed_mb: Mutex::new(request.environment.memory_mb),
             reads_cache: request.cache.is_for_reading(),
             commands_max: if request.makes_image {
                 BUILDER_COMMANDS_MAX
@@ -570,7 +576,7 @@ impl ContainerRuntime {
                 _ => RunContainerFailure::CopyFailed,
             });
         }
-        if container.watch_disk().is_err() {
+        if container.watch_disk().is_err() || self.balance_with(&container).is_err() {
             container.remove();
             return Err(RunContainerFailure::CreateFailed);
         }
@@ -772,6 +778,8 @@ struct RunState {
     closed: bool,
     /// Why it is closed, when it was for its disk use.
     over_disk_budget: bool,
+    /// Since when the engine is too slow to say what it holds.
+    unmeasured_since: Option<Instant>,
     /// The engine holds it still while it becomes an image, so nothing in it
     /// answers. No command runs there any more.
     becomes_an_image: bool,
@@ -816,6 +824,8 @@ pub struct RunContainer {
     asked_docker: OwnDocker,
     docker: Option<Beside>,
     environment: ProjectRunEnvironment,
+    /// Less than its environment's while others run, see [`balance`].
+    allowed_mb: Mutex<u32>,
     /// Its commands can be root there, see `run_command`.
     installs_programs: bool,
     reads_cache: bool,
@@ -1073,6 +1083,10 @@ impl RunContainer {
         .collect::<Vec<_>>();
         let text = bounded_excerpt(command, COMMAND_TEXT_MAX_BYTES);
         let (pass, waited) = self.wait_for_memory(&text, bounds.gives_up, alone)?;
+        // It had little while nothing ran here, and must not start with that.
+        if self.allowed_mb() < self.environment.memory_mb && !pass.is_light() {
+            self.runtime.balance_once();
+        }
         let began = (termloop_platform::current_epoch_ms(), Instant::now());
         let Some(answer) =
             self.runtime
@@ -1186,8 +1200,7 @@ impl RunContainer {
         };
         let killed = users.iter().all(|user| {
             let command = ["--", &self.name, "sh", "-c", KILL_ALL];
-            self.runtime
-                .call(&[&["exec"], *user, &command].concat(), KILL_TIMEOUT)
+            self.patient_call(&[&["exec"], *user, &command].concat(), KILL_TIMEOUT)
                 .is_some_and(|answer| answer.success())
         });
         if !killed {
@@ -1195,20 +1208,30 @@ impl RunContainer {
         }
     }
 
+    /// Asks again while no answer comes in time. An engine short of memory can
+    /// stand still for a while, which says nothing about this run.
+    fn patient_call(&self, arguments: &[&str], timeout: Duration) -> Option<ContainerAnswer> {
+        let mut answer = None;
+        for _ in 0..PATIENT_ATTEMPTS {
+            answer = self.runtime.call(arguments, timeout);
+            if answer.as_ref().is_none_or(|answer| answer.code.is_some()) {
+                break;
+            }
+        }
+        answer
+    }
+
     fn is_running(&self) -> bool {
-        self.runtime
-            .call(
-                &[
-                    "inspect",
-                    "--type",
-                    "container",
-                    "--format",
-                    "{{.State.Running}}",
-                    "--",
-                    &self.name,
-                ],
-                INSPECT_TIMEOUT,
-            )
+        let ask = [
+            "inspect",
+            "--type",
+            "container",
+            "--format",
+            "{{.State.Running}}",
+            "--",
+            &self.name,
+        ];
+        self.patient_call(&ask, INSPECT_TIMEOUT)
             .is_some_and(|answer| answer.success() && answer.stdout.starts_with(b"true"))
     }
 

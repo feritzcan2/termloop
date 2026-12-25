@@ -391,6 +391,35 @@ fn a_run_that_cannot_be_measured_is_not_trusted() {
 }
 
 #[test]
+fn an_engine_that_stands_still_for_a_while_ends_no_run() {
+    let folders = Folders::new();
+    let late = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let cli = FakeCli::new({
+        let late = late.clone();
+        move |call| match call[0].as_str() {
+            _ if is_measure(call) && late.load(std::sync::atomic::Ordering::SeqCst) => {
+                timed_out("")
+            }
+            _ if is_measure(call) => exited(0, "1 /a\n1 /b\n"),
+            "inspect" => exited(0, "true\n"),
+            _ => exited(0, ""),
+        }
+    });
+    let container = started(&folders, on_disk(), cli);
+    let run = || container.run_command("true", None, CommandUser::Own);
+    late.store(true, std::sync::atomic::Ordering::SeqCst);
+    run().unwrap();
+    late.store(false, std::sync::atomic::Ordering::SeqCst);
+    run().unwrap();
+    assert_eq!(lock(&container.state).unmeasured_since, None);
+    // No run may use the disk unseen for as long as it likes.
+    late.store(true, std::sync::atomic::Ordering::SeqCst);
+    let long_ago = std::time::Instant::now().checked_sub(Duration::from_secs(600));
+    lock(&container.state).unmeasured_since = long_ago;
+    assert_eq!(run(), Err(RunCommandRefusal::DiskLimit));
+}
+
+#[test]
 fn a_commit_or_a_setup_over_the_budget_starts_no_run() {
     let folders = Folders::new();
     let cli = holding(1_024 * 1_024);

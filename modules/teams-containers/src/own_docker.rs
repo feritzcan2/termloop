@@ -277,11 +277,13 @@ fn names_in(printed: &[u8]) -> Vec<String> {
 
 /// The one of a run that has a place for it.
 pub(super) struct Beside {
-    name: String,
+    pub(super) name: String,
     server_id: String,
     user: String,
     request: RunContainerRequest,
     state: std::sync::Mutex<BesideState>,
+    /// Held while the limits of the two change.
+    sharing: std::sync::Mutex<()>,
 }
 
 #[derive(Default)]
@@ -353,6 +355,7 @@ impl ContainerRuntime {
             },
             request: request.clone(),
             state: std::sync::Mutex::default(),
+            sharing: std::sync::Mutex::default(),
         })
     }
 }
@@ -373,13 +376,13 @@ impl RunContainer {
         if started.is_none() {
             lock(&beside.state).has_failed = true;
             self.runtime.remove(&beside.name);
-            self.limit_memory(&self.name, self.environment.memory_mb);
+            self.limit_memory(&self.name, self.allowed_mb());
         }
         started.is_some()
     }
 
     fn try_start_docker(self: &Arc<Self>, beside: &Beside) -> Option<()> {
-        let total_mb = self.environment.memory_mb;
+        let total_mb = self.allowed_mb();
         let used_mb = self.memory_of(&self.name).map_or(0, |now| now.used_mb);
         let docker_mb = shares::docker_share(total_mb, used_mb, 0, Lean::None);
         if !self.limit_memory(&self.name, total_mb - docker_mb) {
@@ -537,7 +540,7 @@ impl RunContainer {
                 state.share.take()?;
                 state.news = Some(news);
                 drop(state);
-                self.limit_memory(&self.name, self.environment.memory_mb);
+                self.limit_memory(&self.name, self.allowed_mb());
                 news
             }
         };

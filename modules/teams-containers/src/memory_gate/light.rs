@@ -2,10 +2,14 @@
 //! the same way.
 
 const LIGHT: &[&str] = &[
-    "[", "basename", "cat", "cd", "cut", "diff", "dirname", "echo", "false", "file", "find",
-    "grep", "head", "ls", "nl", "printf", "pwd", "rg", "sed", "stat", "tail", "test", "tr", "true",
-    "uniq", "wc", "which",
+    "[", "basename", "cat", "cd", "cmp", "column", "comm", "cut", "date", "df", "diff", "dirname",
+    "du", "echo", "egrep", "false", "fgrep", "file", "find", "free", "grep", "head", "hostname",
+    "id", "jq", "locale", "ls", "mkdir", "nl", "nproc", "printenv", "printf", "ps", "pwd",
+    "readlink", "realpath", "rg", "sed", "sleep", "sort", "stat", "tac", "tail", "test", "touch",
+    "tr", "tree", "true", "type", "uname", "uniq", "wc", "which", "whoami",
 ];
+/// Prints the environment, or starts what is named after it.
+const ENVIRONMENT: &str = "env";
 /// Words of the shell that stand before a command.
 const BEFORE: &[&str] = &["!", "do", "elif", "else", "if", "then", "until", "while"];
 /// Words that stand where a command would, and are none.
@@ -34,6 +38,9 @@ pub fn only_runs_these(command: &str, others: &[&str]) -> bool {
                 return true;
             }
             found = true;
+            if program == ENVIRONMENT {
+                return words.next().is_none();
+            }
             (LIGHT.contains(&program) || others.contains(&program))
                 && !words.any(|word| STARTS_OTHERS.contains(&word))
         });
@@ -51,6 +58,8 @@ mod tests {
             "for f in $(find src -name '*.js'); do echo \"== $f\"; head -60 $f; done",
             "if [ -f a ]; then cat a; else echo no; fi",
             "cd src && grep -rn main .",
+            "env | cut -d= -f1 | sort | tr '\\n' ' '; which docker; ls -a $HOME 2>&1 | head",
+            "uname -m; free -m; ps aux | grep dotnet",
         ] {
             assert!(only_reads(light), "{light}");
         }
@@ -61,6 +70,7 @@ mod tests {
             "ls && npm test",
             "find . -name '*.c' -exec cc {} +",
             "CI=1 ls",
+            "env CI=1 make",
             "cat list | xargs cc",
             "node -e \"a;b\"",
             "echo $(make)",
