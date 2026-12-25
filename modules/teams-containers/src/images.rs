@@ -266,13 +266,8 @@ impl ContainerRuntime {
         }
         // Its disk is a file that grows on the computer's own, which can be
         // the fuller one.
-        let outside = super::desktop_settings::desktop_disk_folder()
-            .and_then(|folder: PathBuf| termloop_platform::free_disk_bytes(&folder))
-            .map(|bytes| bytes >> 20);
-        match (inside, outside) {
-            (Some(inside), Some(outside)) => Some(inside.min(outside)),
-            _ => None,
-        }
+        let outside = super::desktop_settings::free_desktop_disk_mb();
+        inside.map(|inside| outside.map_or(inside, |outside| inside.min(outside)))
     }
 
     /// Asks from a container that can do nothing else. It takes an image that

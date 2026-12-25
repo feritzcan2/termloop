@@ -3,12 +3,18 @@
 //! logged, kept, or shown.
 
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 const MAX_BYTES: usize = 1024 * 1024;
 const MEMORY: &str = "MemoryMiB";
 const VERSION: &str = "SettingsVersion";
+/// macOS asks a person before it lets a program read another one's files, and
+/// the read waits for as long as nobody answers.
+const PERMISSION_WAIT: Duration = Duration::from_secs(5);
 
 /// A file that is as expected.
 pub struct Settings {
@@ -17,9 +23,33 @@ pub struct Settings {
     pub memory_mb: Option<u32>,
 }
 
-/// Where Docker Desktop on this computer keeps the disk of its machine.
-pub(super) fn desktop_disk_folder() -> Option<std::path::PathBuf> {
-    disk_folder(&termloop_platform::docker_desktop_settings_file()?)
+/// Free where Docker Desktop on this computer keeps the disk of its machine.
+/// `None` also while the computer waits for a person to allow the look.
+pub(super) fn free_desktop_disk_mb() -> Option<u64> {
+    static LOOKS: AtomicBool = AtomicBool::new(false);
+    within(PERMISSION_WAIT, &LOOKS, || {
+        let folder = disk_folder(&termloop_platform::docker_desktop_settings_file()?)?;
+        termloop_platform::free_disk_bytes(&folder).map(|bytes| bytes >> 20)
+    })
+}
+
+/// What `look` finds, if it does in time. One that is late goes on by itself,
+/// and until it ends no other one begins.
+fn within<T: Send + 'static>(
+    limit: Duration,
+    looks: &'static AtomicBool,
+    look: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
+    if looks.swap(true, Ordering::AcqRel) {
+        return None;
+    }
+    let (found, finds) = mpsc::channel();
+    std::thread::spawn(move || {
+        let answer = look();
+        looks.store(false, Ordering::Release);
+        let _ = found.send(answer);
+    });
+    finds.recv_timeout(limit).ok().flatten()
 }
 
 /// Where Docker Desktop keeps the disk of its machine: the folder its settings
@@ -110,6 +140,24 @@ fn with_memory(text: &str, memory_mb: Option<u32>) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_look_nobody_allows_holds_nothing_up() {
+        static LOOKS: AtomicBool = AtomicBool::new(false);
+        let soon = Duration::from_millis(50);
+        let long = Duration::from_secs(10);
+        assert_eq!(within(long, &LOOKS, || Some(1)), Some(1));
+        let (allow, allowed) = mpsc::channel::<()>();
+        let waits = move || allowed.recv().ok().map(|()| 2);
+        assert_eq!(within(soon, &LOOKS, waits), None);
+        // The first one still waits, so this one does not begin.
+        assert_eq!(within(long, &LOOKS, || Some(3)), None);
+        allow.send(()).unwrap();
+        while LOOKS.load(Ordering::Acquire) {
+            std::thread::yield_now();
+        }
+        assert_eq!(within(long, &LOOKS, || Some(4)), Some(4));
+    }
 
     #[test]
     fn only_the_one_value_changes() {
