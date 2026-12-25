@@ -398,8 +398,32 @@ impl EnvironmentSetupPlan {
         }
     }
 
-    /// The image, the cache, and the trial of one environment.
+    /// The image, the cache, and the trial of one environment. Once more from
+    /// the start when a command was killed for memory it would have now: what
+    /// it left half done is gone with its container and cache.
     fn make(
+        &self,
+        containers: &Arc<ContainerRuntime>,
+        workspace: &EvaluationWorkspace,
+        trying: &Trying<'_>,
+        reached: &impl Fn(EnvironmentSetupStep),
+        leftover: &mut Option<Arc<RunContainer>>,
+    ) -> Result<Made, Ended> {
+        let run_id = &self.request.run_id;
+        containers.take_to_try_alone(run_id);
+        let made = self.make_once(containers, workspace, trying, reached, leftover);
+        // Also one that was made: its build may be what was killed.
+        if leftover.is_some() || !containers.take_to_try_alone(run_id) {
+            return made;
+        }
+        self.goes_on()?;
+        if trying.environment.has_cache() {
+            containers.remove_cache_volume(&self.volume);
+        }
+        self.make_once(containers, workspace, trying, reached, leftover)
+    }
+
+    fn make_once(
         &self,
         containers: &Arc<ContainerRuntime>,
         workspace: &EvaluationWorkspace,

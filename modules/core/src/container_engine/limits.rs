@@ -1,6 +1,7 @@
 //! What one job may use: one setting for the whole server. Until an admin
-//! chooses, it follows from what the engine has. What was chosen is never
-//! applied beyond what one job may have on the engine as it is now.
+//! chooses, it is all the engine has: a job stops only when it does not fit
+//! there, and the memory gate keeps jobs from crowding each other. What was
+//! chosen is never applied beyond what one job may have on the engine as it is now.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -10,13 +11,10 @@ use termloop_domain::{
 };
 
 use crate::runtime::playbook_evaluation::run_container::images::EngineMachine;
+use crate::runtime::playbook_evaluation::run_container::memory_gate::ENGINE_RESERVE_MB;
+use crate::runtime::playbook_evaluation::run_container::proxy::PROXY_MEMORY_MB;
 use crate::{CoreError, CoreRuntime, store_error};
 
-/// Kept for everything else on the engine, beside a quarter of it.
-const OTHERS_MEMORY_MB: u32 = 2_048;
-/// What the most demanding language usually wants. A larger engine gives a
-/// quarter of itself.
-const USUAL_MEMORY_MB: u32 = 8_192;
 const USUAL_CPUS: u32 = 4;
 /// Compiled programs leave gigabytes of parts behind.
 const DISK_MB: u32 = 40_960;
@@ -25,7 +23,8 @@ const TOTAL_SECONDS: u32 = 3_600;
 
 /// The most memory and CPUs one job may have.
 pub(crate) fn most_for_one_job(machine: EngineMachine) -> (u32, u32) {
-    let kept = OTHERS_MEMORY_MB.max(machine.memory_mb / 4);
+    // The engine's own part, and that of the job's proxy.
+    let kept = ENGINE_RESERVE_MB + PROXY_MEMORY_MB;
     (
         machine
             .memory_mb
@@ -38,10 +37,7 @@ pub(crate) fn most_for_one_job(machine: EngineMachine) -> (u32, u32) {
 pub(crate) fn default_limits(machine: Option<EngineMachine>) -> SharedRunLimits {
     let (memory_mb, cpus) = machine.map_or((RUN_MEMORY_DEFAULT_MB, RUN_CPUS_DEFAULT), |machine| {
         let (memory_mb, cpus) = most_for_one_job(machine);
-        (
-            memory_mb.min(USUAL_MEMORY_MB.max(machine.memory_mb / 4)),
-            cpus.min(USUAL_CPUS),
-        )
+        (memory_mb, cpus.min(USUAL_CPUS))
     });
     SharedRunLimits {
         memory_mb,
@@ -160,16 +156,18 @@ mod tests {
     }
 
     #[test]
-    fn the_default_follows_the_engine_and_never_takes_all_of_it() {
+    fn the_default_is_all_the_engine_has_beside_its_own_part() {
         let of = |memory_mb, cpus| {
             let limits = default_limits(Some(machine(memory_mb, cpus)));
             assert_eq!(limits.problem(), None);
             (limits.memory_mb, limits.cpus)
         };
-        assert_eq!(of(7_936, 8), (5_888, 4));
-        assert_eq!(of(16_384, 12), (8_192, 4));
-        assert_eq!(of(65_536, 32), (16_384, 4));
-        assert_eq!(of(2_000, 1), (256, 1));
+        assert_eq!(of(7_936, 8), (7_168, 4));
+        assert_eq!(of(16_384, 12), (15_616, 4));
+        assert_eq!(of(65_536, 32), (64_768, 4));
+        assert_eq!(of(131_072, 32), (65_536, 4));
+        assert_eq!(of(2_000, 1), (1_232, 1));
+        assert_eq!(of(900, 1), (256, 1));
         let unknown = default_limits(None);
         assert_eq!((unknown.memory_mb, unknown.cpus), (4_096, 2));
         assert_eq!(unknown.problem(), None);
@@ -187,7 +185,7 @@ mod tests {
         assert_eq!(on(None), chosen);
         assert_eq!(on(Some(machine(32_768, 12))), chosen);
         let small = on(Some(machine(8_192, 4)));
-        assert_eq!((small.memory_mb, small.cpus), (6_144, 3));
+        assert_eq!((small.memory_mb, small.cpus), (7_424, 3));
         assert_eq!(small.jobs_at_once, 2);
     }
 }

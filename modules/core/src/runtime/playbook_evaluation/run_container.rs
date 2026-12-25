@@ -26,6 +26,7 @@ mod desktop;
 mod disk;
 pub(crate) mod image_build;
 pub(crate) mod images;
+mod killed;
 pub(crate) mod measures;
 pub(crate) mod memory_gate;
 pub mod proxy;
@@ -50,6 +51,7 @@ use cache::{COPY_CACHE, RunCacheMount};
 use cache_layer::{CHANGES_FOLDER, CacheLayer, NotCreated, SharedLayerSupport};
 use disk::DiskBudget;
 use images::SetupLimits;
+use killed::{Bounds, EXECUTE, Kill, Tried, note_of};
 use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
 use memory_gate::{MemoryGate, NoRoom, Pass, Patience, Wanted};
 use removal::RunParts;
@@ -86,9 +88,6 @@ pub(crate) const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
 /// Copies the commit. `.git` only points at a folder on the server. A login
 /// shell resets `PATH` in many images, so the image's own is put back.
 const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git && printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
-/// Both output streams in the order they were written. What the container
-/// program itself says then stands alone on its standard error.
-const EXECUTE: &str = r#"exec sh -lc "$1" 2>&1"#;
 /// Every process but the first one and this shell.
 const KILL_ALL: &str = "kill -9 -1 || true";
 
@@ -721,6 +720,10 @@ struct RunState {
     waiting_since: Option<Instant>,
     /// The engine was asked whether anything in it was killed for memory.
     asked_if_killed: bool,
+    /// It said so while a command had just failed.
+    knows_of_kill: bool,
+    /// Killed for memory and not run to their end since.
+    killed: std::collections::HashSet<String>,
 }
 
 impl RunState {
@@ -862,7 +865,7 @@ impl RunContainer {
                 let ran = (!stopped && left >= Duration::from_secs(1) && !self.is_closed())
                     .then(|| {
                         let timeout = left.min(self.command_timeout());
-                        self.execute(command, timeout, output_max_bytes, false).ok()
+                        self.execute(command, timeout, output_max_bytes).ok()
                     })
                     .flatten();
                 let (outcome, output) = match ran {
@@ -919,7 +922,12 @@ impl RunContainer {
                 .min(self.command_timeout())
                 .min(left)
         };
-        let ran = self.execute_as(user, command, timeout, RUN_OUTPUT_MAX_BYTES, true);
+        let bounds = Bounds {
+            timeout,
+            output_max_bytes: RUN_OUTPUT_MAX_BYTES,
+            gives_up: true,
+        };
+        let ran = self.execute_as(user, command, bounds);
         let mut state = lock(&self.state);
         state.busy = false;
         if matches!(ran, Err(RunCommandRefusal::EngineBusy)) {
@@ -942,40 +950,21 @@ impl RunContainer {
             .saturating_sub(RUN_REPORT_RESERVE)
     }
 
-    /// Runs a command once the engine has memory for it. The exit code, or
-    /// `None` once the time was up and the command killed. Waiting takes none
-    /// of that time; one that may give up is refused when it takes too long.
-    fn execute(
-        &self,
-        command: &str,
-        timeout: Duration,
-        output_max_bytes: usize,
-        gives_up: bool,
-    ) -> Result<(Option<i32>, String, u64), RunCommandRefusal> {
-        self.execute_as(
-            CommandUser::Own,
-            command,
-            timeout,
-            output_max_bytes,
-            gives_up,
-        )
-    }
-
-    fn execute_as(
+    /// Runs a command as it comes, once.
+    fn execute_once(
         &self,
         user: CommandUser,
         command: &str,
-        timeout: Duration,
-        output_max_bytes: usize,
-        gives_up: bool,
-    ) -> Result<(Option<i32>, String, u64), RunCommandRefusal> {
-        let user: &[&str] = match user {
+        bounds: Bounds,
+        alone: bool,
+    ) -> Result<Tried, RunCommandRefusal> {
+        let runs_as: &[&str] = match user {
             CommandUser::Own => &[],
             CommandUser::Root => &["--user", "0:0"],
         };
         let arguments = [
             &["exec"],
-            user,
+            runs_as,
             &[
                 "--workdir",
                 "/workspace",
@@ -985,6 +974,7 @@ impl RunContainer {
                 "-c",
                 EXECUTE,
                 "termloop",
+                note_of(user),
                 command,
             ],
         ]
@@ -993,21 +983,30 @@ impl RunContainer {
         .map(str::to_owned)
         .collect::<Vec<_>>();
         let text = bounded_excerpt(command, COMMAND_TEXT_MAX_BYTES);
-        let (pass, waited) = self.wait_for_memory(&text, gives_up)?;
+        let (pass, waited) = self.wait_for_memory(&text, bounds.gives_up, alone)?;
         let began = (termloop_platform::current_epoch_ms(), Instant::now());
-        let Some(answer) = self.runtime.cli.call(&arguments, timeout, output_max_bytes) else {
+        let Some(answer) =
+            self.runtime
+                .cli
+                .call(&arguments, bounds.timeout, bounds.output_max_bytes)
+        else {
             self.close_and_remove();
             return Err(self.refusal());
         };
         let (output, left_out) =
-            bounded_output(&answer.stdout, &answer.stdout_tail, output_max_bytes);
+            bounded_output(&answer.stdout, &answer.stdout_tail, bounds.output_max_bytes);
         let failed = answer.code.is_some_and(|code| code != 0);
-        let was_killed = failed && self.was_killed_just_now();
+        let was_killed = failed && self.was_killed_just_now(user);
+        let expected_mb = pass.expected_mb;
+        let seen = pass.end(was_killed);
+        if was_killed || answer.code == Some(0) {
+            self.note_kill(&text, was_killed);
+        }
         let memory = CommandMemory {
             waited,
-            expected_mb: pass.expected_mb,
+            expected_mb,
             was_killed,
-            peak_mb: pass.end(was_killed),
+            peak_mb: seen.peak_mb,
         };
         self.note_command((command, &text), began, answer.code, &output, memory);
         match answer.code {
@@ -1025,18 +1024,29 @@ impl RunContainer {
         } else if self.is_over_disk_budget() {
             return Err(self.refusal());
         }
-        Ok((answer.code, output, left_out))
+        Ok(Tried {
+            exit_code: answer.code,
+            output,
+            left_out,
+            kill: was_killed.then_some(Kill {
+                was_alone: seen.was_alone,
+                was_kept_alone: seen.was_kept_alone,
+                seen_mb: seen.peak_mb,
+            }),
+        })
     }
 
     fn wait_for_memory<'a>(
         &'a self,
         command: &'a str,
         gives_up: bool,
+        alone: bool,
     ) -> Result<(Pass<'a>, Duration), RunCommandRefusal> {
         let wanted = Wanted {
             environment: &self.environment,
             container: &self.name,
             command,
+            alone,
         };
         let left = RUN_WAITS_MAX.saturating_sub(self.waited());
         let patience = Patience {

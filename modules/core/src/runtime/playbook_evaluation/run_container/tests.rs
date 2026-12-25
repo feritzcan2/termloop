@@ -8,6 +8,7 @@ mod cache;
 mod cache_layer;
 mod disk;
 mod internet;
+mod killed;
 mod measures;
 mod proxy;
 mod registry_relay;
@@ -252,6 +253,7 @@ fn the_container_is_created_with_exactly_these_arguments() {
         "4096m",
         "--cpus",
         "2",
+        "--oom-score-adj=500",
         "--read-only",
         "--tmpfs",
         "/workspace:rw,exec,nosuid,nodev,size=2048m,mode=1777",
@@ -467,6 +469,7 @@ fn a_run_starts_with_its_copy_and_its_setup_results() {
             "-c",
             EXECUTE,
             "termloop",
+            "/tmp/.termloop-own",
             "npm ci"
         ]
     );
