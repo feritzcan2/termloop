@@ -48,6 +48,10 @@ impl CoreRuntime {
         }
     }
 
+    pub(in crate::runtime::playbook_evaluation) fn engine_is_restarting(&self) -> bool {
+        self.playbook_evaluation.workspaces.engine.is_restarting
+    }
+
     pub fn containers_at_work(&self) -> usize {
         let leases = &self.playbook_evaluation.workspaces.leases;
         leases.values().filter(|lease| lease.run.is_some()).count()

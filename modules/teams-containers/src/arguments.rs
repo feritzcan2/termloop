@@ -8,6 +8,8 @@ use termloop_domain::{RunNetwork, RunWorkspaceStorage};
 
 use super::cache::{CACHE_FOLDER, RunCacheMount};
 use super::cache_layer::{CHANGES_FOLDER, PREPARE_LAYER};
+use super::kept_tree::PREPARE_TREE_LAYER;
+use super::packages::SEED_FOLDER;
 use super::proxy::{NO_PROXY, PROXY_URL, network_name};
 use super::public_only::{WayOut, holder_name};
 use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
@@ -68,22 +70,30 @@ pub(super) fn run_volumes(
 ) -> Vec<(String, &'static str)> {
     match request.environment.effective_workspace_storage() {
         RunWorkspaceStorage::Memory => vec![],
-        RunWorkspaceStorage::Disk => vec![
-            (format!("{name}-workspace"), "/workspace"),
-            (format!("{name}-home"), HOME),
-        ],
+        RunWorkspaceStorage::Disk => {
+            let workspace = (format!("{name}-workspace"), "/workspace");
+            let home = (format!("{name}-home"), HOME);
+            match request.tree.filled() {
+                Some(_) => vec![home],
+                None => vec![workspace, home],
+            }
+        }
     }
 }
 
 /// The volumes a run may write, which are readied for its user before it
-/// starts and measured while it lasts. A warm-up's cache outlives it.
+/// starts and measured while it lasts. A warm-up's cache outlives it, and so
+/// does a tree that is built.
 pub(super) fn writable_volumes(
     name: &str,
     request: &RunContainerRequest,
 ) -> Vec<(String, &'static str)> {
     let mut volumes = run_volumes(name, request);
-    if let RunCacheMount::Fill(volume) = &request.cache {
-        volumes.push((volume.clone(), CACHE_FOLDER));
+    if let Some(volume) = request.cache.filled() {
+        volumes.push((volume.to_owned(), CACHE_FOLDER));
+    }
+    if let Some(volume) = request.tree.filled() {
+        volumes.push((volume.to_owned(), "/workspace"));
     }
     volumes
 }
@@ -108,7 +118,7 @@ pub(super) fn labels(server_id: &str, request: &RunContainerRequest) -> [String;
 /// What every container that holds a run's image is denied and limited to.
 fn confinement(request: &RunContainerRequest) -> Vec<String> {
     let memory = format!("{}m", request.environment.memory_mb);
-    vec![
+    let mut arguments = vec![
         "--cap-drop=ALL".into(),
         "--security-opt=no-new-privileges".into(),
         "--pids-limit".into(),
@@ -123,7 +133,14 @@ fn confinement(request: &RunContainerRequest) -> Vec<String> {
         // else that people have there.
         "--oom-score-adj=500".into(),
         "--read-only".into(),
-    ]
+    ];
+    if request.is_background() {
+        // Runs go before it: it is the first to be killed, and gets little of
+        // a processor that somebody else wants.
+        arguments.retain(|argument| argument != "--oom-score-adj=500");
+        arguments.extend(["--oom-score-adj=1000".into(), "--cpu-shares=64".into()]);
+    }
+    arguments
 }
 
 /// The same for a container in which programs are installed: its own files can
@@ -158,6 +175,7 @@ pub(super) fn prepare_arguments(
     name: &str,
     request: &RunContainerRequest,
     volumes: &[(String, &'static str)],
+    on_tree: bool,
 ) -> Vec<String> {
     let mut arguments = ["run", "--rm", "--pull=never", "--name", &prepare_name(name)]
         .map(str::to_owned)
@@ -168,7 +186,14 @@ pub(super) fn prepare_arguments(
     for (volume, folder) in volumes {
         arguments.extend(["--volume".into(), format!("{volume}:{folder}:rw,nocopy")]);
     }
-    let has_layer = volumes.iter().any(|(_, folder)| *folder == CHANGES_FOLDER);
+    let mut script = if volumes.iter().any(|(_, folder)| *folder == CHANGES_FOLDER) {
+        PREPARE_LAYER.to_owned()
+    } else {
+        PREPARE.to_owned()
+    };
+    if on_tree {
+        script.push_str(PREPARE_TREE_LAYER);
+    }
     arguments.extend(
         [
             "--no-healthcheck",
@@ -177,7 +202,7 @@ pub(super) fn prepare_arguments(
             "--",
             &request.environment.image,
             "-c",
-            if has_layer { PREPARE_LAYER } else { PREPARE },
+            &script,
             "termloop",
         ]
         .map(str::to_owned),
@@ -267,6 +292,9 @@ pub(super) fn create_arguments(
     }
     match &request.cache {
         RunCacheMount::None | RunCacheMount::Fill(_) => {}
+        RunCacheMount::Refill { from, .. } => {
+            arguments.extend(["--volume".into(), format!("{from}:{SEED_FOLDER}:ro,nocopy")])
+        }
         RunCacheMount::Empty => arguments.extend([
             "--tmpfs".into(),
             format!("{CACHE_FOLDER}:ro,noexec,nosuid,nodev,size=4k,mode=755"),

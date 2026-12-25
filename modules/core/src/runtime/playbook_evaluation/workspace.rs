@@ -17,6 +17,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use termloop_observability::ContainerRunKind;
 
 mod command_record;
 pub(crate) mod engine_places;
@@ -45,6 +46,7 @@ use crate::{CoreError, CoreRuntime};
 use engine_places::EnginePlaces;
 use termloop_teams_containers::cache::RunCacheMount;
 use termloop_teams_containers::journals::RunJournals;
+use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::own_docker::OwnDocker;
 use termloop_teams_containers::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, PreparedRun, RunContainer,
@@ -57,6 +59,8 @@ pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 4;
 /// requests read (`request/turn.rs`): a request keeps its place for good, so
 /// more evaluators may only be given places nobody had.
 const EVALUATION_SLOTS: [usize; EVALUATION_WORKSPACES_PER_PROJECT] = [0, 1, 4, 5];
+/// Of what the server does by itself, which no run ever waits for.
+const BACKGROUND_SLOT: usize = 6;
 /// The wait reason of a step whose Project has no free workspace, or whose
 /// server has no free run container.
 pub(crate) const NO_FREE_WORKSPACE: &str = "evaluationCapacity";
@@ -332,8 +336,8 @@ pub(super) struct Lease {
     pub(super) session_id: Option<String>,
     /// The run environment the step's agent needed when it was leased.
     run: Option<ProjectRunEnvironment>,
-    /// A setup, and no mere warm-up.
-    is_set_up: bool,
+    /// What it is listed as.
+    kind: ContainerRunKind,
     /// How a warm-up or setup ended, with the end of what failed.
     ended_as: Option<(String, Option<String>)>,
     /// The cache volume the run reads or fills, which stays until then.
@@ -355,7 +359,7 @@ impl Lease {
         commit: EvaluationCommit,
         environment: ProjectRunEnvironment,
         cache: String,
-        is_set_up: bool,
+        kind: ContainerRunKind,
     ) -> Self {
         Self {
             project_id,
@@ -364,7 +368,7 @@ impl Lease {
             prepared: None,
             session_id: None,
             run: Some(environment),
-            is_set_up,
+            kind,
             ended_as: None,
             cache: Some(cache),
             container: None,
@@ -405,18 +409,32 @@ pub(crate) struct EvaluationWorkspacePool {
 
 /// Every place a Project's worktrees can have.
 pub(crate) fn workspace_slots() -> impl Iterator<Item = usize> {
-    EVALUATION_SLOTS.into_iter().chain(REQUEST_WORKSPACES)
+    EVALUATION_SLOTS
+        .into_iter()
+        .chain(REQUEST_WORKSPACES)
+        .chain([BACKGROUND_SLOT])
 }
 
 impl EvaluationWorkspacePool {
+    /// The place for what the server does by itself, while nothing else is at
+    /// work.
+    pub(super) fn background_slot(&self) -> Option<usize> {
+        self.leases.is_empty().then_some(BACKGROUND_SLOT)
+    }
+
+    pub(crate) fn is_background_slot(slot: usize) -> bool {
+        slot == BACKGROUND_SLOT
+    }
+
     /// Every place for a container is taken: by runs, setups, and cache
     /// warm-ups of all Projects together, those being removed included. Each
     /// has at most one proxy container beside its own, and before that a short
-    /// one that readies its volumes; both belong to its place.
+    /// one that readies its volumes; both belong to its place. What the server
+    /// does by itself takes none, as it must not keep a run waiting.
     pub(super) fn containers_are_full(&self, jobs_at_once: u32) -> bool {
         self.leases
             .values()
-            .filter(|lease| lease.run.is_some())
+            .filter(|lease| lease.run.is_some() && lease.slot != BACKGROUND_SLOT)
             .count()
             >= jobs_at_once as usize
     }
@@ -460,6 +478,7 @@ pub(super) struct RunContainerPlan {
     pub(super) containers: Arc<ContainerRuntime>,
     pub(super) environment: ProjectRunEnvironment,
     pub(super) cache: RunCacheMount,
+    pub(super) tree: KeptTree,
     /// The Project's jobs get a Docker of their own.
     pub(super) has_docker: bool,
 }
@@ -535,6 +554,7 @@ impl EvaluationWorkspacePlan {
                         .noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
                     cache: run.cache,
                     makes_image: false,
+                    tree: run.tree,
                     docker,
                 })
             })
@@ -666,6 +686,7 @@ impl CoreRuntime {
                     containers,
                     environment,
                     cache: self.run_cache_mount(&capability.project_id),
+                    tree: self.kept_tree(&capability.project_id),
                     has_docker: self.gives_docker_to_jobs(&capability.project_id),
                 })
             }
@@ -722,7 +743,7 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: run.as_ref().map(|run| run.environment.clone()),
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: run
                     .as_ref()

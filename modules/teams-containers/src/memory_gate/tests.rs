@@ -37,6 +37,7 @@ fn wanted<'a>(
         container,
         command,
         alone: false,
+        is_background: false,
     }
 }
 
@@ -260,6 +261,7 @@ fn one_that_fits_passes_another_only_for_a_while() {
         state.running.insert(
             "a".into(),
             Running {
+                is_background: false,
                 expected_mb: 2_048,
                 seen_mb: None,
                 now_mb: in_use,
@@ -269,6 +271,7 @@ fn one_that_fits_passes_another_only_for_a_while() {
         );
         state.waiting = [(1, "big", 3_000), (2, "small", 200)]
             .map(|(ticket, container, needs_mb)| Waiting {
+                is_background: false,
                 wants_all: false,
                 ticket,
                 container: container.into(),
@@ -420,4 +423,37 @@ fn a_killed_command_has_the_memory_to_itself_until_it_ends() {
     assert!(run("c", "make all").is_err());
     drop(kept);
     assert!(run("c", "make all").is_ok());
+}
+
+#[test]
+fn background_work_waits_for_all_and_keeps_nobody_waiting() {
+    let gate = gate(8_192);
+    let environment = limited("acme", 7_168);
+    let background = Wanted {
+        is_background: true,
+        ..wanted(&environment, "background", "make tree")
+    };
+    let run = try_now(&gate, wanted(&environment, "run", "make")).unwrap();
+    assert!(try_now(&gate, background).is_err());
+    run.end(false);
+
+    let build = try_now(&gate, background).unwrap();
+    uses(&gate, &[("background", 7_000)]);
+    // Neither one that needs much nor one that wants all waits for it.
+    makes_with_2_gb(&gate);
+    let make = try_now(&gate, wanted(&environment, "run", "make")).unwrap();
+    make.end(false);
+    let alone = Wanted {
+        alone: true,
+        ..wanted(&environment, "run", "make")
+    };
+    try_now(&gate, alone).unwrap().end(false);
+    // Killed as it gave way, it still never takes all for itself.
+    build.end(true);
+    let again = try_now(&gate, background).unwrap();
+    assert!(!again.end(false).was_kept_alone);
+    // Nor does that make a run's own command wait for the others.
+    try_now(&gate, background).unwrap().end(true);
+    let make = try_now(&gate, wanted(&environment, "run", "make tree")).unwrap();
+    assert!(!make.end(false).was_kept_alone);
 }

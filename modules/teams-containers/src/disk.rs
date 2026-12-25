@@ -7,7 +7,8 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use super::cache_layer::{CHANGED_FILES, MEASURE_LAYERED};
+use super::cache_layer::{CHANGED_FILES, MEASURE_LAYERED, MEASURE_ON_TREE};
+use super::kept_tree;
 use super::own_docker::docker_name;
 use super::{ContainerAnswer, RunCommandRefusal, RunContainer, lock};
 
@@ -52,21 +53,31 @@ pub(super) struct DiskBudget {
 }
 
 impl DiskBudget {
-    /// With a layer over the shared cache, what the run changed in it counts
-    /// and the cache itself does not.
+    /// With a layer over the shared cache or a kept tree, what the run changed
+    /// in it counts and what lies below does not.
     pub(super) fn new(
         mut folders: Vec<&'static str>,
         layered: bool,
+        on_tree: bool,
         root_is_writable: bool,
         limit_mb: u32,
     ) -> Option<Self> {
         if layered {
             folders.push(CHANGED_FILES);
         }
+        if on_tree {
+            for folder in folders.iter_mut().filter(|folder| **folder == "/workspace") {
+                *folder = kept_tree::CHANGED_FILES;
+            }
+        }
         (root_is_writable || !folders.is_empty()).then(|| Self {
             folders,
             limit_kb: u64::from(limit_mb) * 1_024,
-            script: if layered { MEASURE_LAYERED } else { MEASURE },
+            script: match (on_tree, layered) {
+                (true, _) => MEASURE_ON_TREE,
+                (false, true) => MEASURE_LAYERED,
+                (false, false) => MEASURE,
+            },
         })
     }
 }

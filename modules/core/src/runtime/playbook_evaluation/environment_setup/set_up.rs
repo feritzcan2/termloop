@@ -12,6 +12,7 @@ use termloop_domain::{
     ProvedCommands, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunEnvironmentSource,
     RunNetwork,
 };
+use termloop_observability::ContainerRunKind;
 use termloop_platform::Cancellation;
 
 use super::agent::{AGENT_TIME, Judged, Next, SetupAgent, Workbench, environment_of, plan_of};
@@ -28,20 +29,21 @@ use crate::runtime::playbook_evaluation::workspace::{
 use crate::{CoreError, CoreRuntime, store_error};
 use termloop_teams_containers::cache::RunCacheMount;
 use termloop_teams_containers::image_build::ImagePlan;
-use termloop_teams_containers::images::ImageFailure;
+use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::own_docker::OwnDocker;
-use termloop_teams_containers::run_output::{condensed, without_secrets};
-use termloop_teams_containers::trial::{Probe, Seen, TrialFailure, Tried};
+use termloop_teams_containers::trial::{Probe, Seen, TrialFailure};
 use termloop_teams_containers::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
 };
 
+mod ended;
 mod with_docker;
+
+pub(super) use ended::{Ended, kept};
+use ended::{build_of, container_failed, gave_up, image_failed};
 
 const TOTAL_TIME: Duration = Duration::from_secs(60 * 60);
 pub(crate) const BUILDER_COMMAND_SECONDS: u32 = 30 * 60;
-/// Of what a failed command printed, for people.
-const KEPT_OUTPUT_MAX_BYTES: usize = 4 * 1_024;
 
 const PROPOSAL_CHANGED: &str = "proposalChanged";
 const ALREADY_RUNNING: &str = "alreadyRunning";
@@ -162,19 +164,6 @@ impl Made {
             configuration: configuration::built_by(&build.command).map(str::to_owned),
             foreign_runtimes: self.seen.foreign_runtimes.clone(),
         })
-    }
-}
-
-pub(super) enum Ended {
-    Cancelled,
-    Failed(Failure, Option<String>),
-    /// The packages are behind a password.
-    Registry(RegistryNeed, Option<String>),
-}
-
-impl From<Failure> for Ended {
-    fn from(failure: Failure) -> Self {
-        Self::Failed(failure, None)
     }
 }
 
@@ -495,6 +484,7 @@ impl EnvironmentSetupPlan {
             git: workspace.git.clone(),
             cache: RunCacheMount::None,
             makes_image: true,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
         }
     }
@@ -558,6 +548,7 @@ impl EnvironmentSetupPlan {
             git: workspace.git.clone(),
             cache: RunCacheMount::Fill(trying.volume.to_owned()),
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
         };
         let mut cache = None;
@@ -566,7 +557,7 @@ impl EnvironmentSetupPlan {
             let access = self.registries.access_of(&self.request.project_id);
             containers.reach_registries(access.clone());
             let started = termloop_platform::current_epoch_ms();
-            let warmed = containers.warm_up(&request);
+            let warmed = containers.warm_up(&request, &[]);
             *leftover = warmed.leftover;
             let commands = warmed
                 .commands
@@ -600,6 +591,7 @@ impl EnvironmentSetupPlan {
                     branch: proposal.branch.clone(),
                     commit: workspace.commit.clone(),
                     warmed_at_epoch_ms: finished,
+                    size_mb: warmed.size_mb,
                 }),
                 last_warm_up: RunCacheWarmUp {
                     branch: proposal.branch.clone(),
@@ -609,6 +601,8 @@ impl EnvironmentSetupPlan {
                     outcome: RunCacheWarmUpOutcome::Succeeded,
                     commands,
                 },
+                packages: None,
+                builds: None,
             });
         }
 
@@ -676,49 +670,6 @@ fn builder_environment(
     }
 }
 
-impl Ended {
-    /// Whether another setup could do better, and not another time.
-    fn is_of_the_project(&self) -> bool {
-        match self {
-            // An agent has no password either.
-            Self::Cancelled | Self::Registry(..) => false,
-            Self::Failed(failure, _) => matches!(
-                failure,
-                Failure::ImageFailed
-                    | Failure::CacheFailed
-                    | Failure::InstallFailed
-                    | Failure::ToolFailed
-                    | Failure::BuildFailed
-                    | Failure::DiskLimit
-            ),
-        }
-    }
-
-    /// The same for the agent whose submission it was.
-    fn told(&self) -> Judged {
-        let (reason, output) = match self {
-            Self::Failed(failure, output) => (
-                match failure {
-                    Failure::ImageFailed => "script failed in a clean container.",
-                    Failure::CacheFailed => "A command of fetchCommands failed.",
-                    Failure::InstallFailed => "A command of setupCommands failed.",
-                    Failure::BuildFailed => {
-                        "checkCommand or testCommand did not end with 0; output starts with the one."
-                    }
-                    Failure::DiskLimit => "It needs more disk space than a run may use.",
-                    _ => "The image lost its usual tools: git does not answer.",
-                },
-                output,
-            ),
-            Self::Cancelled | Self::Registry(..) => ("The setup is over.", &None),
-        };
-        Judged::Refused {
-            reason: reason.into(),
-            output: output.clone(),
-        }
-    }
-}
-
 /// Whether somebody decided about the environment while one was made.
 fn was_changed(
     saved: Option<&ProjectRunEnvironment>,
@@ -730,60 +681,6 @@ fn was_changed(
         (Some(saved), None) => saved.enabled || !saved.image.is_empty(),
         (None, replaces) => replaces.is_some(),
     }
-}
-
-/// Of an agent that ended without one that works, with what its last
-/// submission failed with.
-fn gave_up(last: Option<Ended>) -> Ended {
-    match last {
-        Some(Ended::Failed(_, output)) => Ended::Failed(Failure::AgentGaveUp, output),
-        _ => Failure::AgentGaveUp.into(),
-    }
-}
-
-fn image_failed(failure: ImageFailure, otherwise: Failure) -> Ended {
-    match failure {
-        ImageFailure::RuntimeUnavailable => Failure::ContainerRuntimeUnavailable.into(),
-        ImageFailure::NoSpace => Failure::NoSpace.into(),
-        ImageFailure::TooLarge => Failure::DiskLimit.into(),
-        ImageFailure::Download(output) => Ended::Failed(Failure::DownloadFailed, kept(&output)),
-        ImageFailure::Failed(output) => Ended::Failed(otherwise, kept(&output)),
-    }
-}
-
-fn container_failed(failure: RunContainerFailure) -> Failure {
-    match failure {
-        RunContainerFailure::RuntimeUnavailable => Failure::ContainerRuntimeUnavailable,
-        RunContainerFailure::DiskLimit => Failure::DiskLimit,
-        _ => Failure::ContainerFailed,
-    }
-}
-
-fn build_of(tried: Tried) -> EnvironmentBuild {
-    let outcome = match tried.code {
-        Some(0) => EnvironmentBuildOutcome::Succeeded,
-        Some(_) => EnvironmentBuildOutcome::Failed,
-        None => EnvironmentBuildOutcome::TimedOut,
-    };
-    EnvironmentBuild {
-        command: tried.command,
-        output: (outcome != EnvironmentBuildOutcome::Succeeded)
-            .then(|| kept(&tried.output))
-            .flatten(),
-        outcome,
-    }
-}
-
-const WITHHELD: &str = "The output may hold a secret, so it is not kept.";
-
-/// What tells why it failed in `output`, without the lines that look like they
-/// hold a secret.
-pub(super) fn kept(output: &str) -> Option<String> {
-    let Some(text) = without_secrets(output) else {
-        return Some(WITHHELD.into());
-    };
-    let kept = condensed(&text, KEPT_OUTPUT_MAX_BYTES);
-    (!kept.is_empty()).then_some(kept)
 }
 
 impl CoreRuntime {
@@ -880,7 +777,7 @@ impl CoreRuntime {
                 commit.clone(),
                 proposal.environment.for_warm_up(),
                 volume.clone(),
-                true,
+                ContainerRunKind::SetUp,
             ),
         );
         pool.set_up = Some(RunningSetup {

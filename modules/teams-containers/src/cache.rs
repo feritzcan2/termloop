@@ -5,14 +5,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use termloop_domain::RunPackage;
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
 use crate::run_output::condensed;
 
 use super::arguments::{LABEL_CACHE, LABEL_CACHE_USER, LABEL_SERVER, run_user};
 use super::{
-    COPY_TIMEOUT, ContainerRuntime, INSPECT_TIMEOUT, RUN_OUTPUT_MAX_BYTES, RunContainer,
-    RunContainerFailure, RunContainerRequest,
+    COPY_TIMEOUT, ContainerAnswer, ContainerRuntime, INSPECT_TIMEOUT, RUN_OUTPUT_MAX_BYTES,
+    RunContainer, RunContainerFailure, RunContainerRequest,
 };
 
 pub(super) const CACHE_FOLDER: &str = "/cache";
@@ -20,8 +21,9 @@ pub(super) const CACHE_FOLDER: &str = "/cache";
 pub(super) const COPY_CACHE: &str =
     r#"mkdir "$HOME/cache" && cp -RP /cache/. "$HOME/cache/" && chmod -R u+rwX "$HOME/cache""#;
 /// Makes a filled cache writable for its user once and for all, as some tools
-/// close what they store. Whatever a command left running is stopped first.
-pub(super) const OPEN_CACHE: &str = r#"{ kill -9 -1 || true; } 2>/dev/null; find /cache -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+rwX {} +"#;
+/// close what they store, and says how much it holds. Whatever a command left
+/// running is stopped first.
+pub(super) const OPEN_CACHE: &str = r#"{ kill -9 -1 || true; } 2>/dev/null; find /cache -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+rwX {} + && du -sk /cache"#;
 /// The output of all warm-up commands together, which the dashboard shows.
 const WARM_UP_OUTPUT_MAX_BYTES: usize = 8 * 1_024;
 const _: () = assert!(WARM_UP_OUTPUT_MAX_BYTES <= RUN_OUTPUT_MAX_BYTES);
@@ -38,13 +40,25 @@ pub enum RunCacheMount {
     ReadOnly(String),
     /// This new volume, to be filled.
     Fill(String),
+    /// The same, beginning with what another one holds.
+    Refill { volume: String, from: String },
 }
 
 impl RunCacheMount {
     pub fn volume(&self) -> Option<&str> {
         match self {
             Self::None | Self::Empty => None,
-            Self::ReadOnly(volume) | Self::Fill(volume) => Some(volume),
+            Self::ReadOnly(volume) | Self::Fill(volume) | Self::Refill { volume, .. } => {
+                Some(volume)
+            }
+        }
+    }
+
+    /// The new volume that a container writes.
+    pub(super) fn filled(&self) -> Option<&str> {
+        match self {
+            Self::Fill(volume) | Self::Refill { volume, .. } => Some(volume),
+            Self::None | Self::Empty | Self::ReadOnly(_) => None,
         }
     }
 
@@ -58,6 +72,10 @@ impl RunCacheMount {
 pub struct WarmedCache {
     pub failure: Option<RunContainerFailure>,
     pub commands: Vec<termloop_invocation::PlaybookEvaluatorSetupCommand>,
+    /// Those that were asked for beside the commands and came.
+    pub packages: Vec<RunPackage>,
+    /// As far as the engine says.
+    pub size_mb: Option<u32>,
     /// The container, when it could not be removed. It may still write the
     /// volume, so that is no cache then.
     pub leftover: Option<Arc<RunContainer>>,
@@ -75,14 +93,21 @@ impl ContainerRuntime {
 
     /// Runs the request's commands in a container that may write its cache
     /// volume, and removes it. Blocking. The first command that fails is the
-    /// last one that runs.
-    pub fn warm_up(self: &Arc<Self>, request: &RunContainerRequest) -> WarmedCache {
+    /// last one that runs. `packages` are fetched after them; one that does
+    /// not come is no failure.
+    pub fn warm_up(
+        self: &Arc<Self>,
+        request: &RunContainerRequest,
+        packages: &[RunPackage],
+    ) -> WarmedCache {
         let container = match self.create(request) {
             Ok(container) => container,
             Err(failure) => {
                 return WarmedCache {
                     failure: Some(failure),
                     commands: vec![],
+                    packages: vec![],
+                    size_mb: None,
                     leftover: None,
                 };
             }
@@ -96,9 +121,18 @@ impl ContainerRuntime {
         let succeeded = commands
             .iter()
             .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
+        let packages = if succeeded {
+            container.fetch_packages(packages)
+        } else {
+            vec![]
+        };
         // A run without a copy of its own relies on it, so a cache for which
         // this failed is none.
-        let opened = !succeeded || container.is_closed() || self.open_cache(&container.name);
+        let (opened, size_mb) = if !succeeded || container.is_closed() {
+            (true, None)
+        } else {
+            self.open_cache(&container.name)
+        };
         let over_budget = container.is_over_disk_budget();
         let removed = container.remove();
         WarmedCache {
@@ -108,6 +142,8 @@ impl ContainerRuntime {
                 (false, _) => Some(RunContainerFailure::CreateFailed),
             },
             commands,
+            packages,
+            size_mb,
             leftover: (!removed).then_some(container),
         }
     }
@@ -143,45 +179,61 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
         rootless: bool,
     ) -> Result<(), RunContainerFailure> {
-        let RunCacheMount::Fill(volume) = &request.cache else {
+        let Some(volume) = request.cache.filled() else {
             return Ok(());
         };
-        self.created(&cache_volume_arguments(
+        self.created(&lasting_volume_arguments(
             server_id,
+            LABEL_CACHE,
             volume,
             &request.environment.project_id,
             &run_user(request, rootless),
         ))
     }
 
-    fn open_cache(&self, name: &str) -> bool {
+    /// Whether it worked, and how many megabytes the cache has.
+    pub(super) fn open_cache(&self, name: &str) -> (bool, Option<u32>) {
         self.call(&["exec", "--", name, "sh", "-c", OPEN_CACHE], COPY_TIMEOUT)
-            .is_some_and(|answer| answer.success())
+            .filter(ContainerAnswer::success)
+            .map_or((false, None), |answer| (true, measured_mb(&answer)))
     }
 
     /// The cache volumes of this server, of whatever Project. `None` when the
     /// engine does not say. Blocking.
     pub fn cache_volumes(&self) -> Option<Vec<String>> {
+        self.lasting_volumes(LABEL_CACHE)
+    }
+
+    pub(super) fn lasting_volumes(&self, label: &str) -> Option<Vec<String>> {
         // Before the first container there is no identity, and so no volume.
         if let Ok(None) = termloop_platform::read_bounded_file_if_present(&self.identity_path, 128)
         {
             return Some(vec![]);
         }
         let server_id = self.swept_server_id()?;
-        self.listed(&["volume", "ls", "--quiet"], &server_id, LABEL_CACHE)
+        self.listed(&["volume", "ls", "--quiet"], &server_id, label)
     }
 
-    /// Removes one of [`Self::cache_volumes`]. Blocking. False when it may
+    /// Removes one of [`Self::kept_volumes`]. Blocking. False when it may
     /// still exist, as while a container uses it.
     pub fn remove_cache_volume(&self, volume: &str) -> bool {
         self.is_own_name(volume) && self.remove_volume(volume)
     }
 }
 
-/// Creates an empty volume for a warm-up. It carries no run's label, so what
-/// removes a run's leftovers never takes a cache.
-fn cache_volume_arguments(
+/// What `du -sk` said last.
+pub(super) fn measured_mb(answer: &ContainerAnswer) -> Option<u32> {
+    let said = String::from_utf8_lossy(&answer.stdout);
+    let kb = said.lines().last()?.split_whitespace().next()?;
+    u32::try_from(kb.parse::<u64>().ok()?.div_ceil(1_024)).ok()
+}
+
+/// Creates an empty volume that outlives its container, `label` saying what
+/// it is. It carries no run's label, so what removes a run's leftovers never
+/// takes it.
+pub(super) fn lasting_volume_arguments(
     server_id: &str,
+    label: &str,
     volume: &str,
     project_id: &str,
     user: &str,
@@ -192,7 +244,7 @@ fn cache_volume_arguments(
         "--label".into(),
         format!("{LABEL_SERVER}={server_id}"),
         "--label".into(),
-        format!("{LABEL_CACHE}={project_id}"),
+        format!("{label}={project_id}"),
         "--label".into(),
         format!("{LABEL_CACHE_USER}={user}"),
         "--".into(),

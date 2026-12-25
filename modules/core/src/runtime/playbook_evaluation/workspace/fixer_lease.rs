@@ -3,6 +3,7 @@
 //! commit in a container of its own.
 
 use std::sync::Arc;
+use termloop_observability::ContainerRunKind;
 
 use termloop_domain::{AgentRunKind, AgentWorkRecord, PlaybookRunCommands, ProjectRunEnvironment};
 
@@ -161,7 +162,7 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: None,
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: None,
                 container: None,
@@ -221,7 +222,7 @@ impl CoreRuntime {
                 prepared: None,
                 session_id: None,
                 run: Some(environment.clone()),
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: cache.volume().map(str::to_owned),
                 container: None,
@@ -240,6 +241,7 @@ impl CoreRuntime {
                 containers,
                 environment,
                 cache,
+                tree: self.kept_tree(project_id),
                 has_docker: self.gives_docker_to_jobs(project_id),
             }),
             gives_rules: true,

@@ -190,11 +190,15 @@ pub use playbook_fixer::{
 };
 mod playbook_run_commands;
 pub use playbook_run_commands::PlaybookRunCommands;
+mod kept_build;
 mod run_cache;
+mod run_packages;
+pub use kept_build::{BuiltWith, KeptBuild, KeptBuildOutcome, KeptBuildTry, KeptBuilds};
 pub use run_cache::{
     ProjectRunCache, RUN_CACHE_OUTPUT_MAX_BYTES, RunCacheCommand, RunCacheCommandOutcome,
     RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
 };
+pub use run_packages::{RUN_PACKAGES_MAX, RunPackage, RunPackageKind, RunPackages};
 mod run_environment;
 pub(crate) use run_environment::run_limits_problem;
 pub use run_environment::{

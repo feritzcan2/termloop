@@ -2,6 +2,8 @@
 //! may use its own limit while it runs by itself. Beside others it gets what it
 //! uses plus a part of what is free, so when memory ends, one command of the
 //! job that wanted more is killed, and neither another job nor the engine.
+//! What the server does by itself only borrows what they leave: it has to give
+//! that back, and is killed when it cannot.
 
 use std::sync::{Arc, Mutex, Weak};
 use std::time::Duration;
@@ -75,6 +77,15 @@ fn allowances(available_mb: u32, needs: &[Need]) -> Vec<u32> {
     }
 }
 
+/// What the server's own work may use beside `runs`: what they do not use,
+/// but for a little that each may take before anybody looks again.
+fn left_over(available_mb: u32, runs: &[Need]) -> u32 {
+    runs.iter()
+        .map(|run| run.used_mb.saturating_add(LEAST_MB).min(run.limit_mb))
+        .fold(available_mb, u32::saturating_sub)
+        .max(LEAST_MB)
+}
+
 impl ContainerRuntime {
     /// Counts the job from now on, and looks after all of them until none is
     /// left.
@@ -117,7 +128,9 @@ impl ContainerRuntime {
         let names = jobs.iter().map(|job| job.name.as_str()).collect::<Vec<_>>();
         let taken = self.gate.used_by_others(&names) + u64::from(ENGINE_RESERVE_MB);
         let available_mb = u64::from(machine.memory_mb).saturating_sub(taken);
-        let needs = jobs
+        let available_mb = u32::try_from(available_mb).unwrap_or(u32::MAX);
+        let (background, runs) = jobs.iter().partition::<Vec<_>, _>(|job| job.is_background);
+        let needs = runs
             .iter()
             .map(|job| Need {
                 // One that does not answer keeps what it has.
@@ -126,9 +139,16 @@ impl ContainerRuntime {
                 weight: self.gate.weight_of(&job.name),
             })
             .collect::<Vec<_>>();
-        let allowed = allowances(u32::try_from(available_mb).unwrap_or(u32::MAX), &needs);
-        let mut changes = jobs.iter().zip(allowed).collect::<Vec<_>>();
-        // First those that give, so that together they never get more than
+        let left_mb = left_over(available_mb, &needs);
+        let mut changes = runs
+            .into_iter()
+            .zip(allowances(available_mb, &needs))
+            .chain(background.into_iter().map(|job| {
+                // There is one at a time.
+                (job, left_mb.min(job.environment.memory_mb))
+            }))
+            .collect::<Vec<_>>();
+        // First those that give, so that runs together never get more than
         // there is.
         changes.sort_by_key(|(job, mb)| *mb > job.allowed_mb());
         for (job, mb) in changes {
@@ -194,6 +214,16 @@ mod tests {
         // What a small one may not take is the other's.
         let small = [need(0, 512, 4), need(1_000, 7_000, 4)];
         assert_eq!(allowances(7_400, &small), [512, 6_888]);
+    }
+
+    #[test]
+    fn the_servers_own_work_has_what_runs_leave() {
+        let resting = [need(100, 7_000, 1)];
+        assert_eq!(left_over(7_400, &resting), 7_400 - 100 - LEAST_MB);
+        // As one uses more the other gives it back.
+        assert_eq!(left_over(7_400, &[need(6_000, 7_000, 4)]), 1_144);
+        assert_eq!(left_over(7_400, &[need(7_000, 7_000, 4)]), 400);
+        assert_eq!(left_over(7_400, &[need(7_400, 9_000, 4)]), LEAST_MB);
     }
 
     #[test]

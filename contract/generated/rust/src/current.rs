@@ -275,7 +275,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:c2117cdb407db714a9f3f96419380333170cebe3f9e1d6658dd1bed8b7cd8b19";
+    "sha256:9e7d07e2ee344c5576131bca64f3afdcf9b060866adf17acd8d3f23e3c410f3d";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -1758,6 +1758,24 @@ pub struct ProjectRunCacheDto {
     pub current: Option<ProjectRunCacheCurrentDto>,
     #[serde(rename = "lastWarmUp", skip_serializing_if = "Option::is_none")]
     pub last_warm_up: Option<ProjectRunCacheWarmUpDto>,
+    #[serde(
+        rename = "buildingSinceEpochMs",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub building_since_epoch_ms: Option<u64>,
+    #[serde(rename = "keptBuild", skip_serializing_if = "Option::is_none")]
+    pub kept_build: Option<ProjectKeptBuildDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectKeptBuildDto {
+    pub branch: String,
+    pub commit: String,
+    #[serde(rename = "builtAtEpochMs")]
+    pub built_at_epoch_ms: u64,
+    #[serde(rename = "sizeMb", skip_serializing_if = "Option::is_none")]
+    pub size_mb: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -1767,6 +1785,8 @@ pub struct ProjectRunCacheCurrentDto {
     pub commit: String,
     #[serde(rename = "warmedAtEpochMs")]
     pub warmed_at_epoch_ms: u64,
+    #[serde(rename = "sizeMb", skip_serializing_if = "Option::is_none")]
+    pub size_mb: Option<u32>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -2501,6 +2521,8 @@ pub enum ContainerRunKind {
     CacheWarmUp,
     #[serde(rename = "setUp")]
     SetUp,
+    #[serde(rename = "branchBuild")]
+    BranchBuild,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -18837,9 +18859,61 @@ fn validate_project_run_cache_dto(value: &Value) -> bool {
             && object
                 .get("lastWarmUp")
                 .is_none_or(|field| validate_project_run_cache_warm_up_dto(field))
-            && object.keys().all(|key| {
-                ["branches", "warmingSinceEpochMs", "current", "lastWarmUp"].contains(&key.as_str())
+            && object.get("buildingSinceEpochMs").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
             })
+            && object
+                .get("keptBuild")
+                .is_none_or(|field| validate_project_kept_build_dto(field))
+            && object.keys().all(|key| {
+                [
+                    "branches",
+                    "warmingSinceEpochMs",
+                    "current",
+                    "lastWarmUp",
+                    "buildingSinceEpochMs",
+                    "keptBuild",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_project_kept_build_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("branch").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("commit").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 255)
+        }) && object.get("builtAtEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("sizeMb").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["branch", "commit", "builtAtEpochMs", "sizeMb"].contains(&key.as_str()))
     })
 }
 
@@ -18867,9 +18941,14 @@ fn validate_project_run_cache_current_dto(value: &Value) -> bool {
                 (number.as_i64().is_some() || number.as_u64().is_some())
                     && (number.as_u64().is_some_and(|number| number >= 0_u64))
             })
+        }) && object.get("sizeMb").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
         }) && object
             .keys()
-            .all(|key| ["branch", "commit", "warmedAtEpochMs"].contains(&key.as_str()))
+            .all(|key| ["branch", "commit", "warmedAtEpochMs", "sizeMb"].contains(&key.as_str()))
     })
 }
 
@@ -20672,7 +20751,7 @@ fn validate_container_engine_project_dto(value: &Value) -> bool {
 fn validate_container_run_kind(value: &Value) -> bool {
     value
         .as_str()
-        .is_some_and(|text| ["run", "cacheWarmUp", "setUp"].contains(&text))
+        .is_some_and(|text| ["run", "cacheWarmUp", "setUp", "branchBuild"].contains(&text))
 }
 
 #[allow(

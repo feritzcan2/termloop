@@ -170,7 +170,10 @@ impl Setting {
         if let Some(access) = access {
             limited.reach_registries(Some(access));
         }
-        limited.warm_up(&self.request(commands, RunCacheMount::Fill(self.volume.clone())))
+        limited.warm_up(
+            &self.request(commands, RunCacheMount::Fill(self.volume.clone())),
+            &[],
+        )
     }
 
     /// The server's own folder holds it nowhere either.
@@ -213,6 +216,7 @@ fn only_a_warm_up_has_a_relay_and_only_to_what_is_named() {
         RunContainerRequest {
             cache,
             makes_image,
+            tree: KeptTree::None,
             ..request(&folders, environment)
         }
     };
