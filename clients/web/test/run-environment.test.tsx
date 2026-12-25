@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { act, createElement, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { TermLoopControlError, type PlaybookEvaluationDto, type ProjectEnvironmentAutomationDto } from "@termloop/contract/current";
+import { TermLoopControlError, type PlaybookEvaluationDto, type ProjectAgentDockerDto, type ProjectEnvironmentAutomationDto } from "@termloop/contract/current";
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
 import { stepActionRuns } from "../src/renderer/model/action-model.js";
 import { projectBoard } from "../src/renderer/model/board-model.js";
@@ -19,6 +20,7 @@ import { FIXTURE_RUNTIME, fixtureEnvironment, fixturePrepared, fixtureRunEnviron
 import { createFixtureTransport, type FixtureTransportOptions } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { fixtureBuildProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import type { GitHubAppPort } from "../src/renderer/state/github-app.js";
+import { AgentDockerSetting } from "../src/renderer/ui/AgentDocker.js";
 import { AgentRulesSection } from "../src/renderer/ui/AgentRules.js";
 import { App } from "../src/renderer/ui/App.js";
 import { RequestPage } from "../src/renderer/ui/Request.js";
@@ -59,6 +61,11 @@ describe("the words of an environment", () => {
     const said = (count: number) => environmentState({ automation: automation!, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: tools.slice(0, count) } })!;
     expect([0, 1, 3, 4].map((count) => said(count).line)).toEqual(["TermLoop is installing the tools this Project needs.", "TermLoop is installing .NET 9.", "TermLoop is installing .NET 9, Node.js 22, and pnpm 10.", "TermLoop is installing .NET 9, Node.js 22, and more."]);
     expect([0, 4].map((count) => said(count).brief)).toEqual(["Installing tools", "Installing .NET 9"]);
+    // Prepared anew while agents still use the old one: said in the menu, but not over the pages.
+    const anew = { automation: { ...automation!, state: "ready" as const, attempts: [], explanation: "Agents build and test this Project on the server." }, setUp: { state: "running" as const, step: "trial" as const, startedAtEpochMs: NOW, tools: [] } };
+    expect(environmentState(anew)).toMatchObject({ title: "Ready, preparing anew", working: true, open: false, brief: "Checking the build", since: NOW, needs: null });
+    expect(environmentState(anew)!.sentence).toContain("Agents build and test here meanwhile.");
+    expect(environmentState({ ...anew, setUp: { ...anew.setUp, state: "succeeded" } })).toMatchObject({ title: "Ready", working: false, brief: null });
     expect(environmentState({ automation: automation!, setUp: { state: "failed", step: "image", startedAtEpochMs: NOW, tools: [] } })!.line).toContain("not test it");
   });
 
@@ -162,6 +169,17 @@ describe("the pages", () => {
     await press(row(), "Allow");
     expect(change()!.getAttribute("aria-checked")).toBe("true");
     expect(row().textContent).not.toContain("Tests here may need Docker.");
+  });
+
+  it("say that a Docker for agents is tried while the setup that decides runs", () => {
+    const need = { kind: "testcontainers" as const, file: "Directory.Packages.props" };
+    const shown = (docker: Partial<ProjectAgentDockerDto>, preparing: boolean) =>
+      renderToStaticMarkup(createElement(AgentDockerSetting, { docker: { on: false, explanation: "x", need, ...docker }, preparing, projectId: "p", access: { port: null, admin: false, connected: true }, onChanged: async () => undefined })).match(/>(On|Off|Trying…)</)?.[1];
+    expect(shown({}, true)).toBe("Trying…");
+    expect(shown({}, false)).toBe("Off");
+    expect(shown({ decidedBy: "person" }, true)).toBe("Off");
+    expect(shown({ on: true, decidedBy: "server" }, true)).toBe("On");
+    expect(shown({ asks: true }, true)).toBe("Off");
   });
 
   it("show a viewer whether agents have a Docker, without a way to change it", async () => {

@@ -7,7 +7,7 @@ import type { RunEnvironmentAccess } from "./EnvironmentState.js";
 const WHAT = "Each job can get an empty Docker of its own, for tests that start containers. It is removed with the job, and has wider rights on the server than the job itself. Never for changes from people outside the repository.";
 
 /** Whether the Project's jobs get a Docker of their own. */
-export function AgentDockerSetting(props: { docker: ProjectAgentDockerDto; projectId: string; access: RunEnvironmentAccess; onChanged: () => Promise<void> }) {
+export function AgentDockerSetting(props: { docker: ProjectAgentDockerDto; /** The Project is being prepared. */ preparing: boolean; projectId: string; access: RunEnvironmentAccess; onChanged: () => Promise<void> }) {
   const { docker, projectId, access } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +23,9 @@ export function AgentDockerSetting(props: { docker: ProjectAgentDockerDto; proje
     });
   };
   const asks = docker.asks === true && !docker.on;
-  const state = <span aria-hidden={access.admin || undefined}>{docker.on ? "On" : "Off"}</span>;
+  // Nobody decided yet: the setup that runs finds out.
+  const trying = props.preparing && !docker.on && !asks && !docker.decidedBy && docker.need !== undefined;
+  const state = <span aria-hidden={access.admin && !trying || undefined}>{docker.on ? "On" : trying ? "Trying…" : "Off"}</span>;
   return <div className="setting">
     <div className="setting-words">
       <p id={id} className="setting-title">Docker for agents</p>

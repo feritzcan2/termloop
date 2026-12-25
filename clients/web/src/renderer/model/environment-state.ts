@@ -209,6 +209,7 @@ function stateOf({ setUp, runtime }: Status, automation: ProjectEnvironmentAutom
       const down = dockerDown(runtime?.state);
       // Its environment is there, but nothing runs in it now.
       if (down) return { ...PLAIN, title: downTitle(down), sentence: "Agents cannot build or test here until it is.", line: said, docker: true };
+      if (state === "ready" && runs(setUp)) return renewedState(setUp);
       return state === "ready" ? readyState(automation, said) : manualState(automation, said);
     }
     case "nothingToBuild": return { ...PLAIN, title: "Ready", tone: "passed", sentence: said, line: said };
@@ -223,6 +224,12 @@ function readyState({ attempts, level, canRetry }: ProjectEnvironmentAutomationD
   // A try of the same kind failed after the one that is on: it is from before.
   const before = attempts.some(({ source }) => source === level);
   return { ...PLAIN, title: "Ready", tone: "passed", sentence: said, line: said, attempts: before ? attemptViews(attempts, attempts.filter(real).at(-1)) : [], again: canRetry ? "Prepare again" : null };
+}
+
+/** Prepared anew, such as with a Docker, while agents use what was there. */
+function renewedState(setUp: ProjectRunEnvironmentSetUpDto): EnvironmentState {
+  const now = preparing(setUp);
+  return { ...WORKS, ...now, title: "Ready, preparing anew", open: false, sentence: `${now.sentence} Agents build and test here meanwhile.`, since: setUp.startedAtEpochMs };
 }
 
 function manualState({ attempts, canRetry, canTakeOver }: ProjectEnvironmentAutomationDto, said: string): EnvironmentState {
