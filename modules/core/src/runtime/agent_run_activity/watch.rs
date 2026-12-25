@@ -7,11 +7,13 @@ use std::sync::atomic::AtomicBool;
 use serde_json::Value;
 use termloop_agents::{AgentAccountContext, AgentTranscript};
 use termloop_domain::{
-    AgentRun, AgentRunActivity, AgentRunKind, EnvironmentSetupAgentRun, EnvironmentSetupState,
-    PlaybookRunCommands, ResumeRef,
+    AgentRun, AgentRunActivity, AgentRunActivityKind, AgentRunKind, EnvironmentSetupAgentRun,
+    EnvironmentSetupState, PlaybookRunCommands, ResumeRef,
 };
 
 use super::RunJournals;
+use crate::companion_integrations::steward::bounded_excerpt;
+use crate::runtime::playbook_fixer::submission::one_line;
 use crate::{CoreError, CoreRuntime, store_error};
 
 /// Finding a record walks the provider's whole folder.
@@ -26,8 +28,17 @@ struct RunAtWork {
     id: String,
     /// What its conversation holds from before is another run's.
     since_epoch_ms: u64,
-    account: Option<AgentAccountContext>,
+    /// `None` until its Session is there.
+    told_in: Option<ToldIn>,
+}
+
+/// Where its provider records what it says.
+#[derive(Clone, PartialEq, Eq)]
+struct ToldIn {
+    account: AgentAccountContext,
+    /// `None` for Codex, which does not tell it.
     conversation: Option<ResumeRef>,
+    folder: String,
 }
 
 pub struct RunsAtWork {
@@ -43,15 +54,24 @@ struct Followed {
 
 impl Followed {
     fn read(&mut self, journals: &RunJournals, is_last: bool, cancellation: &AtomicBool) {
-        let (Some(account), Some(conversation)) = (&self.run.account, &self.run.conversation)
-        else {
+        let Some(told_in) = &self.run.told_in else {
             return;
         };
         if self.transcript.is_none() {
             let searches = is_last || self.looks.is_multiple_of(LOOKS_BETWEEN_SEARCHES);
             self.looks = self.looks.wrapping_add(1);
             if searches {
-                self.transcript = AgentTranscript::find(account, conversation, cancellation);
+                self.transcript = match &told_in.conversation {
+                    Some(conversation) => {
+                        AgentTranscript::find(&told_in.account, conversation, cancellation)
+                    }
+                    None => AgentTranscript::find_codex(
+                        &told_in.account,
+                        &told_in.folder,
+                        self.run.since_epoch_ms,
+                        cancellation,
+                    ),
+                };
             }
         }
         let Some(transcript) = &mut self.transcript else {
@@ -108,11 +128,10 @@ impl RunWatch {
         for run in runs {
             match self.followed.get_mut(&run.run_id) {
                 Some(followed) => {
-                    if run.conversation.is_some() && run.conversation != followed.run.conversation {
+                    if run.told_in.is_some() && run.told_in != followed.run.told_in {
                         followed.transcript = None;
                         followed.looks = 0;
-                        followed.run.conversation = run.conversation;
-                        followed.run.account = run.account;
+                        followed.run.told_in = run.told_in;
                     }
                 }
                 None => {
@@ -150,6 +169,14 @@ impl RunWatch {
     }
 }
 
+/// What the agent said last, on one line.
+fn last_words(activity: &AgentRunActivity) -> Option<String> {
+    let mut entries = activity.entries.iter().rev();
+    let last = entries.find(|entry| entry.kind == AgentRunActivityKind::Said)?;
+    let words = one_line(last.text.as_deref()?, usize::MAX);
+    (!words.is_empty()).then_some(words)
+}
+
 impl CoreRuntime {
     /// Quick: it reads memory only.
     pub fn runs_at_work(&self) -> RunsAtWork {
@@ -162,9 +189,13 @@ impl CoreRuntime {
                 let session = sessions.find(|session| session.id == session_id);
                 Some(RunAtWork {
                     since_epoch_ms: self.run_started_at(kind, &id).unwrap_or_default(),
-                    account: session
-                        .and_then(|session| self.session_agent_account(session).ok().flatten()),
-                    conversation: session.and_then(|session| session.resume_ref.clone()),
+                    told_in: session.and_then(|session| {
+                        Some(ToldIn {
+                            account: self.session_agent_account(session).ok()??,
+                            conversation: session.resume_ref.clone(),
+                            folder: session.process.cwd.clone(),
+                        })
+                    }),
                     run_id: run_id.to_owned(),
                     project_id,
                     kind,
@@ -224,9 +255,20 @@ impl CoreRuntime {
         }
     }
 
-    pub fn keep_ended_run_activities(&mut self, ended: Vec<EndedRunActivity>) {
+    /// Whether a run's own record says more now.
+    pub fn keep_ended_run_activities(&mut self, ended: Vec<EndedRunActivity>) -> bool {
         let journals = self.playbook_evaluation.journals().clone();
+        let mut told = false;
         for ended in ended {
+            if let Some(words) = last_words(&ended.activity) {
+                let kept = self.store.keep_last_words(
+                    &self.write_authority,
+                    ended.kind,
+                    &ended.id,
+                    |max| bounded_excerpt(&words, max),
+                );
+                told |= kept.unwrap_or(false);
+            }
             self.store.keep_agent_run_activity(
                 &self.write_authority,
                 &ended.project_id,
@@ -235,6 +277,7 @@ impl CoreRuntime {
             );
             journals.forget(&ended.run_id);
         }
+        told
     }
 
     /// The journal of a run that is at work, or was a moment ago.
@@ -308,4 +351,4 @@ impl CoreRuntime {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

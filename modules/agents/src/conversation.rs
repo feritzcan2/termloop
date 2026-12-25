@@ -51,6 +51,13 @@ pub fn read_agent_conversation(
     }
 }
 
+fn provider_root(account: &AgentAccountContext) -> Option<std::path::PathBuf> {
+    account
+        .config_directory
+        .clone()
+        .or_else(|| user_home_directory().map(|home| home.join(format!(".{}", account.agent_id))))
+}
+
 /// The provider's own file of this conversation.
 fn find_conversation(
     account: &AgentAccountContext,
@@ -65,10 +72,7 @@ fn find_conversation(
     if !resume.validate() || account.agent_id != provider {
         return None;
     }
-    let root = account
-        .config_directory
-        .clone()
-        .or_else(|| user_home_directory().map(|home| home.join(format!(".{provider}"))))?;
+    let root = provider_root(account)?;
     let suffix = format!("{}.jsonl", resume.native_session_id);
     for directory in directories {
         let Ok(files) = discover_bounded_history_files_cancellable(

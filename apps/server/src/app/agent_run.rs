@@ -43,13 +43,19 @@ async fn look(mut watch: RunWatch, state: &AppState) -> RunWatch {
         tracing::warn!("the agents at work could not be followed");
         return RunWatch::default();
     };
-    let changed = looked.changed || !looked.ended.is_empty();
+    let mut topics = Vec::new();
+    if looked.changed || !looked.ended.is_empty() {
+        topics.push(ProjectionTopic::Project);
+    }
     if !looked.ended.is_empty() {
         let mut core = state.core.lock().await;
-        core.keep_ended_run_activities(looked.ended);
+        if core.keep_ended_run_activities(looked.ended) {
+            // The workflow shows why its agent did nothing.
+            topics.push(ProjectionTopic::Playbook);
+        }
     }
-    if changed {
-        invalidate(state, vec![ProjectionTopic::Project]).await;
+    if !topics.is_empty() {
+        invalidate(state, topics).await;
     }
     watch
 }

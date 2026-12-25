@@ -8,6 +8,24 @@ use super::*;
 
 const CONVERSATION: &str = "019f1dae-3bf3-73d1-b3c7-08ddbbd1f035";
 
+/// The server's look at the agents of `runtime`, with what they say.
+#[derive(Default)]
+pub(crate) struct Watching(RunWatch);
+
+impl Watching {
+    pub(crate) fn hears(&mut self, runtime: &mut CoreRuntime, run_id: &str, text: &str) {
+        self.looks(runtime);
+        let journals = runtime.playbook_evaluation.journals();
+        journals.said(run_id, termloop_platform::current_epoch_ms(), text);
+    }
+
+    /// Whether a run's own record says more now.
+    pub(crate) fn looks(&mut self, runtime: &mut CoreRuntime) -> bool {
+        let looked = self.0.look(runtime.runs_at_work(), &AtomicBool::new(false));
+        runtime.keep_ended_run_activities(looked.ended)
+    }
+}
+
 struct Setting {
     root: std::path::PathBuf,
     journals: RunJournals,
@@ -55,13 +73,16 @@ impl Setting {
             kind: AgentRunKind::Work,
             id: "work".into(),
             since_epoch_ms: 10_000,
-            account: Some(AgentAccountContext {
-                agent_id: "claude".into(),
-                account_id: "one".into(),
-                name: "One".into(),
-                config_directory: Some(self.root.clone()),
+            told_in: Some(ToldIn {
+                account: AgentAccountContext {
+                    agent_id: "claude".into(),
+                    account_id: "one".into(),
+                    name: "One".into(),
+                    config_directory: Some(self.root.clone()),
+                },
+                conversation: ResumeRef::for_provider(ResumeProvider::Claude, CONVERSATION.into()),
+                folder: "/tmp/one".into(),
             }),
-            conversation: ResumeRef::for_provider(ResumeProvider::Claude, CONVERSATION.into()),
         };
         let at_work = RunsAtWork {
             runs: at_work.then_some(run).into_iter().collect(),
@@ -110,6 +131,7 @@ fn what_an_agent_says_is_followed_until_its_run_is_over() {
     );
     let last = ended.activity.entries.last().unwrap();
     assert_eq!(last.text.as_deref(), Some("Done."));
+    assert_eq!(last_words(&ended.activity).as_deref(), Some("Done."));
     // Until it is kept it can still be read, by the name the list has.
     let known = setting.journals.listed_as(AgentRunKind::Work, "work");
     assert_eq!(known.as_deref(), Some("run"));

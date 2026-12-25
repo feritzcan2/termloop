@@ -135,7 +135,7 @@ impl RunJournals {
         });
     }
 
-    fn said(&self, run_id: &str, at_epoch_ms: u64, text: &str) {
+    pub(crate) fn said(&self, run_id: &str, at_epoch_ms: u64, text: &str) {
         let text = without_secrets(&clean_text(text));
         let entry = AgentRunActivityEntry {
             withheld: text.is_none(),
