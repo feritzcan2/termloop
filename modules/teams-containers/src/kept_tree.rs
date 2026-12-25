@@ -150,15 +150,17 @@ hashes /workspace "$t/paths" "$t/brought" && cmp -s "$t/now" "$t/brought" && rm 
 );
 
 /// Turns the workspace in which a build is over into a tree to keep, and says how
-/// much it holds. A build that changed a source, or made a file that
-/// Git would show, leaves none. Equal files become one, as a solution can
+/// much it holds. A file that Git would show, such as a tool's own note, goes:
+/// a run would take it for the change's. A build that needs it makes it again,
+/// or the run begins without the tree. One that changed a source leaves none.
+/// Equal files become one, as a solution can
 /// hold each library many times; so nothing may write there afterwards, and
 /// whatever the build left running has to be gone.
 pub(super) const KEEP: &str = concat!(
     listing!(),
     r#"kept=/workspace/.termloop-kept
 no() { echo "$1" >&2; exit 1; }
-nothing_else || no 'the build made files that Git does not ignore'
+nothing_else || git -C /workspace clean -fdq && nothing_else || no 'files that Git does not ignore could not be removed'
 t=$(mktemp -d) && mkdir "$kept" && paths /source "$t/paths" && hashes /source "$t/paths" "$t/now" ||
   no 'the sources cannot be listed'
 hashes /workspace "$t/paths" "$t/built" && cmp -s "$t/now" "$t/built" || no 'the build changed a source'

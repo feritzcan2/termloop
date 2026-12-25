@@ -155,7 +155,7 @@ fn a_build_that_changed_a_source_leaves_nothing_to_keep() {
 }
 
 #[test]
-fn a_file_git_would_show_is_neither_kept_nor_brought() {
+fn a_file_git_would_show_goes_and_what_it_ignores_stays() {
     let folders = Folders::new();
     let root = &folders.0;
     write(root, "source/main.cs", "main");
@@ -165,9 +165,12 @@ fn a_file_git_would_show_is_neither_kept_nor_brought() {
     on_this_computer(root, COPY).unwrap();
     write(root, "workspace/bin/main.dll", "built");
     write(root, "workspace/report.txt", "made");
-    assert!(on_this_computer(root, KEEP).is_err());
-    std::fs::remove_file(root.join("workspace/report.txt")).unwrap();
+    write(root, "workspace/tool/a note.txt", "made");
     on_this_computer(root, KEEP).unwrap();
+    assert!(!root.join("workspace/report.txt").exists());
+    assert!(!root.join("workspace/tool").exists());
+    assert_eq!(read(root, "workspace/bin/main.dll").unwrap(), "built");
+    assert_eq!(read(root, "workspace/main.cs").unwrap(), "main");
     assert!(!root.join("workspace/.git").exists());
     write(root, "workspace/report.txt", "made");
     assert!(on_this_computer(root, SYNC).is_err());

@@ -243,6 +243,22 @@ fn a_failed_build_leaves_nothing_and_waits_for_other_sources() {
 }
 
 #[test]
+fn what_other_rules_refused_is_built_again() {
+    let mut fixture = ready();
+    fixture.code.store(1, Ordering::Relaxed);
+    fixture.wants(now());
+    assert!(fixture.build(now()));
+    let mut cache = fixture.run.runtime.store.project_run_caches()[0].clone();
+    let last = cache.builds.as_mut().unwrap().last_try.as_mut().unwrap();
+    last.rules = None;
+    fixture.run.runtime.keep_run_cache(cache).unwrap();
+    fixture.code.store(0, Ordering::Relaxed);
+    fixture.wants(now() + HOUR_MS);
+    assert!(fixture.build(now() + 2 * HOUR_MS));
+    assert!(fixture.builds().current.is_some());
+}
+
+#[test]
 fn a_build_that_gave_way_did_not_fail() {
     let killed = |gave_way| BuiltTree {
         failure: None,

@@ -29,6 +29,9 @@ const HOUR_MS: u64 = 60 * 60 * 1_000;
 const TRY_EVERY_MS: u64 = HOUR_MS;
 /// The same sources are tried again after a failure only then.
 const FAILED_FOR_MS: u64 = 24 * HOUR_MS;
+/// Raised with every change of what can be kept, as a build that could not be
+/// kept before may be now.
+const RULES: u32 = 1;
 /// An older build is of no use to runs and goes. One that is still wanted is
 /// made anew before that, also when the branch did not move.
 const USED_FOR_MS: u64 = 7 * 24 * HOUR_MS;
@@ -99,7 +102,9 @@ impl KeptBuildPlan {
                 KeptBuildOutcome::Kept => self.before.current.as_ref().is_some_and(|current| {
                     since(current.place.warmed_at_epoch_ms) < RENEWED_AFTER_MS
                 }),
-                KeptBuildOutcome::Failed => since(last.at_epoch_ms) < FAILED_FOR_MS,
+                KeptBuildOutcome::Failed => {
+                    last.rules == Some(RULES) && since(last.at_epoch_ms) < FAILED_FOR_MS
+                }
                 KeptBuildOutcome::Interrupted => false,
             })
     }
@@ -358,6 +363,7 @@ impl CoreRuntime {
             commit: end.commit,
             made_with,
             outcome,
+            rules: Some(RULES),
         });
         self.keep_run_cache(cache)
     }

@@ -46,6 +46,9 @@ pub struct KeptBuildTry {
     pub commit: Option<String>,
     pub made_with: BuiltWith,
     pub outcome: KeptBuildOutcome,
+    /// Which rules decided what can be kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rules: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
