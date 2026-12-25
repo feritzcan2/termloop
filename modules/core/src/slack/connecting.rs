@@ -2,7 +2,7 @@
 
 use serde_json::Value;
 use termloop_domain::SlackLinks;
-use termloop_providers::slack::{
+use termloop_teams_slack::{
     REQUIRED_SCOPES, SlackFailure, SlackIdentity, SlackKeys, SlackKeysMalformed, SlackStored,
     SlackWorkspace,
 };

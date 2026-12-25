@@ -26,7 +26,6 @@ termloop-platform = { path = "../platform" }
 thiserror.workspace = true
 tokio.workspace = true
 tokio-rustls.workspace = true
-tokio-tungstenite = { workspace = true, features = ["rustls-tls-native-roots"] }
 unicode-normalization.workspace = true
 zeroize.workspace = true
 

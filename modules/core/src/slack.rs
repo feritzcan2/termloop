@@ -11,7 +11,7 @@ mod links;
 pub use connecting::{SlackConnect, SlackDisconnect, missing_scopes};
 pub use links::{CheckedSlackLink, SlackChannelList, SlackLinkCheck, SlackPeopleList};
 pub use termloop_domain::{SLACK_MISSED_MAX_MS, SlackLink};
-pub use termloop_providers::slack::{
+pub use termloop_teams_slack::{
     DefinitionContent, PostContent, PostMark, SlackApi, SlackChoice, SlackClick, SlackEvent,
     SlackFailure, SlackFrame, SlackKeys, SlackPerson, SlackPost, SlackSocket, SlackSocketEnd,
     SlackWorkspace, plain_message, settled, slack_ts_epoch_ms, slack_ts_micros,
@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
-use termloop_providers::slack::{SlackChannel, SlackStored, create_app_url};
+use termloop_teams_slack::{SlackChannel, SlackStored, create_app_url};
 use tokio::sync::watch;
 
 use crate::{CoreError, CoreRuntime};

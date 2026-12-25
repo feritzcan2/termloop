@@ -6,11 +6,14 @@
 //! `Debug` output holds a key, the socket's address, or anything a person
 //! wrote.
 
+#![forbid(unsafe_code)]
+
 mod api;
 mod app_manifest;
 mod calls;
 mod event;
 mod keys;
+mod percent;
 mod render;
 mod socket;
 

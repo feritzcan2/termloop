@@ -402,8 +402,11 @@ fn the_app_is_created_with_the_smallest_rights_and_no_public_address() {
         url.len() <= 4_096
             && url.starts_with("https://api.slack.com/apps?new_app=1&manifest_json=%7B")
     );
-    let manifest =
-        crate::percent_decode_segment(url.split_once("manifest_json=").unwrap().1).unwrap();
+    let manifest = reqwest::Url::parse(&url)
+        .unwrap()
+        .query_pairs()
+        .find_map(|(name, value)| (name == "manifest_json").then(|| value.into_owned()))
+        .unwrap();
     let manifest: Value = serde_json::from_str(&manifest).unwrap();
     assert_eq!(manifest["settings"]["socket_mode_enabled"], true);
     assert_eq!(manifest["settings"]["interactivity"]["is_enabled"], true);

@@ -9,7 +9,7 @@ use serde_json::Value;
 use termloop_platform::SecureSecret;
 use zeroize::Zeroizing;
 
-use crate::encode_path_segment;
+use super::percent::encode_path_segment;
 
 const API_BASE: &str = "https://slack.com/api";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);

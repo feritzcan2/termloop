@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use crate::encode_path_segment;
+use super::percent::encode_path_segment;
 
 /// What the bot needs, and nothing else: mentions; the channels, their members
 /// and messages; to join a public one an admin links; to answer; and who is a
