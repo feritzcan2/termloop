@@ -15,7 +15,7 @@ use crate::{CoreError, CoreRuntime, store_error};
 impl CoreRuntime {
     /// The turn a request waits for or that works on it, with what only its
     /// run knows.
-    pub(super) fn current_request_turn(
+    pub(crate) fn current_request_turn(
         &self,
         request: &RequestRecord,
     ) -> Option<RequestTurnRecord> {

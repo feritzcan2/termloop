@@ -41,6 +41,7 @@ use super::run_container::{
     RunContainerFailure, RunContainerRequest,
 };
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
+use crate::runtime::agent_run_activity::RunJournals;
 use crate::runtime::request::REQUEST_WORKSPACES;
 use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;
@@ -359,6 +360,8 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) leases: HashMap<String, Lease>,
     /// The engine that runs commands. Without it a step needing them waits.
     pub(super) containers: Option<Arc<ContainerRuntime>>,
+    /// The engine's own, once there is one.
+    pub(crate) journals: RunJournals,
     /// Containers of ended runs, until the server takes them to remove them.
     pub(super) ended_containers: Vec<EndedRunContainer>,
     pub(super) caches: super::cache_warm_up::RunCaches,

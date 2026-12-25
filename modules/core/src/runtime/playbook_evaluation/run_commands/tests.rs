@@ -846,6 +846,15 @@ fn the_record_of_a_check_says_what_its_commands_did() {
             .unwrap();
         run.runtime.note_run_command(&container, &output);
     }
+    // They show before the check is over, as for every kind of run.
+    let params = json!({"projectId": run.project, "kind": "check", "id": "first"});
+    let seen = run
+        .runtime
+        .agent_runs("agentRun.get", params, true)
+        .unwrap();
+    assert_eq!(seen["run"]["result"], "running");
+    assert_eq!(seen["commands"]["ran"], 2);
+    assert_eq!(seen["activity"]["entries"][1]["text"], "npm test");
     run.runtime.read_playbook_evaluation("first-token").unwrap();
     run.runtime
         .complete_playbook_evaluation(

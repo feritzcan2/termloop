@@ -1,5 +1,5 @@
 use termloop_domain::{
-    EnvironmentSetup, EnvironmentSetupState, ProjectRunCache, ProjectRunEnvironment,
+    EnvironmentSetup, EnvironmentSetupState, PastAgentRun, ProjectRunCache, ProjectRunEnvironment,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -22,6 +22,10 @@ pub(crate) fn setups_are_invalid(state: &CurrentState) -> bool {
 }
 
 impl Store {
+    pub fn environment_setups(&self) -> &[EnvironmentSetup] {
+        &self.state.environment_setups
+    }
+
     /// The newest one of each Project that had one.
     pub fn environment_setup(&self, project_id: &str) -> Option<&EnvironmentSetup> {
         self.state
@@ -58,6 +62,16 @@ impl Store {
                 .project_run_caches
                 .retain(|saved| saved.project_id != project_id);
             self.state.project_run_caches.extend(cache);
+        }
+        // An agent's run stays findable after the setup it belonged to.
+        let left = self.state.environment_setups.iter().find(|saved| {
+            saved.project_id == project_id
+                && saved.agent_run.as_ref().is_some_and(|run| {
+                    setup.agent_run.as_ref().map(|next| &next.id) != Some(&run.id)
+                })
+        });
+        if let Some(left) = left.cloned() {
+            self.state.pending_runs.past_run(PastAgentRun::Setup(left));
         }
         self.state
             .environment_setups
