@@ -2118,6 +2118,7 @@ async fn dispatch_inner(
                     | "playbook.checkAgain"
                     | "playbook.tryStep"
                     | "playbook.tryAction"
+                    | "playbook.stepTrialSet"
             )
         {
             state.tracker_runtime_wake.notify_one();

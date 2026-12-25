@@ -57,6 +57,7 @@ mod runtime_health;
 mod server_health;
 mod shell_history;
 mod slack;
+mod step_trials;
 mod steward_change;
 mod steward_presence;
 mod steward_project_agent_start;

@@ -34,6 +34,7 @@ use super::playbook_fixer;
 use super::playbook_run_command;
 use super::repository_action;
 use super::request;
+use super::step_trials;
 use super::workflow_assistant;
 
 // 32,768 Unicode scalar bindings can expand to six-byte JSON escapes plus
@@ -160,6 +161,7 @@ pub(super) async fn mcp_post(
                 playbook_fixer::TOOL,
                 environment_setup::COMMAND_TOOL,
                 environment_setup::SUBMIT_TOOL,
+                step_trials::TOOL,
             ]
             .into_iter()
             .find(|tool| *tool == name);
@@ -376,6 +378,9 @@ async fn tool_call_inner(
             termloop_core::session_launch::AgentMcpRole::EnvironmentSetup { .. },
             environment_setup::SUBMIT_TOOL,
         ) => environment_setup::submit(token, arguments, state).await,
+        (termloop_core::session_launch::AgentMcpRole::StepHelper { .. }, step_trials::TOOL) => {
+            step_trials::submit(token, arguments, state).await
+        }
         (
             termloop_core::session_launch::AgentMcpRole::ProductOwner { .. },
             request::REPLY_TOOL | request::DEFINE_TOOL,
@@ -392,7 +397,8 @@ async fn tool_call_inner(
         (
             termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator { .. }
             | termloop_core::session_launch::AgentMcpRole::PlaybookFixer { .. }
-            | termloop_core::session_launch::AgentMcpRole::AgentWork { .. },
+            | termloop_core::session_launch::AgentMcpRole::AgentWork { .. }
+            | termloop_core::session_launch::AgentMcpRole::StepHelper { .. },
             playbook_run_command::TOOL,
         ) => {
             let params = serde_json::from_value(arguments)
@@ -2717,6 +2723,31 @@ mod tests {
             protocol::MCP_AGENT_CREATOR_TOOLS,
         ] {
             assert!(!others.contains(&outside_action::REPORT_TOOL));
+        }
+    }
+
+    #[test]
+    fn a_step_helper_has_its_container_and_its_own_submission() {
+        let tools = tools_for_role(
+            &termloop_core::session_launch::AgentMcpRole::StepHelper {
+                run_id: "run".into(),
+            },
+            &termloop_core::McpToolDescriptions::default(),
+        );
+        assert_eq!(
+            tool_names(&tools),
+            [playbook_run_command::TOOL, step_trials::TOOL]
+        );
+        for others in [
+            protocol::MCP_INTERACTIVE_TOOLS,
+            protocol::MCP_STEWARD_TOOLS,
+            protocol::MCP_HELPER_TOOLS,
+            protocol::MCP_PLAYBOOK_EVALUATOR_TOOLS,
+            protocol::MCP_PLAYBOOK_FIXER_TOOLS,
+            protocol::MCP_ENVIRONMENT_SETUP_TOOLS,
+            protocol::MCP_WORKFLOW_ASSISTANT_TOOLS,
+        ] {
+            assert!(!others.contains(&step_trials::TOOL));
         }
     }
 
