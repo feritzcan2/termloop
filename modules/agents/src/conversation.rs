@@ -1,17 +1,21 @@
 //! Bounded, read-only pages of visible messages from one exact provider conversation.
 
+mod transcript;
+pub use transcript::{AgentStatement, AgentTranscript};
+
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use termloop_domain::{ResumeProvider, ResumeRef};
 use termloop_platform::{
-    discover_bounded_history_files_cancellable, read_bounded_history_file_window,
-    user_home_directory,
+    BoundedHistoryFile, discover_bounded_history_files_cancellable,
+    read_bounded_history_file_window, user_home_directory,
 };
 
 use crate::{AgentAccountContext, AgentHistoryPreviewRole};
 
 const WINDOW_BYTES: usize = 4 * 1024 * 1024;
+const HEAD_BYTES: usize = 256 * 1024;
 const PAGE_BYTES: usize = 256 * 1024;
 const MESSAGE_BYTES: usize = 64 * 1024;
 const PAGE_MESSAGES: usize = 50;
@@ -36,21 +40,35 @@ pub fn read_agent_conversation(
     before: Option<u64>,
     cancellation: &AtomicBool,
 ) -> ConversationPage {
+    let Some(file) = find_conversation(account, resume, cancellation) else {
+        return ConversationPage::default();
+    };
+    match read_bounded_history_file_window(&file, before, HEAD_BYTES, WINDOW_BYTES) {
+        Ok(window) if identifies_conversation(&window.head, resume) => {
+            parse_page(&window.bytes, window.start, resume)
+        }
+        _ => ConversationPage::default(),
+    }
+}
+
+/// The provider's own file of this conversation.
+fn find_conversation(
+    account: &AgentAccountContext,
+    resume: &ResumeRef,
+    cancellation: &AtomicBool,
+) -> Option<BoundedHistoryFile> {
     let (provider, directories, depth) = match resume.provider {
         ResumeProvider::Codex => ("codex", &["sessions", "archived_sessions"][..], 5),
         ResumeProvider::Claude => ("claude", &["projects"][..], 3),
-        _ => return ConversationPage::default(),
+        _ => return None,
     };
     if !resume.validate() || account.agent_id != provider {
-        return ConversationPage::default();
+        return None;
     }
-    let Some(root) = account
+    let root = account
         .config_directory
         .clone()
-        .or_else(|| user_home_directory().map(|home| home.join(format!(".{provider}"))))
-    else {
-        return ConversationPage::default();
-    };
+        .or_else(|| user_home_directory().map(|home| home.join(format!(".{provider}"))))?;
     let suffix = format!("{}.jsonl", resume.native_session_id);
     for directory in directories {
         let Ok(files) = discover_bounded_history_files_cancellable(
@@ -64,7 +82,7 @@ pub fn read_agent_conversation(
         };
         for file in files {
             if cancellation.load(Ordering::Acquire) {
-                return ConversationPage::default();
+                return None;
             }
             let Some(name) = file.path().file_name().and_then(|name| name.to_str()) else {
                 continue;
@@ -72,18 +90,15 @@ pub fn read_agent_conversation(
             if name != suffix && !(provider == "codex" && name.ends_with(&format!("-{suffix}"))) {
                 continue;
             }
-            let Ok(window) =
-                read_bounded_history_file_window(&file, before, 256 * 1024, WINDOW_BYTES)
-            else {
-                return ConversationPage::default();
+            let Ok(window) = read_bounded_history_file_window(&file, None, HEAD_BYTES, 0) else {
+                return None;
             };
-            if !identifies_conversation(&window.head, resume) {
-                continue;
+            if identifies_conversation(&window.head, resume) {
+                return Some(file);
             }
-            return parse_page(&window.bytes, window.start, resume);
         }
     }
-    ConversationPage::default()
+    None
 }
 
 /// When each conversation last recorded a user or assistant message, from the
