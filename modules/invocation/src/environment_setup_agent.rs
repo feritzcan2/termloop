@@ -9,7 +9,7 @@ use super::*;
 
 pub(super) const ENVIRONMENT_SETUP_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.environment-setup",
-    version: 2,
+    version: 3,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.environment-setup.md"),
 };
 

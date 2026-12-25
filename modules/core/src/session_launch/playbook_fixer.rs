@@ -47,7 +47,7 @@ impl CoreRuntime {
             instructions: agent.instructions,
             outside_tools: Vec::new(),
         });
-        task.run_environment = Some(run.container.evaluator_context(&run.setup));
+        task.run_environment = Some(self.told_run_environment(project_id, run));
         let Some(mut plan) = self.plan_evaluator_launch_in(
             project_id,
             workspace.directory.clone(),

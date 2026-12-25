@@ -4,8 +4,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::killed::Bounds;
 use super::{
-    ContainerRuntime, RUN_SETUP_OUTPUT_MAX_BYTES, RunContainer, RunContainerFailure,
+    CommandUser, ContainerRuntime, RUN_SETUP_OUTPUT_MAX_BYTES, RunContainer, RunContainerFailure,
     RunContainerRequest, lock,
 };
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
@@ -111,10 +112,15 @@ impl RunContainer {
         let Some(build) = build else {
             return Ok(None);
         };
-        let tries = |command: &str, at_most: Duration| {
+        let tries = |user: CommandUser, command: &str, at_most: Duration| {
             let timeout = at_most.min(self.time_left(&lock(&self.state)));
-            // Room for the line that says how much was left out.
-            self.execute(command, timeout, RUN_SETUP_OUTPUT_MAX_BYTES - 1_024)
+            let bounds = Bounds {
+                timeout,
+                // Room for the line that says how much was left out.
+                output_max_bytes: RUN_SETUP_OUTPUT_MAX_BYTES - 1_024,
+                gives_up: false,
+            };
+            self.execute_as(user, command, bounds)
                 .map(|(code, output, _)| Tried {
                     command: command.to_owned(),
                     code,
@@ -122,11 +128,13 @@ impl RunContainer {
                 })
                 .map_err(gone)
         };
-        let built = tries(build, self.command_timeout())?;
+        let built = tries(CommandUser::Own, build, self.command_timeout())?;
         if built.code == Some(0)
             && let Some(test) = test
         {
-            let tested = tries(test, self.command_timeout().min(TESTS_SHOWN_AFTER))?;
+            // As agents run tests later.
+            let at_most = self.command_timeout().min(TESTS_SHOWN_AFTER);
+            let tested = tries(CommandUser::OwnWithoutProxy, test, at_most)?;
             if tested.code.is_some_and(|code| code != 0) {
                 return Ok(Some(tested));
             }

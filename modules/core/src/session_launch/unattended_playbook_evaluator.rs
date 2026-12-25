@@ -172,7 +172,7 @@ impl CoreRuntime {
         context.run_environment = prepared
             .run
             .as_ref()
-            .map(|run| run.container.evaluator_context(&run.setup));
+            .map(|run| self.told_run_environment(project_id, run));
         // Decided here once for this run, and told to it and kept with its
         // answer.
         context.reading_only = self

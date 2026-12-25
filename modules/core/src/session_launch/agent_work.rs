@@ -46,7 +46,7 @@ impl CoreRuntime {
                 instructions: agent.instructions,
                 outside_tools: Vec::new(),
             },
-            run_environment: run.container.evaluator_context(&run.setup),
+            run_environment: self.told_run_environment(&work.project_id, run),
             repository_rules: prepared.repository_rules.clone(),
             github_cli: prepared.github_cli,
             protected_paths,

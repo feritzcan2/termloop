@@ -6,7 +6,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-run-environment",
-    version: 4,
+    version: 5,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-run-environment.md"
     ),
@@ -25,6 +25,7 @@ pub(super) const PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE: PromptTemplate = Prom
 /// All setup outputs together, as JSON text. The prompt is one command-line
 /// argument, whose length the operating system bounds.
 const SETUP_OUTPUT_TOTAL_MAX_BYTES: usize = 8 * 1024;
+const KNOWN_FAILURES_MAX_BYTES: usize = 2 * 1024;
 const SETUP_COMMAND_SHOWN_MAX_BYTES: usize = 300;
 
 /// The container an unattended evaluator may run commands in. The limits are
@@ -43,6 +44,9 @@ pub struct PlaybookEvaluatorRunEnvironment {
     pub setup: Vec<PlaybookEvaluatorSetupCommand>,
     /// Why the Project itself is not built or tested there, if it is not.
     pub unbuilt: Option<UnbuiltReason>,
+    /// Tests that failed there on the tracked branch, as the setup's agent
+    /// said: untrusted.
+    pub known_failures: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -204,6 +208,18 @@ pub(super) fn bind_run_environment(
             },
         ),
         ("setup_results", lines),
+        (
+            "known_failures",
+            environment
+                .known_failures
+                .as_deref()
+                .map(|text| ci_results::clean_tail(text, KNOWN_FAILURES_MAX_BYTES))
+                .filter(|text| !text.is_empty())
+                .map_or_else(
+                    || "none recorded".to_owned(),
+                    |text| serde_json::to_string(&text).expect("strings serialize"),
+                ),
+        ),
     ];
     let ordered = bindings
         .iter()

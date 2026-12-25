@@ -7,6 +7,7 @@ use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 mod cache;
 mod cache_layer;
 mod disk;
+mod downloads;
 pub(crate) mod git_copy;
 mod internet;
 mod killed;

@@ -94,7 +94,7 @@ pub(super) struct Bounds {
 /// of the other's there.
 pub(super) fn note_of(user: CommandUser) -> &'static str {
     match user {
-        CommandUser::Own => "/tmp/.termloop-own",
+        CommandUser::Own | CommandUser::OwnWithoutProxy => "/tmp/.termloop-own",
         CommandUser::Root => "/tmp/.termloop-root",
     }
 }

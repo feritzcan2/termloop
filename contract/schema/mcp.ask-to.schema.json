@@ -2976,6 +2976,10 @@
         "asRoot": {
           "description": "Run it as root of the container, to install programs. Refused unless the run's network is internet. Leave it out for everything else.",
           "type": "boolean"
+        },
+        "downloads": {
+          "description": "The command downloads something, so it gets the variables that name the proxy. Leave it out for tests: they would read the variables, too, and could fail for that reason alone.",
+          "type": "boolean"
         }
       }
     },
@@ -3021,6 +3025,10 @@
           "minimum": 1,
           "maximum": 1800,
           "x-rust-type": "u32"
+        },
+        "asTest": {
+          "description": "Run it as testCommand and the later agents' tests are run: without the variables that name the proxy, so nothing can be downloaded.",
+          "type": "boolean"
         }
       }
     },
@@ -3079,6 +3087,11 @@
           "type": "string",
           "minLength": 1,
           "maxLength": 1000
+        },
+        "knownFailures": {
+          "description": "Tests you saw fail here on the untouched repository, one per line with the reason. Agents that change the code are told.",
+          "type": "string",
+          "maxLength": 2000
         },
         "needs": {
           "description": "A registry only a person can open. It ends your run.",

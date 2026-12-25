@@ -49,7 +49,7 @@ fn a_setups_agent_is_a_run_that_can_be_followed() {
         assert_eq!(status["agentRunId"], id);
         assert!(status.get("agentRun").is_none());
 
-        bench.run_command("gem --version", None).unwrap();
+        bench.run_command("gem --version", None, false).unwrap();
         assert!(look(&mut watch, runtime) && !look(&mut watch, runtime));
         bench.submit(ruby("bundle exec rake wrong"));
         bench.submit(ruby("bundle exec rake test"));
