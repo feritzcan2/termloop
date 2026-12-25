@@ -14,7 +14,7 @@ export type AgentRules = Pick<ProjectRunEnvironmentDto, "protectedPaths" | "fixe
 export interface RunEnvironmentPort {
   read(projectId: string): Promise<RunEnvironmentResult<RunEnvironmentStatus>>;
   /** Has the server prepare the Project anew. */
-  retry(projectId: string): Promise<RunEnvironmentResult<ProjectEnvironmentAutomationAnswer>>;
+  retry(projectId: string, takeOver: boolean): Promise<RunEnvironmentResult<ProjectEnvironmentAutomationAnswer>>;
   /** Saves `next`, unless the server no longer has `base`. */
   saveRules(projectId: string, base: AgentRules, next: AgentRules): Promise<RunEnvironmentResult<ProjectRunEnvironmentDto>>;
 }

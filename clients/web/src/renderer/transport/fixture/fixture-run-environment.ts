@@ -50,8 +50,8 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
       level: "recipe", canRetry: false, waitingFor: "registryPassword", registry: { host: "pkgs.dev.azure.com", kind: "nuget", reason: "rejected" },
     });
     case "proj-billing": return automation("nothingToBuild", "The repository has only documents, so there is nothing to build or test.", { level: "nothingToBuild" });
-    case "proj-search": return automation("manual", "A person set this environment up, so the server leaves it as it is.");
-    case "proj-mailer": return automation("off", "An admin turned the environment off.");
+    case "proj-search": return automation("manual", "A person set this environment up, so the server leaves it as it is.", { canTakeOver: true });
+    case "proj-mailer": return automation("off", "An admin turned the environment off.", { canTakeOver: true });
     default: return READY;
   }
 }
@@ -91,10 +91,10 @@ export function fixtureRunEnvironment(admin: boolean, stepMs = 5_000, state: Con
       const now = shownTo(admin, prepared(projectId));
       return settle({ ok: true, value: { configuration: environment(projectId), runtime: state === "available" ? FIXTURE_RUNTIME : { program: "docker", state }, ...now } });
     },
-    retry: (projectId) => {
+    retry: (projectId, takeOver) => {
       if (!admin) return settle(refused);
       const { automation: now } = prepared(projectId);
-      if (!now?.canRetry) return settle({ ok: true, value: { accepted: false, refusal: now?.state === "settingUp" ? "alreadyRunning" : "notManaged" } });
+      if (!now?.canRetry && !(takeOver && now?.canTakeOver)) return settle({ ok: true, value: { accepted: false, refusal: now?.state === "settingUp" ? "alreadyRunning" : "notManaged" } });
       begun.set(projectId, Date.now());
       return settle({ ok: true, value: { accepted: true } });
     },

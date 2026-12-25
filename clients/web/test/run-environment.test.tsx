@@ -183,7 +183,7 @@ describe("the pages", () => {
   it("say every state in the settings, with no form for the environment", async () => {
     for (const [id, said, again] of [
       ["payments", "Agents build and test this Project on the server.", "Prepare again"], ["notify", "wrong or expired", "Replace password"],
-      ["billing", "only documents", undefined], ["search", "Set up by hand.", undefined], ["mailer", "Turned off.", undefined], ["catalog", "Not prepared yet", "Try again"],
+      ["billing", "only documents", undefined], ["search", "Set up by hand.", "Let TermLoop prepare it"], ["mailer", "Turned off.", "Let TermLoop prepare it"], ["catalog", "Not prepared yet", "Try again"],
       ["infra", "Packages come from pkgs.acme.example.", "Add password"], ["checkout", "own build did not work", "Try again"], ["ledger", "Preparing: installing packages", undefined],
     ] as const) {
       await open(`#/projects/proj-${id}/settings`);
@@ -200,7 +200,7 @@ describe("the pages", () => {
     const retry = vi.fn<RunEnvironmentPort["retry"]>(async () => ({ ok: true, value: { accepted: false, refusal: "alreadyRunning" } }));
     await open("#/projects/proj-checkout/settings", "admin", { retry });
     await press(section(), "Try again");
-    expect(retry).toHaveBeenCalledWith("proj-checkout");
+    expect(retry).toHaveBeenCalledWith("proj-checkout", false);
     expect(section().querySelector("[role=alert]")!.textContent).toBe("The server is preparing it already.");
     retry.mockResolvedValue({ ok: true, value: { accepted: true } });
     await press(section(), "Try again");
@@ -311,7 +311,7 @@ describe("the port", () => {
     const { environment, sent } = port(VIEWER, () => got);
     expect(await environment.read("p")).toEqual({ ok: true, value: READY });
     sent.length = 0;
-    for (const result of [environment.saveRules("p", RULES, RULES), environment.retry("p")]) expect((await result).ok).toBe(false);
+    for (const result of [environment.saveRules("p", RULES, RULES), environment.retry("p", false)]) expect((await result).ok).toBe(false);
     expect(sent).toEqual([]);
     for (const method of ["project.runEnvironmentSet", "project.runEnvironmentRetry"]) {
       expect(runEnvironmentAllowed(method, "full", ADMIN)).toBe(true);
@@ -321,12 +321,21 @@ describe("the port", () => {
     expect(runEnvironmentAllowed("project.delete", "full", ADMIN)).toBe(false);
   });
 
+  it("offers to take over what a person set up or turned off, until an admin did", () => {
+    const shown = (more: Partial<ProjectEnvironmentAutomationDto>) => environmentState({ automation: { state: "manual", explanation: "The server prepares its own.", attempts: [], canRetry: false, ...more } });
+    expect(shown({ canTakeOver: true })).toMatchObject({ again: "Let TermLoop prepare it", takeOver: true, line: "Set up by hand. The server leaves it as it is." });
+    expect(shown({ state: "off", canTakeOver: true })).toMatchObject({ again: "Let TermLoop prepare it", takeOver: true });
+    expect(shown({ canRetry: true })).toMatchObject({ again: "Try again", takeOver: false, line: "The server prepares its own." });
+  });
+
   it("begins anew, and says when the server is older or refuses", async () => {
     const { environment, sent } = port(ADMIN, () => ({ accepted: true }));
-    expect(await environment.retry("p")).toEqual({ ok: true, value: { accepted: true } });
+    expect(await environment.retry("p", false)).toEqual({ ok: true, value: { accepted: true } });
     expect(sent).toEqual([{ method: "project.runEnvironmentRetry", params: { projectId: "p" } }]);
-    expect(await port(ADMIN, () => new ControlFailure("methodNotFound", "no")).environment.retry("p")).toMatchObject({ message: expect.stringContaining("older version") });
-    expect(await port(ADMIN, () => new ControlFailure("capabilityDenied", "no")).environment.retry("p")).toMatchObject({ message: "The server does not allow this device to do that." });
+    await environment.retry("p", true);
+    expect(sent.at(-1)).toEqual({ method: "project.runEnvironmentRetry", params: { projectId: "p", takeOver: true } });
+    expect(await port(ADMIN, () => new ControlFailure("methodNotFound", "no")).environment.retry("p", false)).toMatchObject({ message: expect.stringContaining("older version") });
+    expect(await port(ADMIN, () => new ControlFailure("capabilityDenied", "no")).environment.retry("p", false)).toMatchObject({ message: "The server does not allow this device to do that." });
   });
 });
 

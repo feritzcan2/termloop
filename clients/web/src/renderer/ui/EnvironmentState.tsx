@@ -88,7 +88,7 @@ function Tried(props: { state: EnvironmentState; projectId: string; access: RunE
     if (busy || !port) return;
     setBusy(true);
     setError(null);
-    void port.retry(projectId).then(async (result) => {
+    void port.retry(projectId, state.takeOver).then(async (result) => {
       if (!result.ok) setError(result.message);
       else if (result.value.accepted) setAsked(true);
       else setError((result.value.refusal && REFUSALS[result.value.refusal]) ?? "The server did not do it.");
