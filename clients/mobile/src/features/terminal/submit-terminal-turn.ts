@@ -1,4 +1,10 @@
 import type { TerminalAttachment } from "../../application/ports";
+import { terminalPasteBytes } from "../../presentation/terminal-paste";
+
+// Without explicit paste boundaries Codex can consume Enter as part of a typing burst.
+export function composerBytes(text: string, agentId: string | null | undefined): Uint8Array {
+  return agentId === "codex" ? terminalPasteBytes(text) : new TextEncoder().encode(text);
+}
 
 // Do not retry either write: a missing receipt is an unknown outcome. Keep the
 // caller's draft until both writes settle on the same attachment.

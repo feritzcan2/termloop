@@ -1,7 +1,7 @@
+import { terminalPasteBytes } from "../../presentation/terminal-paste";
 import type { AgentStatusDto, SessionDto } from "@termloop/contract/current";
 
 import type { MobileRuntime, TerminalAttachment } from "../../application/ports";
-import { reviewPasteBytes } from "../../presentation/change-review-notes";
 import { submitTerminalTurn } from "../terminal/submit-terminal-turn";
 
 /// Category and action identifiers shared with the gateway payload and the Watch.
@@ -85,7 +85,7 @@ export async function performAgentNotificationAction(
     if (!await stillAllowed()) return false;
     const deliver = async (open: TerminalAttachment, bytes: Uint8Array) => { await open.input(bytes); return true; };
     if (action.kind === "reply") {
-      return await submitTerminalTurn(attachment, reviewPasteBytes(action.text), () => connected, deliver);
+      return await submitTerminalTurn(attachment, terminalPasteBytes(action.text), () => connected, deliver);
     }
     return connected && await deliver(attachment, new Uint8Array([action.kind === "approve" ? 13 : 27]));
   } catch {

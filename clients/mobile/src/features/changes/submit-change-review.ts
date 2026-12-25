@@ -1,6 +1,7 @@
+import { terminalPasteBytes } from "../../presentation/terminal-paste";
 import type { SessionDto } from "@termloop/contract/current";
 import type { MobileRuntime, TerminalAttachment } from "../../application/ports";
-import { MAX_REVIEW_MESSAGE_BYTES, reviewMessageBytes, reviewPasteBytes, taskReviewAgents } from "../../presentation/change-review-notes";
+import { MAX_REVIEW_MESSAGE_BYTES, reviewMessageBytes, taskReviewAgents } from "../../presentation/change-review-notes";
 import { submitTerminalTurn } from "../terminal/submit-terminal-turn";
 
 export async function submitChangeReview(
@@ -44,7 +45,7 @@ export async function submitChangeReview(
     await ready;
     clearTimeout(timer);
     await validateTarget();
-    const sent = await submitTerminalTurn(attachment, reviewPasteBytes(message),
+    const sent = await submitTerminalTurn(attachment, terminalPasteBytes(message),
       () => !signal.aborted && connected,
       async (open, bytes) => { await open.input(bytes); return true; });
     if (!sent) throw new Error("Feedback delivery was interrupted. Check the agent before sending again.");

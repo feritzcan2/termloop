@@ -1,7 +1,8 @@
+import { terminalPasteBytes } from "../../src/presentation/terminal-paste";
 import { describe, expect, it } from "vitest";
 import {
   buildReviewMessage, createReviewNote, diffReviewLine, MAX_REVIEW_NOTES, MAX_REVIEW_NOTE_CHARS,
-  reviewMessageBytes, reviewPasteBytes, taskReviewAgents, updateReviewNotes,
+  reviewMessageBytes, taskReviewAgents, updateReviewNotes,
 } from "../../src/presentation/change-review-notes";
 import { fixtureSessions, fixtureTasks, fixtureTaskWorktreeChanges } from "../../src/fixtures/mobile-overview";
 
@@ -47,7 +48,7 @@ describe("mobile line feedback", () => {
     expect(message).toContain("Snapshot: snapshot-a");
     expect(message).toContain("## src/b.ts:12 (old) · lossy display path");
     expect(message).toContain("First\nline�[201~�");
-    const paste = new TextDecoder().decode(reviewPasteBytes(message));
+    const paste = new TextDecoder().decode(terminalPasteBytes(message));
     expect(paste).toBe(`\u001b[200~${message}\u001b[201~`);
     expect(reviewMessageBytes("🙂İ")).toBe(6);
   });

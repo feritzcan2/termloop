@@ -1,3 +1,4 @@
+import { safePasteText } from "./terminal-paste";
 import type { SessionDto, TaskDto, TaskWorktreeChangeEntryDto } from "@termloop/contract/current";
 
 export const MAX_REVIEW_NOTES = 32;
@@ -61,7 +62,7 @@ export function taskReviewAgents(task: TaskDto, sessions: readonly SessionDto[])
 export function buildReviewMessage(taskTitle: string, notes: readonly ReviewNote[]): string {
   const sections = notes.map((note) => {
     const encoding = note.pathEncoding === "lossy" ? " · lossy display path" : "";
-    return `## ${singleLine(note.displayPath)}:${note.lineNumber} (${note.lineSide})${encoding}\nSource: Local changes · ${note.side}\nSnapshot: ${singleLine(note.observationId)}\n\n${safeReviewText(note.body).trim()}`;
+    return `## ${singleLine(note.displayPath)}:${note.lineNumber} (${note.lineSide})${encoding}\nSource: Local changes · ${note.side}\nSnapshot: ${singleLine(note.observationId)}\n\n${safePasteText(note.body).trim()}`;
   });
   return `Review notes — ${singleLine(taskTitle)}\n\n${sections.join("\n\n")}`;
 }
@@ -70,14 +71,6 @@ export function reviewMessageBytes(message: string): number {
   return new TextEncoder().encode(message).byteLength;
 }
 
-export function reviewPasteBytes(message: string): Uint8Array {
-  return new TextEncoder().encode(`\u001b[200~${safeReviewText(message)}\u001b[201~`);
-}
-
 function singleLine(value: string): string {
-  return safeReviewText(value).replace(/\s+/g, " ").trim();
-}
-
-function safeReviewText(value: string): string {
-  return value.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, "�");
+  return safePasteText(value).replace(/\s+/g, " ").trim();
 }

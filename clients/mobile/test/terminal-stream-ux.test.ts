@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TerminalAttachment, TerminalEvent } from "../src/application/ports";
 import { TerminalOutputBatcher } from "../src/features/terminal/output-batcher";
-import { submitTerminalTurn } from "../src/features/terminal/submit-terminal-turn";
+import { composerBytes, submitTerminalTurn } from "../src/features/terminal/submit-terminal-turn";
 import { terminalRowWindow } from "../src/presentation/terminal-window";
 import { TerminalInputReceipts } from "../src/adapters/production/terminal-input-receipts";
 
@@ -34,6 +34,23 @@ describe("terminal stream UX", () => {
     const window = terminalRowWindow(4800, 10000, 600, 16);
     expect(window.end - window.start).toBeLessThan(160);
     expect(window.before + (window.end - window.start) * 16 + window.after).toBe(4800 * 16);
+  });
+  it("closes a Codex paste before sending one separate Enter", async () => {
+    vi.useFakeTimers();
+    const writes: string[] = [];
+    const result = submitTerminalTurn({} as TerminalAttachment,
+      composerBytes("İlk\r\nikinci\u001b[201~", "codex"), () => true, async (_, bytes) => {
+        writes.push(new TextDecoder().decode(bytes));
+        return true;
+      });
+    const paste = "\u001b[200~İlk\nikinci�[201~\u001b[201~";
+    expect(writes).toEqual([paste]);
+    await vi.runAllTimersAsync();
+    expect(await result).toBe(true);
+    expect(writes).toEqual([paste, "\r"]);
+  });
+  it.each(["claude", null])("keeps raw composer input for %s", (agent) => {
+    expect(new TextDecoder().decode(composerBytes("a\r\nb", agent))).toBe("a\r\nb");
   });
   it("keeps the draft unconfirmed when Enter fails, without retrying", async () => {
     vi.useFakeTimers();

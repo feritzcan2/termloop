@@ -10,7 +10,7 @@ import {
 } from "@/presentation/terminal-buffer";
 import { scrollSequence, supportsTerminalWheel, terminalLiveSequence } from "@/presentation/terminal-scroll";
 import { attachedImageMessage } from "@/presentation/terminal-image-message";
-import { submitTerminalTurn } from "./submit-terminal-turn";
+import { composerBytes, submitTerminalTurn } from "./submit-terminal-turn";
 import { TerminalOutputBatcher } from "./output-batcher";
 import { TerminalSessionState } from "./terminal-session-state";
 import { useAppLifecycle } from "@/platform/app-lifecycle";
@@ -89,6 +89,7 @@ export function useTerminalSession(
   const encoder = useMemo(() => new TextEncoder(), []);
 
   const sessionId = session?.id;
+  const agentId = session?.process.agent_id;
   const runtimeEpoch = session?.runtime_epoch;
 
   useEffect(() => {
@@ -224,12 +225,12 @@ export function useTerminalSession(
     submittingRef.current = true;
     setSubmitting(true);
     try {
-      return await submitTerminalTurn(open, encoder.encode(text), () => attachment.current === open, deliver);
+      return await submitTerminalTurn(open, composerBytes(text, agentId), () => attachment.current === open, deliver);
     } finally {
       submittingRef.current = false;
       setSubmitting(false);
     }
-  }, [canSend, deliver, encoder]);
+  }, [agentId, canSend, deliver]);
 
   const submitWithImage = useCallback(async (text: string, image: SelectedImage): Promise<boolean> => {
     if (!canSend || attachment.current === undefined || connectionId === undefined || sessionId === undefined) return false;
@@ -247,7 +248,7 @@ export function useTerminalSession(
       await open.reconnect();
       if (attachment.current !== open) return false;
       const message = attachedImageMessage(attachmentPath, text);
-      return await submitTerminalTurn(open, encoder.encode(message), () => attachment.current === open, deliver);
+      return await submitTerminalTurn(open, composerBytes(message, agentId), () => attachment.current === open, deliver);
     } catch (cause: unknown) {
       /// Even a failed HTTP upload may have invalidated the old iOS socket. Start a
       /// bounded refresh so ordinary typing recovers without closing the app.
@@ -255,7 +256,7 @@ export function useTerminalSession(
       setImageError(cause instanceof Error ? cause.message : "The image could not be delivered.");
       return false;
     }
-  }, [canSend, connectionId, deliver, encoder, reconnect, runtime.images, sessionId]);
+  }, [agentId, canSend, connectionId, deliver, reconnect, runtime.images, sessionId]);
 
   const scrollBack = useCallback((lines: number) => {
     const open = attachment.current;
