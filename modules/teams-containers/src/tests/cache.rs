@@ -173,7 +173,7 @@ fn a_warm_up_fills_a_new_volume_and_leaves_only_that() {
     let folders = Folders::new();
     let cli = engine(|call| exited(0, if is_command(call) { "done" } else { "" }));
     let request = filling(&folders);
-    let warmed = runtime(&folders, cli.clone()).warm_up(&request);
+    let warmed = runtime(&folders, cli.clone()).warm_up(&request, &[]);
     assert!(warmed.failure.is_none() && warmed.leftover.is_none());
     assert_eq!(
         warmed
@@ -235,7 +235,7 @@ fn a_warm_up_stops_at_its_first_failure_and_says_how_it_ended() {
         let second = is_command(call) && call.last().unwrap() == "second";
         exited(if second { 3 } else { 0 }, "")
     });
-    let warmed = runtime(&folders, cli).warm_up(&filling(&folders));
+    let warmed = runtime(&folders, cli).warm_up(&filling(&folders), &[]);
     assert!(warmed.failure.is_none());
     assert_eq!(
         warmed
@@ -257,7 +257,7 @@ fn a_warm_up_stops_at_its_first_failure_and_says_how_it_ended() {
             },
         )
     });
-    let warmed = runtime(&folders, cli).warm_up(&filling(&folders));
+    let warmed = runtime(&folders, cli).warm_up(&filling(&folders), &[]);
     assert_eq!(warmed.failure, Some(RunContainerFailure::DiskLimit));
 
     // A container that stays could still write the volume.
@@ -268,7 +268,7 @@ fn a_warm_up_stops_at_its_first_failure_and_says_how_it_ended() {
             exited(0, "")
         }
     });
-    let warmed = runtime(&folders, cli).warm_up(&filling(&folders));
+    let warmed = runtime(&folders, cli).warm_up(&filling(&folders), &[]);
     assert_eq!(warmed.failure, Some(RunContainerFailure::CreateFailed));
     assert!(warmed.leftover.is_some());
 }
@@ -347,7 +347,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
             "test $(id -u) != 0 && cat /cache/store/package",
         ],
         RunCacheMount::Fill(volume.1.clone()),
-    ));
+    ), &[]);
     assert!(warmed.failure.is_none() && warmed.leftover.is_none());
     assert!(
         warmed

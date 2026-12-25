@@ -451,7 +451,7 @@ fn a_cache_that_could_not_be_opened_is_none() {
             }
             is_command(call).then(|| exited(command, "")).flatten()
         });
-        let warmed = runtime(&folders, cli.clone()).warm_up(&request);
+        let warmed = runtime(&folders, cli.clone()).warm_up(&request, &[]);
         assert_eq!(warmed.failure, expected);
         let asked = cli
             .calls_of("exec")
@@ -517,7 +517,7 @@ fn a_real_engine_layers_a_run_over_a_cache_it_cannot_change() {
             "mkdir -p /cache/go/mod && echo one > /cache/go/mod/file && ln -s nowhere /cache/dangling && dd if=/dev/zero of=/cache/big bs=1M count=600 2>/dev/null && chmod -R a-w /cache/go",
         ],
         RunCacheMount::Fill(volume.1.clone()),
-    ));
+    ), &[]);
     assert!(warmed.failure.is_none(), "{:?}", warmed.commands);
 
     let start = || {

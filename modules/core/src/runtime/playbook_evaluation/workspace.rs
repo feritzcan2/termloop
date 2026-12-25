@@ -56,6 +56,8 @@ pub const EVALUATION_WORKSPACES_PER_PROJECT: usize = 4;
 /// requests read (`request/turn.rs`): a request keeps its place for good, so
 /// more evaluators may only be given places nobody had.
 const EVALUATION_SLOTS: [usize; EVALUATION_WORKSPACES_PER_PROJECT] = [0, 1, 4, 5];
+/// Of what the server does by itself, which no run ever waits for.
+const BACKGROUND_SLOT: usize = 6;
 /// The wait reason of a step whose Project has no free workspace, or whose
 /// server has no free run container.
 pub(crate) const NO_FREE_WORKSPACE: &str = "evaluationCapacity";
@@ -404,18 +406,28 @@ pub(crate) struct EvaluationWorkspacePool {
 
 /// Every place a Project's worktrees can have.
 pub(crate) fn workspace_slots() -> impl Iterator<Item = usize> {
-    EVALUATION_SLOTS.into_iter().chain(REQUEST_WORKSPACES)
+    EVALUATION_SLOTS
+        .into_iter()
+        .chain(REQUEST_WORKSPACES)
+        .chain([BACKGROUND_SLOT])
 }
 
 impl EvaluationWorkspacePool {
+    /// The place for what the server does by itself, while nothing else is at
+    /// work.
+    pub(super) fn background_slot(&self) -> Option<usize> {
+        self.leases.is_empty().then_some(BACKGROUND_SLOT)
+    }
+
     /// Every place for a container is taken: by runs, setups, and cache
     /// warm-ups of all Projects together, those being removed included. Each
     /// has at most one proxy container beside its own, and before that a short
-    /// one that readies its volumes; both belong to its place.
+    /// one that readies its volumes; both belong to its place. What the server
+    /// does by itself takes none, as it must not keep a run waiting.
     pub(super) fn containers_are_full(&self, jobs_at_once: u32) -> bool {
         self.leases
             .values()
-            .filter(|lease| lease.run.is_some())
+            .filter(|lease| lease.run.is_some() && lease.slot != BACKGROUND_SLOT)
             .count()
             >= jobs_at_once as usize
     }

@@ -51,6 +51,7 @@ fn made(project_id: &str) -> (ProjectRunEnvironment, Option<ProjectRunCache>) {
                 outcome: RunCacheWarmUpOutcome::Succeeded,
                 commands: vec![],
             },
+            packages: None,
         }),
     )
 }

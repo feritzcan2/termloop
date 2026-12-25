@@ -4,11 +4,12 @@
 //! checked without one. Where it has none, the same agent decides by reading
 //! only. Nothing ever runs on the server itself instead.
 
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use serde_json::Value;
 use termloop_domain::{
-    PlaybookEvaluationOutcome, PlaybookFixerOutcome, ProjectRunEnvironment, TeamAgentPermission,
+    PlaybookEvaluationOutcome, PlaybookFixerOutcome, ProjectRunEnvironment, RunPackage,
+    TeamAgentPermission,
 };
 
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
@@ -48,6 +49,8 @@ const RUN_ENVIRONMENT_REASONS: [&str; 8] = [
 pub struct EndedRunContainer {
     run_id: String,
     container: Arc<RunContainer>,
+    /// Packages that it had to download, asked before it goes.
+    missing: OnceLock<Vec<RunPackage>>,
 }
 
 impl EndedRunContainer {
@@ -57,12 +60,15 @@ impl EndedRunContainer {
         Self {
             run_id: run_id.to_owned(),
             container,
+            missing: OnceLock::new(),
         }
     }
 
     /// Blocking: never call it under the core lock. False when the container
     /// may still exist.
     pub fn remove(&self) -> bool {
+        self.missing
+            .get_or_init(|| self.container.missing_packages());
         self.container.remove() || self.container.has_ended_by_itself()
     }
 }
@@ -259,6 +265,9 @@ impl CoreRuntime {
     /// waiting steps forward. One that may still exist is handed out again.
     pub fn settle_ended_run_container(&mut self, ended: EndedRunContainer, removed: bool) {
         if removed {
+            let project_id = ended.container.environment().project_id.clone();
+            let missing = ended.missing.into_inner().unwrap_or_default();
+            self.note_missing_packages(&project_id, missing);
             self.end_evaluation_workspace_lease(&ended.run_id);
         } else {
             self.playbook_evaluation

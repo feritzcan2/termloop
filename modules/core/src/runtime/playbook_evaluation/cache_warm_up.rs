@@ -13,7 +13,7 @@ use termloop_teams_containers::own_docker::OwnDocker;
 use serde_json::{Value, json};
 use termloop_domain::{
     ProjectRunCache, ProjectRunEnvironment, RunCacheCommand, RunCacheCommandOutcome,
-    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
+    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunPackage,
 };
 use termloop_invocation::{PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome};
 use termloop_platform::Cancellation;
@@ -44,7 +44,7 @@ const ALREADY_WARMING: &str = "alreadyWarming";
 #[derive(Default)]
 pub(crate) struct RunCaches {
     /// The warm-ups under way, by Project.
-    warming: HashMap<String, Warming>,
+    pub(super) warming: HashMap<String, Warming>,
     /// The volumes needed when the engine's were last compared. `None` before
     /// that, as after a restart: an earlier daemon may have left some.
     needed: Option<BTreeSet<String>>,
@@ -59,11 +59,11 @@ impl RunCaches {
     }
 }
 
-struct Warming {
-    volume: String,
-    branch: String,
-    started_at_epoch_ms: u64,
-    environment: ProjectRunEnvironment,
+pub(super) struct Warming {
+    pub(super) volume: String,
+    pub(super) branch: String,
+    pub(super) started_at_epoch_ms: u64,
+    pub(super) environment: ProjectRunEnvironment,
 }
 
 /// One warm-up to run outside the core lock.
@@ -74,6 +74,8 @@ pub struct CacheWarmUpPlan {
     environment: ProjectRunEnvironment,
     volume: String,
     registries: PackageRegistries,
+    /// Those that runs needed beside what the commands fetch.
+    packages: Vec<RunPackage>,
 }
 
 /// How a warm-up ended.
@@ -81,6 +83,7 @@ pub struct CacheWarmUpEnd {
     commit: Option<String>,
     outcome: RunCacheWarmUpOutcome,
     commands: Vec<RunCacheCommand>,
+    packages: Vec<RunPackage>,
     leftover: Option<Arc<RunContainer>>,
 }
 
@@ -91,6 +94,7 @@ impl CacheWarmUpEnd {
             commit: None,
             outcome: RunCacheWarmUpOutcome::RunContainerFailed,
             commands: vec![],
+            packages: vec![],
             leftover: None,
         }
     }
@@ -137,16 +141,20 @@ impl CacheWarmUpPlan {
         let WarmedCache {
             failure,
             commands,
+            packages,
             leftover,
-        } = containers.warm_up(&RunContainerRequest {
-            run_id: self.request.run_id,
-            environment: self.environment,
-            source: PathBuf::from(&workspace.directory),
-            git,
-            cache: RunCacheMount::Fill(self.volume),
-            makes_image: false,
-            docker: OwnDocker::Off,
-        });
+        } = containers.warm_up(
+            &RunContainerRequest {
+                run_id: self.request.run_id,
+                environment: self.environment,
+                source: PathBuf::from(&workspace.directory),
+                git,
+                cache: RunCacheMount::Fill(self.volume),
+                makes_image: false,
+                docker: OwnDocker::Off,
+            },
+            &self.packages,
+        );
         let succeeded = commands
             .iter()
             .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
@@ -167,6 +175,7 @@ impl CacheWarmUpPlan {
                 None => RunCacheWarmUpOutcome::CommandFailed,
             },
             commands: commands.into_iter().map(recorded).collect(),
+            packages,
             leftover,
         }
     }
@@ -263,6 +272,11 @@ impl CoreRuntime {
             .ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
         let provider = pool.provider.clone().ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
         let slot = self.place_for_container(&project_id)?;
+        let packages = self
+            .saved_run_cache(&project_id)
+            .and_then(|cache| cache.packages.as_ref())
+            .map(|packages| packages.kept.clone())
+            .unwrap_or_default();
         let pool = &mut self.playbook_evaluation.workspaces;
         let run_id = format!("warm-up-{}", termloop_platform::generate_uuid_v4());
         let volume = containers.cache_volume_name();
@@ -310,6 +324,7 @@ impl CoreRuntime {
             environment,
             volume,
             registries: self.package_registries.clone(),
+            packages,
         })
     }
 
@@ -371,6 +386,15 @@ impl CoreRuntime {
                 .saved_run_cache(project_id)
                 .and_then(|saved| saved.current.clone()),
         };
+        let mut packages = self
+            .saved_run_cache(project_id)
+            .and_then(|saved| saved.packages.clone());
+        if let Some(packages) = &mut packages
+            && outcome == RunCacheWarmUpOutcome::Succeeded
+        {
+            // What did not come this time is not in there.
+            packages.kept = end.packages;
+        }
         self.store
             .record_project_run_cache(
                 &self.write_authority,
@@ -385,6 +409,7 @@ impl CoreRuntime {
                         outcome,
                         commands: end.commands,
                     },
+                    packages,
                 },
             )
             .map_err(crate::store_error)?;
@@ -512,7 +537,7 @@ impl CoreRuntime {
             .find(|environment| environment.project_id == project_id)
     }
 
-    fn saved_run_cache(&self, project_id: &str) -> Option<&ProjectRunCache> {
+    pub(super) fn saved_run_cache(&self, project_id: &str) -> Option<&ProjectRunCache> {
         self.store
             .project_run_caches()
             .iter()

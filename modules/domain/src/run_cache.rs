@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{RUN_SETUP_COMMAND_MAX_BYTES, RUN_SETUP_COMMANDS_MAX};
+use crate::{RUN_SETUP_COMMAND_MAX_BYTES, RUN_SETUP_COMMANDS_MAX, RunPackages};
 
 /// What the commands of one warm-up may leave as output, all together. More
 /// than the daemon keeps, since it says how much it left out.
@@ -18,6 +18,9 @@ pub struct ProjectRunCache {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<RunCacheVolume>,
     pub last_warm_up: RunCacheWarmUp,
+    /// Packages that runs needed beside those of the warm-up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub packages: Option<RunPackages>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -94,6 +97,7 @@ impl ProjectRunCache {
             && self.current.as_ref().is_none_or(|current| {
                 named(&current.branch) && named(&current.commit) && valid_volume(&current.volume)
             })
+            && self.packages.as_ref().is_none_or(RunPackages::is_valid)
             && commands.len() <= RUN_SETUP_COMMANDS_MAX
             && commands
                 .iter()
@@ -142,6 +146,7 @@ mod tests {
                     output: "x".repeat(output),
                 }],
             },
+            packages: None,
         };
         assert!(record("termloop-run-1-cache", RUN_CACHE_OUTPUT_MAX_BYTES).is_valid());
         assert!(!record("termloop-run-1-cache", RUN_CACHE_OUTPUT_MAX_BYTES + 1).is_valid());

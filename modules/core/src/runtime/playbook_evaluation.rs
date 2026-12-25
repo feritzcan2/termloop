@@ -1197,6 +1197,7 @@ impl CoreRuntime {
     }
 }
 
+pub mod cache_packages;
 pub mod cache_warm_up;
 pub(crate) mod change_comparison;
 pub(crate) mod commit_ci;

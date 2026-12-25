@@ -8,6 +8,7 @@ use termloop_domain::{RunNetwork, RunWorkspaceStorage};
 
 use super::cache::{CACHE_FOLDER, RunCacheMount};
 use super::cache_layer::{CHANGES_FOLDER, PREPARE_LAYER};
+use super::packages::SEED_FOLDER;
 use super::proxy::{NO_PROXY, PROXY_URL, network_name};
 use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
 
@@ -80,8 +81,8 @@ pub(super) fn writable_volumes(
     request: &RunContainerRequest,
 ) -> Vec<(String, &'static str)> {
     let mut volumes = run_volumes(name, request);
-    if let RunCacheMount::Fill(volume) = &request.cache {
-        volumes.push((volume.clone(), CACHE_FOLDER));
+    if let Some(volume) = request.cache.filled() {
+        volumes.push((volume.to_owned(), CACHE_FOLDER));
     }
     volumes
 }
@@ -259,6 +260,9 @@ pub(super) fn create_arguments(
     }
     match &request.cache {
         RunCacheMount::None | RunCacheMount::Fill(_) => {}
+        RunCacheMount::Refill { from, .. } => {
+            arguments.extend(["--volume".into(), format!("{from}:{SEED_FOLDER}:ro,nocopy")])
+        }
         RunCacheMount::Empty => arguments.extend([
             "--tmpfs".into(),
             format!("{CACHE_FOLDER}:ro,noexec,nosuid,nodev,size=4k,mode=755"),

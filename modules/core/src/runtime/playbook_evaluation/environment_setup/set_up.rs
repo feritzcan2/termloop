@@ -553,7 +553,7 @@ impl EnvironmentSetupPlan {
             let access = self.registries.access_of(&self.request.project_id);
             containers.reach_registries(access.clone());
             let started = termloop_platform::current_epoch_ms();
-            let warmed = containers.warm_up(&request);
+            let warmed = containers.warm_up(&request, &[]);
             *leftover = warmed.leftover;
             let commands = warmed
                 .commands
@@ -596,6 +596,7 @@ impl EnvironmentSetupPlan {
                     outcome: RunCacheWarmUpOutcome::Succeeded,
                     commands,
                 },
+                packages: None,
             });
         }
 

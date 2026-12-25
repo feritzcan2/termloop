@@ -170,7 +170,10 @@ impl Setting {
         if let Some(access) = access {
             limited.reach_registries(Some(access));
         }
-        limited.warm_up(&self.request(commands, RunCacheMount::Fill(self.volume.clone())))
+        limited.warm_up(
+            &self.request(commands, RunCacheMount::Fill(self.volume.clone())),
+            &[],
+        )
     }
 
     /// The server's own folder holds it nowhere either.

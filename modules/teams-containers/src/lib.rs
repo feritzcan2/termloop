@@ -36,6 +36,7 @@ pub mod killed;
 pub mod measures;
 pub mod memory_gate;
 pub mod own_docker;
+pub mod packages;
 mod platform;
 pub mod private_addresses;
 pub mod proxy;
@@ -639,6 +640,14 @@ impl ContainerRuntime {
                 .copy_into_builder(name, request)
                 .ok_or(RunContainerFailure::CopyFailed.into());
         }
+        if let RunCacheMount::Refill { .. } = &request.cache {
+            self.call(
+                &["exec", "--", name, "sh", "-c", packages::SEED],
+                packages::SEED_TIMEOUT,
+            )
+            .filter(ContainerAnswer::success)
+            .ok_or(RunContainerFailure::CopyFailed)?;
+        }
         let copies_cache =
             layer.is_none() && request.cache.is_for_reading() && request.environment.copies_cache();
         [Some(COPY), copies_cache.then_some(COPY_CACHE)]
@@ -714,7 +723,7 @@ impl RunContainerRequest {
     fn does_without_the_internet(&self) -> bool {
         self.environment.network == RunNetwork::Internet
             && !self.makes_image
-            && !matches!(self.cache, RunCacheMount::Fill(_))
+            && self.cache.filled().is_none()
     }
 }
 

@@ -157,8 +157,12 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
         rootless: bool,
     ) -> Result<Option<CacheLayer>, RunContainerFailure> {
-        let RunCacheMount::ReadOnly(volume) = &request.cache else {
-            return Ok(None);
+        let volume = match &request.cache {
+            RunCacheMount::ReadOnly(volume) => volume,
+            RunCacheMount::Refill { from, .. } if !self.has_volume(from)? => {
+                return Err(RunContainerFailure::CacheMissing);
+            }
+            _ => return Ok(None),
         };
         let environment = &request.environment;
         let wanted = self.program == ContainerProgram::Docker

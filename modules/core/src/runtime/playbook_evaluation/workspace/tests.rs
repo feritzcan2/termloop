@@ -312,7 +312,7 @@ fn no_evaluator_ever_gets_the_place_a_request_keeps() {
     let mut slots = workspace_slots().collect::<Vec<_>>();
     slots.sort_unstable();
     // Each once, and none left out: every folder there is has an owner.
-    assert_eq!(slots, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6]);
     // Stored requests name these.
     assert_eq!(REQUEST_WORKSPACES, 2..4);
 }

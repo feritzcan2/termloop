@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use termloop_domain::RunPackage;
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
 use crate::run_output::condensed;
@@ -38,13 +39,25 @@ pub enum RunCacheMount {
     ReadOnly(String),
     /// This new volume, to be filled.
     Fill(String),
+    /// The same, beginning with what another one holds.
+    Refill { volume: String, from: String },
 }
 
 impl RunCacheMount {
     pub fn volume(&self) -> Option<&str> {
         match self {
             Self::None | Self::Empty => None,
-            Self::ReadOnly(volume) | Self::Fill(volume) => Some(volume),
+            Self::ReadOnly(volume) | Self::Fill(volume) | Self::Refill { volume, .. } => {
+                Some(volume)
+            }
+        }
+    }
+
+    /// The new volume that a container writes.
+    pub(super) fn filled(&self) -> Option<&str> {
+        match self {
+            Self::Fill(volume) | Self::Refill { volume, .. } => Some(volume),
+            Self::None | Self::Empty | Self::ReadOnly(_) => None,
         }
     }
 
@@ -58,6 +71,8 @@ impl RunCacheMount {
 pub struct WarmedCache {
     pub failure: Option<RunContainerFailure>,
     pub commands: Vec<termloop_invocation::PlaybookEvaluatorSetupCommand>,
+    /// Those that were asked for beside the commands and came.
+    pub packages: Vec<RunPackage>,
     /// The container, when it could not be removed. It may still write the
     /// volume, so that is no cache then.
     pub leftover: Option<Arc<RunContainer>>,
@@ -75,14 +90,20 @@ impl ContainerRuntime {
 
     /// Runs the request's commands in a container that may write its cache
     /// volume, and removes it. Blocking. The first command that fails is the
-    /// last one that runs.
-    pub fn warm_up(self: &Arc<Self>, request: &RunContainerRequest) -> WarmedCache {
+    /// last one that runs. `packages` are fetched after them; one that does
+    /// not come is no failure.
+    pub fn warm_up(
+        self: &Arc<Self>,
+        request: &RunContainerRequest,
+        packages: &[RunPackage],
+    ) -> WarmedCache {
         let container = match self.create(request) {
             Ok(container) => container,
             Err(failure) => {
                 return WarmedCache {
                     failure: Some(failure),
                     commands: vec![],
+                    packages: vec![],
                     leftover: None,
                 };
             }
@@ -96,6 +117,11 @@ impl ContainerRuntime {
         let succeeded = commands
             .iter()
             .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
+        let packages = if succeeded {
+            container.fetch_packages(packages)
+        } else {
+            vec![]
+        };
         // A run without a copy of its own relies on it, so a cache for which
         // this failed is none.
         let opened = !succeeded || container.is_closed() || self.open_cache(&container.name);
@@ -108,6 +134,7 @@ impl ContainerRuntime {
                 (false, _) => Some(RunContainerFailure::CreateFailed),
             },
             commands,
+            packages,
             leftover: (!removed).then_some(container),
         }
     }
@@ -143,7 +170,7 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
         rootless: bool,
     ) -> Result<(), RunContainerFailure> {
-        let RunCacheMount::Fill(volume) = &request.cache else {
+        let Some(volume) = request.cache.filled() else {
             return Ok(());
         };
         self.created(&cache_volume_arguments(
@@ -154,7 +181,7 @@ impl ContainerRuntime {
         ))
     }
 
-    fn open_cache(&self, name: &str) -> bool {
+    pub(super) fn open_cache(&self, name: &str) -> bool {
         self.call(&["exec", "--", name, "sh", "-c", OPEN_CACHE], COPY_TIMEOUT)
             .is_some_and(|answer| answer.success())
     }
