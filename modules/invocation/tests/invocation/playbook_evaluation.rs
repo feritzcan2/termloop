@@ -963,15 +963,18 @@ fn a_run_with_a_container_gains_exactly_one_tool_and_a_longer_wait() {
                     .collect::<Vec<_>>()
             };
             assert_eq!(rest(&reads_policy), rest(&runs_policy));
-            let timeout = |launch: &termloop_invocation::LaunchPayload| {
-                launch
-                    .environment()
-                    .entries()
-                    .find(|(key, _)| *key == "MCP_TOOL_TIMEOUT")
-                    .map(|(_, value)| value.to_string_lossy().into_owned())
-            };
-            assert_eq!(timeout(&runs).as_deref(), Some("1620000"));
-            assert_eq!(timeout(&reads), None);
+            // A silent call is given up on its own clock.
+            for variable in ["MCP_TOOL_TIMEOUT", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] {
+                let timeout = |launch: &termloop_invocation::LaunchPayload| {
+                    launch
+                        .environment()
+                        .entries()
+                        .find(|(key, _)| *key == variable)
+                        .map(|(_, value)| value.to_string_lossy().into_owned())
+                };
+                assert_eq!(timeout(&runs).as_deref(), Some("1620000"));
+                assert_eq!(timeout(&reads), None);
+            }
         }
         let gained = runs_policy
             .iter()

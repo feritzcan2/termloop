@@ -191,6 +191,7 @@ export const PROFILED_DESKTOP_OPERATIONS = {
   companionTranscriptClear: "termloop:companion-transcript-clear",
   notifyAgentAttention: "termloop:agent-attention-notify",
   agentAttentionAcknowledge: "termloop:agent-attention-acknowledge",
+  agentPendingWakesMute: "termloop:agent-pending-wakes-mute",
   sessionRename: "termloop:session-rename",
   terminalLaunch: "termloop:terminal-launch",
   agentPreview: "termloop:agent-preview",

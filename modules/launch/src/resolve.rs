@@ -409,10 +409,10 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         );
     }
     if let Some(seconds) = mcp_tool_timeout_seconds.filter(|_| agent_id == "claude") {
-        environment = environment.with_explicit(
-            CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE,
-            (u64::from(seconds) * 1_000).to_string(),
-        );
+        let milliseconds = (u64::from(seconds) * 1_000).to_string();
+        environment = environment
+            .with_explicit(CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE, &milliseconds)
+            .with_explicit(CLAUDE_MCP_TOOL_IDLE_TIMEOUT_VARIABLE, &milliseconds);
     }
     // Print mode starts before a server is connected and may never see its
     // tools. The launch's own is waited for with `sleep`, where there is a

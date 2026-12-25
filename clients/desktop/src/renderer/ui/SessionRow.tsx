@@ -21,6 +21,10 @@ export type SessionMenuState = { sessionId: string; x: number; y: number; invoke
 /// until the daemon confirms it, so the source row carries the wait.
 export const ForkingSessionsContext = createContext<ReadonlySet<string>>(new Set());
 
+/// Hides a resting Agent's "Waiting" state until its next turn ends. Without a
+/// provider the row offers no control for it.
+export const MuteWaitingContext = createContext<((sessionId: string) => void) | undefined>(undefined);
+
 export type AskToSessionGroup = {
   source: Session;
   helpers: readonly { session: Session; source: Session; depth: number }[];
@@ -213,6 +217,7 @@ export function SessionRowButton({ session, agentStatus, reviewReady = false, su
   const subagents = liveAgentStatus?.subagents ?? [];
   const subagentSummary = subagents.length ? `${subagents.length} ${subagents.length === 1 ? "subagent" : "subagents"} running` : undefined;
   const forking = useContext(ForkingSessionsContext).has(session.id);
+  const muteWaiting = useContext(MuteWaitingContext);
   return (
     <button
       className={`session-item ${session.kind === "Agent" ? "agent" : "terminal"}${subagents.length ? " with-subagents" : ""}${session.run_configuration_id ? " run" : ""}${sessionIsImprover(session) ? " improver" : ""}${active ? " active" : ""}${visible ? " visible" : ""} state-${state.tone}`}
@@ -230,7 +235,7 @@ export function SessionRowButton({ session, agentStatus, reviewReady = false, su
       aria-expanded={menuOpen}
       data-session-id={session.id}
       onPointerDown={(event) => {
-        if ((event.target as HTMLElement).closest("[data-agent-todo-dismiss], [data-title-key-link], [data-presence-badge]")) return;
+        if ((event.target as HTMLElement).closest("[data-agent-todo-dismiss], [data-title-key-link], [data-presence-badge], [data-waiting-mute]")) return;
         dragListeners?.onPointerDown?.(event);
       }}
       title={session.process.cwd}
@@ -247,6 +252,10 @@ export function SessionRowButton({ session, agentStatus, reviewReady = false, su
           setDismissedPlanKey(currentPlanKey);
           return;
         }
+        if (muteWaiting && (event.target as HTMLElement).closest("[data-waiting-mute]")) {
+          muteWaiting(session.id);
+          return;
+        }
         select();
       }}
       onContextMenu={(event: ReactMouseEvent<HTMLButtonElement>) => {
@@ -260,7 +269,7 @@ export function SessionRowButton({ session, agentStatus, reviewReady = false, su
         openMenu(rect.left + 28, rect.top + rect.height / 2, event.currentTarget);
       }}
     >
-      <SessionRowContent session={session} agentStatus={liveAgentStatus} plan={plan} state={state} reviewReady={reviewReady} subtitle={subtitle} agentGlyph={agentGlyph} displayName={displayName} titleKey={titleKey} titleKeyLinked={Boolean(openTitleKey)} presenceBadge={presenceBadge} visible={visible} active={active} runCommand={runCommand} forking={forking} activityAge={activityAge} />
+      <SessionRowContent session={session} agentStatus={liveAgentStatus} plan={plan} state={state} reviewReady={reviewReady} subtitle={subtitle} agentGlyph={agentGlyph} displayName={displayName} titleKey={titleKey} titleKeyLinked={Boolean(openTitleKey)} presenceBadge={presenceBadge} visible={visible} active={active} runCommand={runCommand} forking={forking} waitingMutable={Boolean(muteWaiting) && state.id === "waiting"} activityAge={activityAge} />
     </button>
   );
 }
@@ -450,7 +459,7 @@ function AgentTodoTooltip({ plan }: { plan: AgentPlan }) {
   </span>;
 }
 
-function SessionRowContent({ session, agentStatus, plan, state, reviewReady, subtitle, agentGlyph = false, displayName, titleKey, titleKeyLinked = false, presenceBadge, visible, active, runCommand, forking = false, activityAge }: {
+function SessionRowContent({ session, agentStatus, plan, state, reviewReady, subtitle, agentGlyph = false, displayName, titleKey, titleKeyLinked = false, presenceBadge, visible, active, runCommand, forking = false, waitingMutable = false, activityAge }: {
   session: Session;
   agentStatus: AgentStatus | undefined;
   plan: AgentPlan | undefined;
@@ -466,6 +475,7 @@ function SessionRowContent({ session, agentStatus, plan, state, reviewReady, sub
   active: boolean;
   runCommand?: string | undefined;
   forking?: boolean;
+  waitingMutable?: boolean;
   activityAge?: string | undefined;
 }) {
   const provenance = sessionProvenance(session, subtitle, displayName);
@@ -511,7 +521,7 @@ function SessionRowContent({ session, agentStatus, plan, state, reviewReady, sub
           {plan ? <AgentTodoCount plan={plan} /> : null}
           {run ? <span className="row-run-kind">Run</span> : null}
           {improver ? <span className="row-improve-kind">Improver</span> : null}
-          {state.label ? <em className={`row-state ${state.tone}`} title={state.summary}>{state.label}</em> : null}
+          {state.label ? <em className={`row-state ${state.tone}`} title={state.summary}>{waitingMutable ? <span className="row-waiting-mute" data-waiting-mute="" title="Hide until it waits again. Its background work keeps running." aria-hidden="true">×</span> : null}{state.label}</em> : null}
           {activityAge ? <span className="row-age" title="Time since the last activity">{activityAge}</span> : null}
           {runner ? <span className={`row-agent${session.process.agent_id ? ` agent-${session.process.agent_id}` : ""}`}>{runner}</span> : null}
           {run && runCommand

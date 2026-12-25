@@ -217,6 +217,7 @@ pub(super) const SHARED_METHODS: &[&str] = &[
     "agent.profileList",
     "agent.statusList",
     "agent.attentionAcknowledge",
+    "agent.pendingWakesMute",
     "agent.observe",
     "steward.configurationGet",
     "steward.configurationSet",
