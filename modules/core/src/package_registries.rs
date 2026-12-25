@@ -11,8 +11,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
-pub use termloop_providers::package_registry::RegistryClient;
-use termloop_providers::package_registry::{
+pub use termloop_teams_registry::RegistryClient;
+use termloop_teams_registry::{
     RegistryAcceptance, RegistryCredential, RegistryCredentialMalformed, RegistryHost,
     RegistryKind, RelayedRegistry, RelayedUse, StoredRegistries, StoredRegistry,
     registries_from_private_document, registries_to_private_document,

@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use termloop_providers::package_registry::{
+use termloop_teams_registry::{
     Asked, RegistryCredential, RegistryHost, RelayedRegistry, RelayedUse, StandInAnswer,
     StandInRegistry,
 };
@@ -17,7 +17,7 @@ const NUGET_PACKAGE: &[u8] = include_bytes!("fixtures/acme.greeting.1.0.0.nupkg"
 
 fn access(
     files: &[(&str, &str)],
-    client: termloop_providers::package_registry::RegistryClient,
+    client: termloop_teams_registry::RegistryClient,
 ) -> RegistryAccess {
     let mut tree = termloop_gitio::TreeFiles::default();
     for (path, content) in files {
@@ -205,7 +205,7 @@ fn only_a_warm_up_has_a_relay_and_only_to_what_is_named() {
     let folders = Folders::new();
     let runtime = runtime(&folders, FakeCli::new(|_| exited(0, "")));
     let files = [(".npmrc", "registry=https://npm.acme.example:8443/")];
-    let client = termloop_providers::package_registry::RegistryClient::new().unwrap();
+    let client = termloop_teams_registry::RegistryClient::new().unwrap();
     runtime.reach_registries(Some(Arc::new(access(&files, client))));
     let request_of = |network, cache, makes_image| {
         let mut environment = environment();

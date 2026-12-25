@@ -14,7 +14,6 @@ mod jira_browse;
 mod jira_write;
 mod merged_pull_requests;
 mod openai_voice;
-pub mod package_registry;
 mod pull_request_action_comment;
 mod pull_request_changes;
 mod pull_request_commit_author;

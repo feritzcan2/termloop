@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use termloop_gitio::TreeFiles;
-use termloop_providers::package_registry::{RegistryHost, RegistryKind};
+use termloop_teams_registry::{RegistryHost, RegistryKind};
 
 use super::files::is_dotnet_file;
 

@@ -1,6 +1,8 @@
 //! Private package registries: which they are, the password an admin gave for
 //! one, and the relay that adds it to requests outside of every container.
 
+#![forbid(unsafe_code)]
+
 mod echo;
 mod reach;
 mod relay;

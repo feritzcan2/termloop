@@ -30,7 +30,7 @@ impl Setting {
             .runtime
             .configure_package_registries(
                 &setting.run.root,
-                termloop_providers::package_registry::RegistryClient::new(),
+                termloop_teams_registry::RegistryClient::new(),
             )
             .unwrap();
         setting.holds(&private());
@@ -232,7 +232,7 @@ fn a_repository_that_names_none_waits_for_nobody() {
 
 #[test]
 fn a_password_that_expires_later_is_said_and_the_environment_stays() {
-    use termloop_providers::package_registry::{RegistryHost, RelayedUse};
+    use termloop_teams_registry::{RegistryHost, RelayedUse};
     let mut setting = Setting::with_registries();
     assert_eq!(setting.gives()["accepted"], true);
     assert_eq!(setting.prepares(), [Recipe]);

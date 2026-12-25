@@ -2740,6 +2740,7 @@ dependencies = [
  "termloop-platform",
  "termloop-providers",
  "termloop-store",
+ "termloop-teams-registry",
  "termloop-teams-slack",
  "termloop-terminal",
  "thiserror 2.0.19",
@@ -2838,12 +2839,6 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "caseless",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
- "memchr",
- "rcgen",
  "reqwest",
  "serde",
  "serde_json",
@@ -2852,7 +2847,6 @@ dependencies = [
  "termloop-platform",
  "thiserror 2.0.19",
  "tokio",
- "tokio-rustls",
  "unicode-normalization",
  "zeroize",
 ]
@@ -2903,6 +2897,28 @@ dependencies = [
  "termloop-platform",
  "thiserror 2.0.19",
  "uuid",
+]
+
+[[package]]
+name = "termloop-teams-registry"
+version = "2.0.21"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "memchr",
+ "rcgen",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "termloop-platform",
+ "thiserror 2.0.19",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
 ]
 
 [[package]]

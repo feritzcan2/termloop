@@ -1,0 +1,27 @@
+[package]
+name = "termloop-teams-registry"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+# A registry on this machine, for the tests of others.
+test-support = []
+
+[dependencies]
+base64.workspace = true
+futures-util.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+memchr.workspace = true
+rcgen.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+termloop-platform = { path = "../platform" }
+thiserror.workspace = true
+tokio.workspace = true
+tokio-rustls.workspace = true
+zeroize.workspace = true

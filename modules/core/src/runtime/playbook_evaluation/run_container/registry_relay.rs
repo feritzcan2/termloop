@@ -1,7 +1,7 @@
 //! The way of a warm-up to private package registries. A container of its own
 //! on the run's network stands for them: it has no other network, no
 //! password, and only hands connections to this process, which asks the
-//! registry. See `termloop_providers::package_registry`.
+//! registry. See `termloop_teams_registry`.
 //!
 //! The run's proxy sends connections for exactly those hosts and ports there,
 //! so every tool finds them where the repository says they are.
@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::Duration;
 
 use termloop_platform::PipedProcess;
-use termloop_providers::package_registry::{
+use termloop_teams_registry::{
     RELAY_BRIDGE, RELAY_PORT_FIRST, RegistryClient, RegistryHost, RegistryRelay, RelayedRegistry,
     RelayedUse,
 };

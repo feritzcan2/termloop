@@ -4,7 +4,7 @@
 
 use serde_json::{Value, json};
 use termloop_domain::{EnvironmentAttempt, EnvironmentSetupFailure as Failure};
-use termloop_providers::package_registry::RegistryHost;
+use termloop_teams_registry::RegistryHost;
 
 use super::registries::NamedRegistries;
 use crate::package_registries::RegistryNeed;
