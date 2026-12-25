@@ -225,7 +225,7 @@ function Content(props: { state: ProjectionState; route: Route; projectId: strin
   if (route.view === "docker") return <DockerView access={props.docker} snapshot={state.snapshot} now={now} />;
   if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} runs={props.runs} projectId={props.projectId} now={now} />;
   if (route.view === "runs") return <RunsView snapshot={state.snapshot} access={props.runs} filter={route.filter} canAsk={props.work.admin && props.work.port !== null} now={now} />;
-  if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} now={now} />;
+  if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} admin={props.work.admin} now={now} />;
   if (route.view === "newWork") return <NewWorkView snapshot={state.snapshot} access={props.work} projectId={props.projectId} />;
   if (route.view === "overview") return <HomePage {...props} snapshot={state.snapshot} />;
   return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} requests={props.requests} setup={props.setup} terminals={props.terminals} team={props.team} />;

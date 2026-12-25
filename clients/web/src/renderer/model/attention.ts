@@ -24,7 +24,7 @@ export type AttentionNotes = Readonly<{
   readiness: SetupReadiness | null;
 }>;
 
-export type EnvironmentNote = Pick<EnvironmentState, "needs" | "brief" | "line" | "since" | "registry">;
+export type EnvironmentNote = Pick<EnvironmentState, "needs" | "brief" | "line" | "since" | "registry" | "agentRunId">;
 export type Need = Readonly<{ count: number; words: string }>;
 export type ProjectNeeds = Readonly<{ requests: Need | null; settings: string | null; developers: string | null; /** What is missing, besides what is said about the server. */ missing: readonly Missing[] }>;
 
@@ -51,7 +51,7 @@ export function needWords(count: number, who = "a person"): string {
 
 export function environmentNote(status: Parameters<typeof environmentState>[0]): EnvironmentNote {
   const state = environmentState(status);
-  return { needs: state?.needs ?? null, brief: state?.brief ?? null, line: state?.line ?? "", since: state?.since ?? null, registry: state?.registry ?? null };
+  return { needs: state?.needs ?? null, brief: state?.brief ?? null, line: state?.line ?? "", since: state?.since ?? null, registry: state?.registry ?? null, agentRunId: state?.working ? state.agentRunId : null };
 }
 
 /** The requests an admin can move on. One that waits for an answer does so in
