@@ -49,7 +49,7 @@ export function EnvironmentLine(props: { projectId: string; access: RunEnvironme
   return <div className="environment-line">
     <p role="status" tabIndex={-1} ref={place}>{password.told ?? state.line}{password.others ? ` ${password.others}` : null}{password.button ? <> <button type="button" className="link-button" aria-expanded={password.button.open} aria-controls={password.button.controls} onClick={password.button.toggle}>{password.button.label}</button></> : null}{state.why && !password.told ? <> <button type="button" className="link-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>Why?</button></> : null}<DockerLink state={state} /></p>
     {password.form}
-    {state.why && !password.told ? <div id={id} hidden={!open}><p>{state.why}</p><Attempts attempts={state.attempts} admin={access.admin} /><Again key={state.line} state={state} projectId={projectId} access={access} onChanged={again} /></div> : null}
+    {state.why && !password.told ? <div id={id} hidden={!open}><p>{state.why}</p><Attempts projectId={projectId} attempts={state.attempts} admin={access.admin} /><Again key={state.line} state={state} projectId={projectId} access={access} onChanged={again} /></div> : null}
   </div>;
 }
 
@@ -88,13 +88,14 @@ function Status(props: { state: EnvironmentState; password: PasswordOffer; proje
     <div className="setting-words" role="status">
       <p className="setting-status"><StatusIcon tone={password.told ? "evaluating" : state.tone} />{password.told ? "Preparing…" : state.title}</p>
       <p>{password.told ?? state.sentence}{password.others ? ` ${password.others}` : null}{state.since === null ? null : ` Started ${formatAgo(state.since, props.now)}.`}</p>
+      {state.agentRunId && !password.told ? <p><AgentRun projectId={props.projectId} id={state.agentRunId}>{state.working ? "Watch the agent" : "See what the setup agent did"}</AgentRun></p> : null}
       {state.note && state.since !== null && props.now - state.since >= LONG_MS && !password.told ? <p className="setting-note">{state.note}</p> : null}
     </div>
     {button ? button.open ? null : <button type="button" className="button primary" aria-expanded={false} aria-controls={button.controls} onClick={button.toggle}>{button.label}</button>
       : state.docker && mayDocker ? <a className="button" href={routeHref({ view: "docker" })}>Open Docker</a>
         : <Again key={state.line} state={state} projectId={props.projectId} access={access} onChanged={props.onChanged} />}
     {password.form ? <div className="setting-more" hidden={!button?.open}>{password.form}</div> : null}
-    {state.attempts.length && !password.told ? <details className="setting-more setting-details"><summary>Details</summary><Attempts attempts={state.attempts} admin={access.admin} unfolded /></details> : null}
+    {state.attempts.length && !password.told ? <details className="setting-more setting-details"><summary>Details</summary><Attempts projectId={props.projectId} attempts={state.attempts} admin={access.admin} unfolded /></details> : null}
   </div>;
 }
 
@@ -103,11 +104,16 @@ const REFUSALS: Readonly<Record<string, string>> = {
   notManaged: "It was set up by hand or turned off, so the server leaves it as it is.",
 };
 
+function AgentRun(props: { projectId: string; id: string; children: string }) {
+  return <a href={routeHref({ view: "run", run: { projectId: props.projectId, kind: "setup", id: props.id } })}>{props.children}</a>;
+}
+
 /** What was tried; only an admin sees what it printed. */
-function Attempts({ attempts, admin, unfolded }: { attempts: EnvironmentState["attempts"]; admin: boolean; unfolded?: boolean }) {
+function Attempts({ projectId, attempts, admin, unfolded }: { projectId: string; attempts: EnvironmentState["attempts"]; admin: boolean; unfolded?: boolean }) {
   const printed = (output: string) => <pre className="team-instructions" tabIndex={0}>{cleanText(output, 9_000)}</pre>;
-  return attempts.length ? <ul className="environment-attempts" aria-label="What was tried">{attempts.map(({ words, output }, index) => <li key={index}>
+  return attempts.length ? <ul className="environment-attempts" aria-label="What was tried">{attempts.map(({ words, output, agentRunId }, index) => <li key={index}>
     {!admin || !output ? words : unfolded ? <>{words}{printed(output)}</> : <details><summary>{words}</summary>{printed(output)}</details>}
+    {agentRunId ? <> <AgentRun projectId={projectId} id={agentRunId}>See what it did</AgentRun></> : null}
   </li>)}</ul> : null;
 }
 

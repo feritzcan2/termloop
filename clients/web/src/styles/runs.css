@@ -33,6 +33,23 @@
 .run-criteria strong { font-weight: var(--weight-medium); }
 .run-detail .detail-main > .detail-section:first-child { border-top: 0; padding-top: 0; }
 
+/* ---------- What an agent says and does ---------- */
+.run-left-out { margin-bottom: .5714rem; font-size: var(--text-caption); }
+.run-activity { list-style: none; margin: 0; padding: 0; display: grid; gap: .8571rem; }
+.run-activity li { display: grid; grid-template-columns: 1rem minmax(0, 1fr) auto; gap: .2857rem .7143rem; align-items: start; }
+.run-activity li > .status-icon { margin-top: .2143rem; }
+/* What it printed has the width under the time, too. */
+.run-activity li > div { display: contents; }
+.run-activity li > div > * { grid-column: 2 / -1; justify-self: start; min-width: 0; }
+.run-activity li > div > :first-child { grid-area: 1 / 2; }
+.run-activity li > .run-took { grid-area: 1 / 3; }
+.run-activity p { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
+.run-activity .mono, .run-activity pre { font-size: var(--text-caption); line-height: 1.6; }
+.run-activity pre { margin: 0; font-family: var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted-foreground); }
+.run-activity .link-button { font-size: var(--text-caption); }
+.run-activity .run-took { display: flex; gap: .5714rem; font-size: var(--text-caption); color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.run-activity .run-failed { color: var(--status-blocked); }
+
 /* ---------- Asking an agent for work ---------- */
 .new-work { max-width: 46rem; padding-top: var(--space-5); }
 .new-work .detail-section { border: 0; padding: 0; }

@@ -41,7 +41,7 @@ describe("what waits for a person", () => {
 
   it("marks a missing password at its Project and at Packages, until it is stored", () => {
     const missing = { registries: [], needed: [{ host: "pkgs.acme.example", kind: "nuget", projectIds: ["proj-payments"] }] } as unknown as PackageRegistryStatusDto;
-    const environments = new Map([["proj-payments", { needs: "Needs a password", brief: null, line: "", since: null, registry: { host: "pkgs.acme.example", kind: "nuget" as const, reason: "missing" as const } }]]);
+    const environments = new Map([["proj-payments", { needs: "Needs a password", brief: null, line: "", agentRunId: null, since: null, registry: { host: "pkgs.acme.example", kind: "nuget" as const, reason: "missing" as const } }]]);
     expect(settings({ registries: missing })).toBe("Needs a password");
     expect(settings({ registries: missing }, "proj-ledger")).toBeNull();
     expect(marks({ registries: missing }).packages).toBe("pkgs.acme.example needs a password");
@@ -67,6 +67,18 @@ describe("what the menu lists", () => {
     const all = { ...NOTHING, ...notes };
     return missingFor(projectId, attentionMarks(snapshot, all, docker), all).map(({ words, route }) => [words, routeHref(route)]);
   };
+
+  it("has one line for the setup agent, which leads to its run", async () => {
+    const answer = await createFixtureTransport({ scenario: "admin" }).runs!.list({ projectId: "proj-mobile" }, { limit: 1 });
+    const now = answer.ok ? answer.value.current : [];
+    const environments = new Map([["proj-mobile", environmentNote(fixturePrepared("proj-mobile", NOW))]]);
+    const lines = (runs: readonly AgentRunDto[]) => activeWork("proj-mobile", { ...NOTHING, environments, runs }).map(({ words, href }) => [words, href]);
+    expect(lines(now)[0]).toEqual(["Setup agent", "#/runs/proj-mobile/setup/setup-mobile"]);
+    expect(lines(now).filter(([words]) => words === "Setup agent")).toHaveLength(1);
+    // The list of runs may be behind.
+    expect(lines([])).toEqual([["Setup agent", "#/runs/proj-mobile/setup/setup-mobile"]]);
+    expect(activeWork("proj-mobile", { ...NOTHING, runs: now })[0]!.title).toBe("The setup agent is working out how to build the Project. Running ./gradlew test --offline");
+  });
 
   it("says what to do for what is missing, and nothing once all is there", () => {
     expect(listed("proj-payments", { readiness: readiness() })).toEqual([]);

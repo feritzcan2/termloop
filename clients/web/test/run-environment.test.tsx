@@ -192,7 +192,7 @@ describe("the pages", () => {
     for (const [id, said, again] of [
       ["payments", "Agents build and test this Project on the server.", "Prepare again"], ["notify", "Needs a new password", "Replace password"],
       ["billing", "only documents", undefined], ["search", "Set up by hand", "Let TermLoop prepare it"], ["mailer", "Turned off", "Let TermLoop prepare it"], ["catalog", "Not prepared yet", "Try again"],
-      ["infra", "until the server can read packages from pkgs.acme.example.", "Add password"], ["checkout", "The Project did not build.", "Try again"], ["ledger", "TermLoop is downloading the packages, step 2 of 3. Started", undefined],
+      ["infra", "until the server can read packages from pkgs.acme.example.", "Add password"], ["checkout", "The setup agent found no way.", "Try again"], ["ledger", "TermLoop is downloading the packages, step 2 of 3. Started", undefined],
     ] as const) {
       await open(`#/projects/proj-${id}/settings`);
       expect(section().textContent, id).toContain(said);
@@ -202,6 +202,18 @@ describe("the pages", () => {
     await open("#/projects/proj-payments/settings");
     await press(section(), "Prepare again");
     expect(section().textContent).toContain("TermLoop is installing Node.js 22 and pnpm 10, step 1 of 3.");
+  });
+
+  it("lead to the setup agent's run while it works, and at its attempt after that", async () => {
+    const links = () => [...section().querySelectorAll("a")].map((link) => [link.textContent, link.getAttribute("href")]);
+    await open("#/projects/proj-mobile/settings", "viewer");
+    expect(links()).toEqual([["Watch the agent", "#/runs/proj-mobile/setup/setup-mobile"]]);
+    await open("#/projects/proj-checkout/settings", "viewer");
+    expect(links()).toEqual([["See what it did", "#/runs/proj-checkout/setup/setup-checkout"]]);
+    await open("#/projects/proj-payments/settings", "viewer");
+    expect(links()).toEqual([["See what the setup agent did", "#/runs/proj-payments/setup/setup-payments"]]);
+    await open("#/projects/proj-ledger/settings", "viewer");
+    expect(links()).toEqual([]);
   });
 
   it("say when the server does not begin anew", async () => {

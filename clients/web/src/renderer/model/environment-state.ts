@@ -103,7 +103,7 @@ function problemOf({ failure, detail }: ProjectEnvironmentAttemptDto): string {
   return FAILURES[failure] ?? "it did not work";
 }
 
-export type EnvironmentAttemptView = Readonly<{ words: string; /** What it printed; the server sends it to admins only. */ output: string | null }>;
+export type EnvironmentAttemptView = Readonly<{ words: string; /** What it printed; the server sends it to admins only. */ output: string | null; /** The run of the agent that tried. */ agentRunId: string | null }>;
 
 /** A private package registry that needs a password, or a new one. */
 export type EnvironmentRegistry = Readonly<{ host: string; kind?: PackageRegistryKind | undefined; reason: "missing" | "rejected" }>;
@@ -133,6 +133,8 @@ export type EnvironmentState = Readonly<{
   attempts: readonly EnvironmentAttemptView[];
   /** The button that begins anew, or null. */
   again: "Try again" | "Prepare again" | "Let TermLoop prepare it" | null;
+  /** The setup agent's run, while it works or where no attempt leads to it. */
+  agentRunId: string | null;
   /** That button takes it back from the person who set it up or turned it off. */
   takeOver: boolean;
   /** The page about Docker is where it is mended. */
@@ -149,8 +151,9 @@ function attemptViews(attempts: readonly ProjectEnvironmentAttemptDto[], told?: 
   return attempts.filter(real).flatMap((attempt) => {
     const who = TRIED[attempt.source] ?? "Another way";
     const output = attempt.output || null;
-    if (attempt !== told) return [{ words: `${who}: ${problemOf(attempt)}`, output }];
-    return output ? [{ words: who, output }] : [];
+    const agentRunId = attempt.agentRunId ?? null;
+    if (attempt !== told) return [{ words: `${who}: ${problemOf(attempt)}`, output, agentRunId }];
+    return output || agentRunId ? [{ words: who, output, agentRunId }] : [];
   });
 }
 
@@ -162,12 +165,20 @@ function preparing(setUp: ProjectRunEnvironmentSetUpDto | undefined): Pick<Envir
   return { brief: setUp ? briefly(setUp) : "Preparing", line: `${doing}.`, sentence: at ? `${doing}, step ${at} of ${WAY.length}.` : `${doing}.` };
 }
 
-const PLAIN = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, docker: false, registry: null, since: null, needs: null, brief: null, note: null, tone: "waiting" } as const;
+const PLAIN = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, agentRunId: null, docker: false, registry: null, since: null, needs: null, brief: null, note: null, tone: "waiting" } as const;
 const WORKS = { ...PLAIN, title: "Preparing…", open: true, working: true, tone: "evaluating", note: "It happens in Docker on the server. There is nothing for you to do." } as const;
 
+type Status = Pick<RunEnvironmentStatus, "automation" | "setUp"> & Partial<Pick<RunEnvironmentStatus, "runtime">>;
+
 /** Null on a server that does not prepare environments. */
-export function environmentState({ automation, setUp, runtime }: Pick<RunEnvironmentStatus, "automation" | "setUp"> & Partial<Pick<RunEnvironmentStatus, "runtime">>): EnvironmentState | null {
-  if (!automation) return null;
+export function environmentState(status: Status): EnvironmentState | null {
+  const state = status.automation ? stateOf(status, status.automation) : null;
+  // It works in its own step only: what comes after is the server's.
+  const agentRunId = !state?.working || status.setUp?.step === "agent" ? status.setUp?.agentRunId : undefined;
+  return state && agentRunId && !state.attempts.some((attempt) => attempt.agentRunId === agentRunId) ? { ...state, agentRunId } : state;
+}
+
+function stateOf({ setUp, runtime }: Status, automation: ProjectEnvironmentAutomationDto): EnvironmentState {
   const { state, waitingFor, canRetry, canTakeOver, registry } = automation;
   const said = cleanLine(automation.explanation, 1_200);
   const again = canRetry ? "Try again" : null;
