@@ -42,7 +42,6 @@ mod java;
 mod node;
 mod python;
 mod recipe;
-pub(crate) mod registries;
 mod registry_wait;
 mod rust;
 pub mod set_up;
@@ -106,7 +105,7 @@ pub struct DetectedEnvironment {
     missing: Vec<Missing>,
     survey: Option<Survey>,
     /// The private registries it names, when the repository could be read.
-    registries: Option<registries::NamedRegistries>,
+    registries: Option<termloop_teams_registry::named::NamedRegistries>,
 }
 
 /// What decides about an environment nobody asks for.
@@ -197,7 +196,7 @@ impl EnvironmentDetection {
             return DetectedEnvironment::without(MissingReason::RepositoryUnreadable);
         };
         let dependencies = dependencies_of(&found);
-        let registries = registries::NamedRegistries::of(&found);
+        let registries = termloop_teams_registry::named::NamedRegistries::of(&found);
         let files = Files::new(found);
         let docker_need = docker_need::docker_need(&files);
         let is_private = docker_need.as_ref().and_then(|_| self.is_private());

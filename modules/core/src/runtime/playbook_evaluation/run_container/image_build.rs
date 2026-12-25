@@ -370,7 +370,7 @@ pub(super) fn engine_words(failure: &ImageFailure) -> String {
         ImageFailure::NoSpace => "the engine's disk is full",
         _ => "the engine did not answer",
     };
-    crate::runtime::playbook_fixer::submission::one_line(said, 400)
+    termloop_domain::one_line(said, 400)
 }
 
 /// Why a step of the making did not work.

@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 mod echo;
+pub mod named;
 mod reach;
 mod relay;
 #[cfg(any(test, feature = "test-support"))]

@@ -10,14 +10,13 @@ use termloop_observability::ContainerRunRecord;
 use super::limits::most_for_one_job;
 use super::sizing::{Basis, Need, higher_limit, sizing};
 use super::{ContainerEngineView, DAY_MS, EngineProject};
+use crate::runtime::playbook_evaluation::run_container::killed::is_near;
 use crate::runtime::playbook_evaluation::run_container::memory_gate::ENGINE_RESERVE_MB;
 use crate::runtime::playbook_evaluation::workspace::run_record::ENGINE_MEMORY;
 
 const REASONS_LAST_MS: u64 = 7 * DAY_MS;
 /// Commands that waited for less are no news.
 const WAIT_MIN_MS: u64 = 2 * 60 * 1_000;
-/// From here on a run reached its limit: what it wanted beyond is not known.
-const AT_LIMIT_PERCENT: u64 = 95;
 const DISK_LOW_MB: u64 = 10 * 1_024;
 const REASONS_MAX: usize = 50;
 
@@ -48,11 +47,6 @@ fn telling<'a>(
 
 fn was_killed(run: &ContainerRunRecord) -> bool {
     run.killed_for_memory == Some(true)
-}
-
-/// Whether this much is as good as the limit.
-pub(crate) fn is_near(used_mb: u32, limit_mb: u32) -> bool {
-    u64::from(used_mb) * 100 >= u64::from(limit_mb) * AT_LIMIT_PERCENT
 }
 
 /// Whether the run came up against its own limit, killed there or not.

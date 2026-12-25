@@ -13,7 +13,7 @@ use std::process::{ChildStdin, ChildStdout};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use termloop_domain::{ProjectRunEnvironment, RunNetwork};
+use termloop_domain::{ProjectRunEnvironment, RunNetwork, bounded_excerpt};
 use termloop_platform::{
     Cancellation, CommandOutputTail, CommandRequest, CommandTermination, PipedProcess,
 };
@@ -23,29 +23,26 @@ pub mod cache;
 mod cache_layer;
 pub(crate) mod changed_files;
 mod desktop;
+pub(crate) mod desktop_settings;
 mod disk;
 mod downloads;
 pub(crate) mod image_build;
 pub(crate) mod images;
-mod killed;
+pub(crate) mod journals;
+pub(crate) mod killed;
 pub(crate) mod measures;
 pub(crate) mod memory_gate;
 pub mod own_docker;
+pub(crate) mod private_addresses;
 pub mod proxy;
 mod public_only;
 pub(crate) mod registry_relay;
 pub(crate) mod remaining;
 mod removal;
+pub(crate) mod run_output;
 mod shown;
 pub(crate) mod trial;
 
-use super::run_commands::{
-    RUN_CACHE_MISSING, RUN_CONTAINER_FAILED, RUN_DISK_LIMIT, RUN_IMAGE_MISSING,
-    RUN_NETWORK_UNAVAILABLE, RUN_PROXY_FAILED, RUN_PROXY_IMAGE_MISSING,
-};
-use super::run_output::{bounded_output, split};
-use crate::companion_integrations::steward::bounded_excerpt;
-use crate::runtime::agent_run_activity::{EndedCommand, RunJournals};
 pub(crate) use arguments::RUN_WAITS_MAX;
 use arguments::{
     CONTAINER_LIFETIME_GRACE, LABEL_RUN, create_arguments, prepare_arguments, run_volumes,
@@ -55,11 +52,13 @@ use cache::{COPY_CACHE, RunCacheMount};
 use cache_layer::{CHANGES_FOLDER, CacheLayer, NotCreated, SharedLayerSupport};
 use disk::DiskBudget;
 use images::SetupLimits;
+use journals::{EndedCommand, RunJournals};
 use killed::{Bounds, EXECUTE, Kill, Tried, note_of};
 use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
 use memory_gate::{MemoryGate, NoRoom, Pass, Patience, Wanted};
 use own_docker::{Beside, OwnDocker};
 use removal::RunParts;
+use run_output::{bounded_output, split};
 
 /// What a command's output may add to the agent's context.
 pub const RUN_OUTPUT_MAX_BYTES: usize = 32 * 1_024;
@@ -194,6 +193,16 @@ impl RunContainerFailure {
 }
 
 pub(crate) const CONTAINER_RUNTIME_UNAVAILABLE: &str = "containerRuntimeUnavailable";
+pub(crate) const RUN_IMAGE_MISSING: &str = "runImageMissing";
+pub(crate) const RUN_CONTAINER_FAILED: &str = "runContainerFailed";
+/// The run used more disk than its Project allows, or could not be measured.
+pub(crate) const RUN_DISK_LIMIT: &str = "runDiskLimit";
+/// The Project's cache is gone from the engine; warming it again makes one.
+pub(crate) const RUN_CACHE_MISSING: &str = "runCacheMissing";
+/// The engine cannot keep a run off every network but its proxy's.
+pub(crate) const RUN_NETWORK_UNAVAILABLE: &str = "runNetworkUnavailable";
+pub(crate) const RUN_PROXY_IMAGE_MISSING: &str = "runProxyImageMissing";
+pub(crate) const RUN_PROXY_FAILED: &str = "runProxyFailed";
 
 /// One answer of the container program.
 #[derive(Debug, Clone, Default)]

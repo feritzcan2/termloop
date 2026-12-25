@@ -15,10 +15,9 @@ use serde_json::{Value, json};
 use termloop_domain::PlaybookDecisionActor;
 
 use super::{computer_memory_mb, sizing};
+use crate::runtime::playbook_evaluation::run_container::desktop_settings as settings;
 use crate::runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
 use crate::{ContainerRuntime, ContainerRuntimeState};
-
-mod settings;
 
 const FILE: &str = "container-engine-resize.v1.json";
 const FILE_MAX_BYTES: usize = 256 * 1024;
@@ -244,11 +243,6 @@ pub struct EngineResize {
     /// Whether the engine answered when it was last asked and no change of
     /// ours had stopped it.
     runtime: Mutex<ContainerRuntimeState>,
-}
-
-/// Where Docker Desktop on this computer keeps the disk of its machine.
-pub(crate) fn desktop_disk_folder() -> Option<PathBuf> {
-    settings::disk_folder(&termloop_platform::docker_desktop_settings_file()?)
 }
 
 impl EngineResize {

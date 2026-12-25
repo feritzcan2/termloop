@@ -4,7 +4,7 @@ use serde_json::Value;
 use termloop_domain::SubmissionAnswer;
 
 use super::Workbench;
-use crate::runtime::agent_run_activity::RunJournals;
+use crate::runtime::playbook_evaluation::run_container::journals::RunJournals;
 
 /// Of one agent's run.
 pub struct SeenWorkbench {

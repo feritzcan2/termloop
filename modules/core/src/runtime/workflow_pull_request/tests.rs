@@ -7,7 +7,7 @@ use crate::companion_integrations::playbook_runtime::tests::{HEAD_A, HEAD_B, pul
 use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
 use crate::runtime::agent_run_activity::watch::tests::Watching;
 use crate::runtime::agent_work::tests::{COMMIT, TOKEN, Working, pushed};
-use crate::signed_in_accounts::PrivateAddresses;
+use crate::runtime::playbook_evaluation::run_container::private_addresses::PrivateAddresses;
 use crate::task_source::{OwnPullRequest, PullRequestLandingObservation};
 
 mod developers;

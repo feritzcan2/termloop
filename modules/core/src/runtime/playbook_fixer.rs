@@ -22,7 +22,7 @@ use termloop_domain::{
     AgentRunNote, IssueLinkProvider, PlaybookCriterionCheck, PlaybookCriterionStatus,
     PlaybookFixerOutcome, PlaybookFixerRunRecord, PlaybookMilestone, PlaybookRunCommands,
     PlaybookStepVerdict, ProjectRunEnvironment, TaskStatus, TeamAgent, TeamAgentPermission,
-    fold_case, github_pull_request_repository,
+    fold_case, github_pull_request_repository, one_line,
 };
 use termloop_invocation::PlaybookFixerFinding;
 use termloop_providers::{GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository};
@@ -44,7 +44,7 @@ mod tests;
 mod turn;
 
 pub use collection::{CHANGE_FILE_MAX_BYTES, CHANGE_FILES_MAX, CHANGE_TOTAL_MAX_BYTES};
-use submission::{ChangeDestination, ChangeHost, clean_summary, one_line};
+use submission::{ChangeDestination, ChangeHost, clean_summary};
 pub use submission::{ChangeSubmission, PushedChange, SubmissionFailure, sweep_fixer_commits};
 
 /// Submissions one run may make, refused ones included.

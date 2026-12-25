@@ -24,7 +24,7 @@ use termloop_domain::{
     AgentLaunchSelection, AgentRunNote, AgentWorkFailure, AgentWorkFinding, AgentWorkRecord,
     AgentWorkSource, AgentWorkState, PlaybookDecisionActor, PlaybookRunCommands,
     ProjectRunEnvironment, TaskSourceProvider, TeamAgent, TeamAgentPermission, agent_work_branch,
-    fold_case, may_not_be_public, valid_agent_work_instructions, valid_agent_work_title,
+    fold_case, may_not_be_public, one_line, valid_agent_work_instructions, valid_agent_work_title,
 };
 use termloop_providers::GitHubAppFailure;
 
@@ -34,7 +34,7 @@ use crate::runtime::playbook_evaluation::workspace::fixer_lease::FIXER_WORKSPACE
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationWorkspaceFailure, EvaluationWorkspacePlan, NO_FREE_WORKSPACE, PreparedEvaluation,
 };
-use crate::runtime::playbook_fixer::submission::{clean_summary, one_line};
+use crate::runtime::playbook_fixer::submission::clean_summary;
 use crate::runtime::playbook_fixer::{
     ChangeSubmissionRefusal, FIXER_SUBMISSIONS_MAX, GITHUB_APP_MISSING, GITHUB_TOKEN_REJECTED,
     GITHUB_UNAVAILABLE, may_push_to,

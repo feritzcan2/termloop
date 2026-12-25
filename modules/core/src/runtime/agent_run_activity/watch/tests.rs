@@ -3,8 +3,8 @@ use std::io::Write as _;
 use serde_json::json;
 use termloop_domain::{AgentRunActivityKind as Kind, ResumeProvider, SubmissionAnswer};
 
-use super::super::EndedCommand;
 use super::*;
+use crate::runtime::playbook_evaluation::run_container::journals::EndedCommand;
 
 const CONVERSATION: &str = "019f1dae-3bf3-73d1-b3c7-08ddbbd1f035";
 

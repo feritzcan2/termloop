@@ -8,12 +8,11 @@ use termloop_domain::{
     REQUEST_CORRECTIONS_MAX, REQUEST_CRITERIA_MAX, REQUEST_LINE_MAX_BYTES, REQUEST_QUESTIONS_MAX,
     REQUEST_SECTION_MAX_BYTES, REQUEST_TEXT_MAX_BYTES, REQUEST_TITLE_MAX_CHARS, RequestAnswer,
     RequestAuthor, RequestDefinition, RequestDefinitionState, RequestDelivery, RequestFailure,
-    RequestMessage, RequestState, may_not_be_public, valid_request_text,
+    RequestMessage, RequestState, may_not_be_public, one_line, valid_request_text,
 };
 
 use super::plain_text;
 use super::turn::{LEAVING_BOUND_MS, Phase};
-use crate::runtime::playbook_fixer::submission::one_line;
 use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
 

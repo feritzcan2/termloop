@@ -262,7 +262,7 @@ impl ContainerRuntime {
         }
         // Its disk is a file that grows on the computer's own, which can be
         // the fuller one.
-        let outside = crate::container_engine::desktop_disk_folder()
+        let outside = super::desktop_settings::desktop_disk_folder()
             .and_then(|folder: PathBuf| termloop_platform::free_disk_bytes(&folder))
             .map(|bytes| bytes >> 20);
         match (inside, outside) {

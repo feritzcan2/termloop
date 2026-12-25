@@ -18,11 +18,9 @@ use termloop_teams_registry::{
     registries_from_private_document, registries_to_private_document,
 };
 
-use crate::runtime::playbook_evaluation::environment_setup::registries::{
-    NamedRegistries, NamedRegistry,
-};
 use crate::runtime::playbook_evaluation::run_container::registry_relay::RegistryAccess;
 use crate::{CoreError, CoreRuntime, required_string};
+use termloop_teams_registry::named::{NamedRegistries, NamedRegistry};
 
 /// Under the state directory; its directory and file are private to the
 /// daemon's OS user.

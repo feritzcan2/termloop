@@ -9,7 +9,7 @@ use termloop_teams_registry::{
 use super::super::cache::WarmedCache;
 use super::super::registry_relay::RegistryAccess;
 use super::*;
-use crate::runtime::playbook_evaluation::environment_setup::registries::NamedRegistries;
+use termloop_teams_registry::named::NamedRegistries;
 
 const PASSWORD: &str = "acme-only-password-917";
 const NPM_PACKAGE: &[u8] = include_bytes!("fixtures/acme-greeting-1.0.0.tgz");

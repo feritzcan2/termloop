@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
-use termloop_domain::{FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES, fold_case};
+use termloop_domain::{FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES, fold_case, one_line};
 use termloop_gitio::{
     CommitIdentity, GitError, GitRunner, ObjectId, PreparedChange, PreparedRepository, PushOutcome,
     PushTarget,
@@ -23,7 +23,8 @@ use termloop_providers::{
 
 use super::collection::{ChangeLimits, ChangeRefusal, collect_changes};
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
-use crate::signed_in_accounts::{PRIVATE_ADDRESS_REFUSED, PrivateAddresses, SignedInAccounts};
+use crate::runtime::playbook_evaluation::run_container::private_addresses::PrivateAddresses;
+use crate::signed_in_accounts::{PRIVATE_ADDRESS_REFUSED, SignedInAccounts};
 
 /// Each question to GitHub; one may take a token request before its own.
 pub(crate) const GITHUB_TIMEOUT: Duration = Duration::from_secs(15);
@@ -543,35 +544,6 @@ fn git_failure(error: GitError) -> SubmissionFailure {
 /// left of them.
 pub(crate) fn clean_summary(summary: &str) -> Option<String> {
     Some(one_line(summary, FIXER_SUMMARY_MAX_BYTES)).filter(|summary| !summary.is_empty())
-}
-
-/// `text` without line breaks, control, or invisible characters.
-pub(crate) fn one_line(text: &str, max_bytes: usize) -> String {
-    let mut line = String::new();
-    for word in text
-        .split(|character: char| character.is_whitespace() || character.is_control())
-        .filter(|word| !word.is_empty())
-    {
-        let word = word
-            .chars()
-            .filter(|character| {
-                !matches!(character,
-                    '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
-                    | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
-            })
-            .collect::<String>();
-        for character in std::iter::once(' ')
-            .filter(|_| !line.is_empty() && !word.is_empty())
-            .chain(word.chars())
-            .collect::<Vec<_>>()
-        {
-            if line.len() + character.len_utf8() > max_bytes {
-                return line.trim_end().to_owned();
-            }
-            line.push(character);
-        }
-    }
-    line
 }
 
 /// Text that means nothing to Git, GitHub, or CI: no trailer, mention, issue

@@ -42,7 +42,7 @@ use super::run_container::{
     RunContainerFailure, RunContainerRequest,
 };
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
-use crate::runtime::agent_run_activity::RunJournals;
+use crate::runtime::playbook_evaluation::run_container::journals::RunJournals;
 use crate::runtime::request::REQUEST_WORKSPACES;
 use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;

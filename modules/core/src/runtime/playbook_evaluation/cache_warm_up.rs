@@ -18,19 +18,19 @@ use termloop_domain::{
 use termloop_invocation::{PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome};
 use termloop_platform::Cancellation;
 
-use super::environment_setup::registries::NamedRegistries;
-use super::run_commands::{EndedRunContainer, RUN_CACHE_MISSING};
+use super::run_commands::EndedRunContainer;
 use super::run_container::cache::{RunCacheMount, WarmedCache};
 use super::run_container::registry_relay::RegistryAccess;
 use super::run_container::{
-    CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RunContainer, RunContainerFailure,
-    RunContainerRequest,
+    CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RUN_CACHE_MISSING, RunContainer,
+    RunContainerFailure, RunContainerRequest,
 };
 use super::workspace::{
     EvaluationCommit, EvaluationWorkspaceProvider, EvaluationWorkspaceRequest, Lease,
 };
 use crate::package_registries::PackageRegistries;
 use crate::{CoreError, CoreRuntime, required_string};
+use termloop_teams_registry::named::NamedRegistries;
 
 /// The pause before volumes that could not be removed are tried again.
 const COLLECTION_RETRY_MS: u64 = 60 * 1_000;

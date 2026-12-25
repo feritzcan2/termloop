@@ -89,9 +89,61 @@ pub fn clean_display_text(value: &str) -> String {
     cleaned.trim().to_owned()
 }
 
+/// The leading part of `text` within `max_bytes`, ending on a character
+/// boundary and marked when something was left out.
+pub fn bounded_excerpt(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", text[..end].trim_end())
+}
+
+/// `text` without line breaks, control, or invisible characters.
+pub fn one_line(text: &str, max_bytes: usize) -> String {
+    let mut line = String::new();
+    for word in text
+        .split(|character: char| character.is_whitespace() || character.is_control())
+        .filter(|word| !word.is_empty())
+    {
+        let word = word
+            .chars()
+            .filter(|character| {
+                !matches!(character,
+                    '\u{ad}' | '\u{61c}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}'
+                    | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e0fff}')
+            })
+            .collect::<String>();
+        for character in std::iter::once(' ')
+            .filter(|_| !line.is_empty() && !word.is_empty())
+            .chain(word.chars())
+            .collect::<Vec<_>>()
+        {
+            if line.len() + character.len_utf8() > max_bytes {
+                return line.trim_end().to_owned();
+            }
+            line.push(character);
+        }
+    }
+    line
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_receipt_excerpt_stays_bounded_on_a_char_boundary() {
+        assert_eq!(bounded_excerpt("short", 10), "short");
+        let long = "ğ".repeat(40);
+        let excerpt = bounded_excerpt(&long, 21);
+        assert!(excerpt.len() <= 21);
+        assert!(excerpt.ends_with('…'));
+        assert!(excerpt.starts_with("ğğ"));
+    }
 
     #[test]
     fn legitimate_non_ascii_names_are_kept() {

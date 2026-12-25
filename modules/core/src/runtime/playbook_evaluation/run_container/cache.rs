@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 
-use crate::runtime::playbook_evaluation::run_output::condensed;
+use crate::runtime::playbook_evaluation::run_container::run_output::condensed;
 
 use super::arguments::{LABEL_CACHE, LABEL_CACHE_USER, LABEL_SERVER, run_user};
 use super::{

@@ -11,7 +11,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use termloop_domain::RunNetwork;
+use termloop_domain::{RunNetwork, one_line};
 
 use super::arguments::{container_user, labels};
 use super::public_only::{
@@ -21,7 +21,6 @@ use super::{
     ANSWER_MAX_BYTES, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram, ContainerRuntime,
     ENGINE_VARIABLES, INSPECT_TIMEOUT, RunContainerFailure, RunContainerRequest,
 };
-use crate::runtime::playbook_fixer::submission::one_line;
 
 /// A widely used open source proxy as its distributor packages it. Only a
 /// setup an admin started downloads it.

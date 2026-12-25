@@ -11,15 +11,20 @@ const MEMORY: &str = "MemoryMiB";
 const VERSION: &str = "SettingsVersion";
 
 /// A file that is as expected.
-pub(super) struct Settings {
+pub(crate) struct Settings {
     text: String,
     /// `None` when it is left to Docker's default.
-    pub(super) memory_mb: Option<u32>,
+    pub(crate) memory_mb: Option<u32>,
+}
+
+/// Where Docker Desktop on this computer keeps the disk of its machine.
+pub(super) fn desktop_disk_folder() -> Option<std::path::PathBuf> {
+    disk_folder(&termloop_platform::docker_desktop_settings_file()?)
 }
 
 /// Where Docker Desktop keeps the disk of its machine: the folder its settings
 /// name, else beside them.
-pub(super) fn disk_folder(path: &Path) -> Option<std::path::PathBuf> {
+pub(crate) fn disk_folder(path: &Path) -> Option<std::path::PathBuf> {
     read(path)?;
     let text = String::from_utf8(termloop_platform::read_bounded_file(path, MAX_BYTES).ok()?);
     let fields = fields(&text.ok()?)?;
@@ -36,7 +41,7 @@ fn is_link(path: &Path) -> bool {
     std::fs::symlink_metadata(path).is_ok_and(|found| found.file_type().is_symlink())
 }
 
-pub(super) fn read(path: &Path) -> Option<Settings> {
+pub(crate) fn read(path: &Path) -> Option<Settings> {
     if is_link(path) || path.parent().is_none_or(is_link) || !path.is_file() {
         return None;
     }
@@ -52,7 +57,7 @@ pub(super) fn read(path: &Path) -> Option<Settings> {
 }
 
 /// Sets the value in the file as it is now. `None` leaves it to Docker again.
-pub(super) fn write(path: &Path, memory_mb: Option<u32>) -> bool {
+pub(crate) fn write(path: &Path, memory_mb: Option<u32>) -> bool {
     let Some(settings) = read(path) else {
         return false;
     };

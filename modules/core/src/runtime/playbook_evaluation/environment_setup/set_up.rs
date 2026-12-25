@@ -22,11 +22,11 @@ use crate::runtime::playbook_evaluation::run_container::cache::RunCacheMount;
 use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
 use crate::runtime::playbook_evaluation::run_container::images::ImageFailure;
 use crate::runtime::playbook_evaluation::run_container::own_docker::OwnDocker;
+use crate::runtime::playbook_evaluation::run_container::run_output::{condensed, without_secrets};
 use crate::runtime::playbook_evaluation::run_container::trial::{Probe, TrialFailure, Tried};
 use crate::runtime::playbook_evaluation::run_container::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
 };
-use crate::runtime::playbook_evaluation::run_output::{condensed, without_secrets};
 use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,

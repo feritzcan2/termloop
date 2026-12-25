@@ -6,9 +6,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::Value;
 use termloop_gitio::TreeFiles;
-use termloop_teams_registry::{RegistryHost, RegistryKind};
 
-use super::files::is_dotnet_file;
+use super::{RegistryHost, RegistryKind};
 
 const REGISTRIES_MAX: usize = 16;
 const FEEDS_MAX: usize = 100;
@@ -72,12 +71,12 @@ const FORGES: [&str; 6] = [
 
 /// One registry with what the tracked branch names of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct NamedRegistry {
-    pub(crate) host: RegistryHost,
+pub struct NamedRegistry {
+    pub host: RegistryHost,
     /// Of what names it first.
-    pub(crate) kind: RegistryKind,
-    pub(crate) feeds: BTreeSet<(RegistryKind, String)>,
-    pub(crate) files: BTreeSet<(RegistryKind, String)>,
+    pub kind: RegistryKind,
+    pub feeds: BTreeSet<(RegistryKind, String)>,
+    pub files: BTreeSet<(RegistryKind, String)>,
     /// The repository says that a password is needed.
     states_password: bool,
     /// Only the address of a module, which may be no registry at all.
@@ -85,14 +84,14 @@ pub(crate) struct NamedRegistry {
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct NamedRegistries {
-    pub(crate) registries: Vec<NamedRegistry>,
+pub struct NamedRegistries {
+    pub registries: Vec<NamedRegistry>,
     /// Variables its tools want set, none of them with a password.
-    pub(crate) settings: BTreeMap<String, String>,
+    pub settings: BTreeMap<String, String>,
 }
 
 /// Files that name registries and nothing else the setup looks at.
-pub(super) fn wants(name: &str) -> bool {
+pub fn wants(name: &str) -> bool {
     const NAMES: [&str; 10] = [
         ".npmrc",
         ".yarnrc",
@@ -109,7 +108,7 @@ pub(super) fn wants(name: &str) -> bool {
     NAMES.contains(&name) || name.eq_ignore_ascii_case("nuget.config")
 }
 
-pub(super) fn enters(name: &str) -> bool {
+pub fn enters(name: &str) -> bool {
     matches!(name, ".cargo" | ".mvn")
 }
 
@@ -132,6 +131,12 @@ fn addresses(text: &str) -> impl Iterator<Item = (RegistryHost, String)> + '_ {
             let path = if path.is_empty() { "/" } else { path };
             (path.len() <= 2_048).then(|| (host, path.replace("&amp;", "&")))
         })
+}
+
+fn is_dotnet_file(name: &str) -> bool {
+    [".sln", ".slnx", ".csproj", ".fsproj"]
+        .iter()
+        .any(|end| name.ends_with(end))
 }
 
 fn is_password_variable(name: &str) -> bool {
@@ -472,7 +477,7 @@ impl Found {
 }
 
 impl NamedRegistries {
-    pub(crate) fn of(files: &TreeFiles) -> Self {
+    pub fn of(files: &TreeFiles) -> Self {
         let mut found = Found::default();
         for (path, content) in &files.files {
             if let Some(text) = content
@@ -505,19 +510,19 @@ impl NamedRegistries {
         }
     }
 
-    pub(crate) fn names(&self, host: &RegistryHost) -> bool {
+    pub fn names(&self, host: &RegistryHost) -> bool {
         self.registries
             .iter()
             .any(|registry| registry.host == *host)
     }
 
-    pub(crate) fn certain(&self) -> impl Iterator<Item = &NamedRegistry> {
+    pub fn certain(&self) -> impl Iterator<Item = &NamedRegistry> {
         self.registries.iter().filter(|registry| !registry.is_guess)
     }
 
     /// Adds what is named here to what decides about an environment. A
     /// repository that names nothing keeps its earlier fingerprint.
-    pub(super) fn decides(&self, mut facts: Value) -> Value {
+    pub fn decides(&self, mut facts: Value) -> Value {
         let feeds = self
             .certain()
             .map(|registry| (registry.host.to_string(), &registry.feeds))
@@ -531,7 +536,7 @@ impl NamedRegistries {
     /// The registry that kept its packages back, by what a failed download
     /// printed. `asks` says of which one it can be: not of one whose password
     /// is there.
-    pub(crate) fn refused_by(
+    pub fn refused_by(
         &self,
         output: &str,
         asks: impl Fn(&NamedRegistry) -> bool,

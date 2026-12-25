@@ -51,7 +51,7 @@ const LEFT_OUT: &str = "[...]";
 /// What a person reads of a failed command's output, in at most `max_bytes`:
 /// its first line, the first errors, each once, and the end. Lines that say
 /// the same but for a number count as one.
-pub(super) fn condensed(output: &str, max_bytes: usize) -> String {
+pub(crate) fn condensed(output: &str, max_bytes: usize) -> String {
     let mut seen = std::collections::HashSet::new();
     let lines = output
         .lines()

@@ -2914,6 +2914,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "termloop-gitio",
  "termloop-platform",
  "thiserror 2.0.19",
  "tokio",
