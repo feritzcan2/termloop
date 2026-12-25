@@ -76,7 +76,8 @@ pub(super) struct Kill {
 impl Kill {
     fn may_fit_alone(self, limit_mb: u32) -> bool {
         let reached_limit = self.seen_mb.is_some_and(|seen| is_near(seen, limit_mb));
-        !self.was_kept_alone && !(self.was_alone && reached_limit)
+        let had_all = self.was_kept_alone || (self.was_alone && reached_limit);
+        !had_all
     }
 }
 
