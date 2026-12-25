@@ -52,7 +52,8 @@ pub use access_crypto::{
 pub use agent_history_fs::{
     BoundedHistoryFile, BoundedHistoryFileSlices, BoundedHistoryFileWindow,
     discover_bounded_history_files, discover_bounded_history_files_cancellable,
-    read_bounded_history_file_slices, read_bounded_history_file_window,
+    read_bounded_history_file_after, read_bounded_history_file_slices,
+    read_bounded_history_file_window,
 };
 pub use context_bank::{
     ContextBankCatalog, ContextBankCatalogItem, ContextBankError, ContextBankFile,

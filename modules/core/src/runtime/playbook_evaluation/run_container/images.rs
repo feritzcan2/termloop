@@ -170,6 +170,7 @@ impl ContainerRuntime {
             availability: Mutex::default(),
             shown: super::shown::Shown::default(),
             measures: self.measures.clone(),
+            journals: self.journals.clone(),
             gate: self.gate.clone(),
             layer_support: self.layer_support.clone(),
             limits,

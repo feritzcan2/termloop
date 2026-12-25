@@ -17,7 +17,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
-use termloop_domain::{AgentRunKind, AgentRunNote, PAST_AGENT_RUNS_PER_KIND_MAX, PastAgentRun};
+use termloop_domain::{
+    AGENT_RUN_ACTIVITIES_MAX, AgentRunActivity, AgentRunKind, AgentRunNote,
+    PAST_AGENT_RUNS_PER_KIND_MAX, PastAgentRun,
+};
 
 use super::{CoreWriteAuthority, CurrentState, Store};
 
@@ -38,6 +41,12 @@ enum Line {
     Note {
         id: String,
         note: AgentRunNote,
+    },
+    /// What an agent said and did in a run that is over.
+    Activity {
+        kind: AgentRunKind,
+        id: String,
+        activity: AgentRunActivity,
     },
     /// The Project's checks were deleted: none above this line counts.
     ChecksDeleted,
@@ -109,6 +118,7 @@ pub(crate) fn keep_runs_of_deleted_task(state: &mut CurrentState, task_id: &str,
 pub struct ProjectRunHistory {
     runs: HashMap<(AgentRunKind, String), PastAgentRun>,
     notes: HashMap<String, AgentRunNote>,
+    activities: HashMap<(AgentRunKind, String), AgentRunActivity>,
 }
 
 impl ProjectRunHistory {
@@ -122,6 +132,10 @@ impl ProjectRunHistory {
         self.notes.get(run_id)
     }
 
+    pub fn activity(&self, kind: AgentRunKind, id: &str) -> Option<&AgentRunActivity> {
+        self.activities.get(&(kind, id.to_owned()))
+    }
+
     fn add(&mut self, line: Line) {
         match line {
             Line::Run { run } => {
@@ -129,14 +143,28 @@ impl ProjectRunHistory {
                     .insert((run.run().kind(), run.run().id().to_owned()), run);
             }
             Line::Note { id, note } => self.notes.entry(id).or_default().update(note),
-            Line::ChecksDeleted => self
-                .runs
-                .retain(|(kind, _), _| *kind != AgentRunKind::Check),
+            Line::Activity { kind, id, activity } => {
+                self.activities.insert((kind, id), activity);
+            }
+            Line::ChecksDeleted => {
+                self.runs
+                    .retain(|(kind, _), _| *kind != AgentRunKind::Check);
+                self.activities
+                    .retain(|(kind, _), _| *kind != AgentRunKind::Check);
+            }
         }
     }
 
     /// Leaves out what is more than is kept, the oldest first.
     fn trim(&mut self) {
+        while self.activities.len() > AGENT_RUN_ACTIVITIES_MAX {
+            let oldest = self
+                .activities
+                .iter()
+                .min_by_key(|(_, activity)| activity.last_at_epoch_ms())
+                .map(|(run, _)| run.clone());
+            oldest.map(|run| self.activities.remove(&run));
+        }
         for kind in [
             AgentRunKind::Check,
             AgentRunKind::Fix,
@@ -144,6 +172,7 @@ impl ProjectRunHistory {
             AgentRunKind::Work,
             AgentRunKind::Request,
             AgentRunKind::ContainerHelp,
+            AgentRunKind::Setup,
         ] {
             let mut kept = self
                 .runs
@@ -201,7 +230,7 @@ impl RunHistory {
             let _ = termloop_platform::append_private_line(&path, &bytes, durable);
         }
         if let Some(read) = self.read.get_mut(project_id) {
-            let trims = matches!(line, Line::Run { .. });
+            let trims = matches!(line, Line::Run { .. } | Line::Activity { .. });
             read.add(line);
             if trims {
                 read.trim();
@@ -290,7 +319,15 @@ impl RunHistory {
             });
         let runs = history.runs().map(|run| Line::Run { run: run.clone() });
         let mut bytes = Vec::new();
-        for line in notes.chain(runs) {
+        let activities = history
+            .activities
+            .iter()
+            .map(|((kind, id), activity)| Line::Activity {
+                kind: *kind,
+                id: id.clone(),
+                activity: activity.clone(),
+            });
+        for line in notes.chain(runs).chain(activities) {
             if serde_json::to_writer(&mut bytes, &line).is_err() {
                 return;
             }
@@ -333,11 +370,17 @@ impl CurrentState {
             .iter()
             .filter(|request| request.project_id == project_id)
             .filter_map(|request| Some(request.turn.as_ref()?.id.as_str()));
+        let setups = self
+            .environment_setups
+            .iter()
+            .filter(|setup| setup.project_id == project_id)
+            .filter_map(|setup| Some(setup.agent_run.as_ref()?.id.as_str()));
         checks
             .chain(fixes)
             .chain(actions)
             .chain(work)
             .chain(turns)
+            .chain(setups)
             .collect()
     }
 }
@@ -381,6 +424,30 @@ impl Store {
             let line = Line::Note {
                 id: run_id.to_owned(),
                 note,
+            };
+            self.run_history.append(project_id, line);
+            self.compact_large_run_history(project_id);
+        }
+    }
+
+    /// Keeps what an agent said and did in a run that is over.
+    pub fn keep_agent_run_activity(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        project_id: &str,
+        (kind, id): (AgentRunKind, &str),
+        activity: AgentRunActivity,
+    ) {
+        let is_known = self
+            .state
+            .projects
+            .iter()
+            .any(|known| known.id == project_id);
+        if self.run_history.keeps && is_known {
+            let line = Line::Activity {
+                kind,
+                id: id.to_owned(),
+                activity,
             };
             self.run_history.append(project_id, line);
             self.compact_large_run_history(project_id);

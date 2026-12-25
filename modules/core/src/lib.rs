@@ -68,6 +68,7 @@ pub(crate) use error::{
     json_error, kept_or_display_name, required_string, store_error, terminal_error,
 };
 pub use mcp_settings::{McpToolCatalogEntry, McpToolDescriptions, McpToolRole};
+pub use runtime::agent_run_activity::watch::{EndedRunActivity, RunWatch, RunsAtWork, RunsLooked};
 pub use runtime::agent_work::{
     AgentWorkPreparation, PreparedAgentWork, WorkOutcome, WorkRefusal, WorkSubmission,
 };
@@ -81,7 +82,7 @@ pub use runtime::outside_action::{
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
-pub use runtime::playbook_evaluation::environment_setup::agent::Workbench;
+pub use runtime::playbook_evaluation::environment_setup::agent::{SeenWorkbench, Workbench};
 pub use runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 pub use runtime::playbook_evaluation::environment_setup::set_up::{
     EnvironmentSetupEnd, EnvironmentSetupPlan,

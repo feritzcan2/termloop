@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use termloop_domain::{
     AgentEnvironmentSetup, EnvironmentBuild, EnvironmentBuildOutcome, EnvironmentSetup,
-    EnvironmentSetupFailure as Failure, EnvironmentSetupState, EnvironmentSetupStep,
-    ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
-    RunEnvironmentSource, RunNetwork, may_not_be_public,
+    EnvironmentSetupAgentRun, EnvironmentSetupFailure as Failure, EnvironmentSetupState,
+    EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp,
+    RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork,
 };
 use termloop_platform::Cancellation;
 
@@ -25,7 +25,7 @@ use crate::runtime::playbook_evaluation::run_container::trial::{Probe, TrialFail
 use crate::runtime::playbook_evaluation::run_container::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
 };
-use crate::runtime::playbook_evaluation::run_output::condensed;
+use crate::runtime::playbook_evaluation::run_output::{condensed, without_secrets};
 use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
@@ -67,6 +67,10 @@ impl RunningSetup {
 
     pub(super) fn project_id(&self) -> &str {
         &self.record.project_id
+    }
+
+    pub(crate) fn note_agent_run(&mut self, run: Option<EnvironmentSetupAgentRun>) {
+        self.record.agent_run = run;
     }
 }
 
@@ -320,7 +324,7 @@ impl EnvironmentSetupPlan {
             .collect::<Vec<_>>()
             .join("; ");
         let answer = builder
-            .run_command(&asks, None, crate::CommandUser::Own)
+            .run_unseen(&asks, None, crate::CommandUser::Own)
             .ok()?;
         answer
             .output
@@ -661,28 +665,14 @@ fn build_of(tried: Tried) -> EnvironmentBuild {
     }
 }
 
-const WITHHELD_LINE: &str = "[a line that may hold a secret was left out]";
 const WITHHELD: &str = "The output may hold a secret, so it is not kept.";
 
 /// What tells why it failed in `output`, without the lines that look like they
-/// hold a secret. It says where one was, so that nobody looks for a reason that is not there.
+/// hold a secret.
 pub(super) fn kept(output: &str) -> Option<String> {
-    let mut lines = output
-        .lines()
-        .map(|line| {
-            if may_not_be_public(line) {
-                WITHHELD_LINE
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>();
-    lines.dedup_by(|later, earlier| *later == WITHHELD_LINE && later == earlier);
-    let text = lines.join("\n");
-    // One that goes over several lines, like a private key.
-    if may_not_be_public(&text) || output.contains("-----BEGIN ") {
+    let Some(text) = without_secrets(output) else {
         return Some(WITHHELD.into());
-    }
+    };
     let kept = condensed(&text, KEPT_OUTPUT_MAX_BYTES);
     (!kept.is_empty()).then_some(kept)
 }
@@ -750,6 +740,7 @@ impl CoreRuntime {
             tools: proposal.recipe.tools.clone(),
             build: None,
             source: tries.as_ref().map(|tries| tries.source),
+            agent_run: None,
         };
         // Recorded first: a restart then finds what it ended.
         self.store
@@ -913,12 +904,20 @@ impl CoreRuntime {
         };
         record.finished_at_epoch_ms =
             Some(termloop_platform::current_epoch_ms().max(record.started_at_epoch_ms));
+        if let Some(run) = &mut record.agent_run {
+            run.commands = self
+                .playbook_evaluation
+                .workspaces
+                .journals
+                .commands(run_id);
+        }
         if let Some(tries) = &running.tries {
             let ended = match &result {
                 Ok(made) => Ok(made.agent_setup.clone()),
                 Err(ended) => Err(ended),
             };
-            self.automatic_set_up_ended(&project_id, record.step, tries, ended)?;
+            let agent_run_id = record.agent_run.as_ref().map(|run| run.id.clone());
+            self.automatic_set_up_ended(&project_id, (record.step, agent_run_id), tries, ended)?;
         }
         let mut made = None;
         match result {
@@ -953,7 +952,11 @@ impl CoreRuntime {
     /// The newest setup as clients see it.
     pub(crate) fn environment_set_up_status(&self, project_id: &str) -> Option<serde_json::Value> {
         let mut shown = serde_json::json!(self.store.environment_setup(project_id)?);
-        shown.as_object_mut()?.remove("projectId");
+        let shown_fields = shown.as_object_mut()?;
+        shown_fields.remove("projectId");
+        if let Some(run) = shown_fields.remove("agentRun") {
+            shown_fields.insert("agentRunId".into(), run["id"].clone());
+        }
         Some(shown)
     }
 

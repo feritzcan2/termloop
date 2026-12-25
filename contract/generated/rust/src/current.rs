@@ -271,7 +271,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:71daf58d912b54ad23ccda2b8b953ef0d9af76bb5cb709fef0b9362142a93d35";
+    "sha256:8923b81b31d6c19a072f02b386df1bd201a951efc85a52c1793763d358301dcc";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -3346,6 +3346,8 @@ pub enum AgentRunKind {
     Request,
     #[serde(rename = "containerHelp")]
     ContainerHelp,
+    #[serde(rename = "setup")]
+    Setup,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -3608,6 +3610,50 @@ pub struct AgentRunDto {
     pub request_failure: Option<RequestFailure>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unbuilt: Option<ProjectEnvironmentLevel>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub now: Option<AgentRunNowDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunNowDto {
+    pub kind: String,
+    #[serde(rename = "sinceEpochMs")]
+    pub since_epoch_ms: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub command: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunActivityDto {
+    pub entries: Vec<AgentRunActivityEntryDto>,
+    #[serde(rename = "leftOut")]
+    pub left_out: u32,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunActivityEntryDto {
+    pub kind: String,
+    #[serde(rename = "atEpochMs")]
+    pub at_epoch_ms: u64,
+    #[serde(rename = "finishedAtEpochMs", skip_serializing_if = "Option::is_none")]
+    pub finished_at_epoch_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub withheld: Option<bool>,
+    #[serde(rename = "exitCode", skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<i32>,
+    #[serde(rename = "timedOut", skip_serializing_if = "Option::is_none")]
+    pub timed_out: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -3669,6 +3715,8 @@ pub struct AgentRunGetResult {
     pub asked_by_task_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conversation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub activity: Option<AgentRunActivityDto>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -4120,6 +4168,8 @@ pub struct ProjectEnvironmentAttemptDto {
     pub detail: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    #[serde(rename = "agentRunId", skip_serializing_if = "Option::is_none")]
+    pub agent_run_id: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -4327,6 +4377,8 @@ pub struct ProjectRunEnvironmentSetUpDto {
     pub started_at_epoch_ms: u64,
     #[serde(rename = "finishedAtEpochMs", skip_serializing_if = "Option::is_none")]
     pub finished_at_epoch_ms: Option<u64>,
+    #[serde(rename = "agentRunId", skip_serializing_if = "Option::is_none")]
+    pub agent_run_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<ProjectRunEnvironmentSetUpFailure>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -22701,7 +22753,16 @@ fn validate_workflow_assistant_dto(value: &Value) -> bool {
 )]
 fn validate_agent_run_kind(value: &Value) -> bool {
     value.as_str().is_some_and(|text| {
-        ["check", "fix", "action", "work", "request", "containerHelp"].contains(&text)
+        [
+            "check",
+            "fix",
+            "action",
+            "work",
+            "request",
+            "containerHelp",
+            "setup",
+        ]
+        .contains(&text)
     })
 }
 
@@ -23394,6 +23455,9 @@ fn validate_agent_run_dto(value: &Value) -> bool {
             && object
                 .get("unbuilt")
                 .is_none_or(|field| validate_project_environment_level(field))
+            && object
+                .get("now")
+                .is_none_or(|field| validate_agent_run_now_dto(field))
             && object.keys().all(|key| {
                 [
                     "id",
@@ -23419,6 +23483,138 @@ fn validate_agent_run_dto(value: &Value) -> bool {
                     "channelName",
                     "requestFailure",
                     "unbuilt",
+                    "now",
+                ]
+                .contains(&key.as_str())
+            })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_now_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("kind").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| ["command", "submission"].contains(&text))
+        }) && object.get("sinceEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("command").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
+        }) && object
+            .keys()
+            .all(|key| ["kind", "sinceEpochMs", "command"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_activity_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("entries").is_some_and(|field| {
+            field.as_array().is_some_and(|items| {
+                items.len() <= 200
+                    && items
+                        .iter()
+                        .all(|item| validate_agent_run_activity_entry_dto(item))
+            })
+        }) && object.get("leftOut").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object
+            .keys()
+            .all(|key| ["entries", "leftOut"].contains(&key.as_str()))
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_activity_entry_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("kind").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| ["said", "command", "submission"].contains(&text))
+        }) && object.get("atEpochMs").is_some_and(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("finishedAtEpochMs").is_none_or(|field| {
+            field.as_number().is_some_and(|number| {
+                (number.as_i64().is_some() || number.as_u64().is_some())
+                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+            })
+        }) && object.get("text").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+        }) && object.get("output").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 4096)
+        }) && object
+            .get("withheld")
+            .is_none_or(|field| field.is_boolean())
+            && object.get("exitCode").is_none_or(|field| {
+                field
+                    .as_number()
+                    .is_some_and(|number| (number.as_i64().is_some() || number.as_u64().is_some()))
+            })
+            && object
+                .get("timedOut")
+                .is_none_or(|field| field.is_boolean())
+            && object.get("answer").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| ["accepted", "refused", "noted"].contains(&text))
+            })
+            && object.get("reason").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
+            })
+            && object.keys().all(|key| {
+                [
+                    "kind",
+                    "atEpochMs",
+                    "finishedAtEpochMs",
+                    "text",
+                    "output",
+                    "withheld",
+                    "exitCode",
+                    "timedOut",
+                    "answer",
+                    "reason",
                 ]
                 .contains(&key.as_str())
             })
@@ -23565,6 +23761,9 @@ fn validate_agent_run_get_result(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|text| ["continued", "startedOver"].contains(&text))
             })
+            && object
+                .get("activity")
+                .is_none_or(|field| validate_agent_run_activity_dto(field))
             && object.keys().all(|key| {
                 [
                     "run",
@@ -23591,6 +23790,7 @@ fn validate_agent_run_get_result(value: &Value) -> bool {
                     "workflow",
                     "askedByTaskId",
                     "conversation",
+                    "activity",
                 ]
                 .contains(&key.as_str())
             })
@@ -24543,8 +24743,21 @@ fn validate_project_environment_attempt_dto(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|text| text.chars().count() <= 8192)
             })
+            && object.get("agentRunId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
             && object.keys().all(|key| {
-                ["source", "step", "failure", "detail", "output"].contains(&key.as_str())
+                [
+                    "source",
+                    "step",
+                    "failure",
+                    "detail",
+                    "output",
+                    "agentRunId",
+                ]
+                .contains(&key.as_str())
             })
     })
 }
@@ -25022,6 +25235,11 @@ fn validate_project_run_environment_set_up_dto(value: &Value) -> bool {
                         && (number.as_u64().is_some_and(|number| number >= 0_u64))
                 })
             })
+            && object.get("agentRunId").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 256)
+            })
             && object
                 .get("failure")
                 .is_none_or(|field| validate_project_run_environment_set_up_failure(field))
@@ -25050,6 +25268,7 @@ fn validate_project_run_environment_set_up_dto(value: &Value) -> bool {
                     "step",
                     "startedAtEpochMs",
                     "finishedAtEpochMs",
+                    "agentRunId",
                     "failure",
                     "output",
                     "tools",
