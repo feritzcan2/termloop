@@ -422,6 +422,9 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     if claude_account_services || cannot_wait {
         environment = environment.with_explicit(CLAUDE_MCP_NONBLOCKING_VARIABLE, "0");
     }
+    if claude_print.is_some() && agent_id == "claude" {
+        environment = environment.with_explicit(CLAUDE_NO_GIT_SNAPSHOT_VARIABLE, "1");
+    }
     if let Some(context) = session_start_context {
         environment = environment.with_explicit(
             termloop_agents::CLAUDE_SESSION_START_CONTEXT_VARIABLE,

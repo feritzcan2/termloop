@@ -246,6 +246,7 @@ impl Fixture {
     fn submission(&self) -> ChangeSubmission {
         ChangeSubmission {
             run_id: "run".into(),
+            signed_in: Default::default(),
             container: self.container(),
             checkout: self.root.join("source"),
             state_directory: self.root.join("state"),
@@ -394,6 +395,30 @@ fn a_hostile_workspace_changes_nothing() {
         }
     }
     fixture.submission().execute(|_| true).unwrap();
+}
+
+#[test]
+fn a_change_may_not_add_a_private_address() {
+    let Some(fixture) = Fixture::new() else {
+        return;
+    };
+    let accounts = fixture.root.join("account");
+    std::fs::create_dir_all(&accounts).unwrap();
+    std::fs::write(
+        accounts.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"dana@example.com"}}"#,
+    )
+    .unwrap();
+    let mut submission = fixture.submission();
+    submission.signed_in = SignedInAccounts::with_claude_folder(accounts);
+    fixture.write("app/main.txt", "by Dana@Example.com");
+    let before = fixture.remote_branch("feature/7");
+    let failure = submission.execute(|_| true).unwrap_err();
+    assert_eq!(failure.reason, PRIVATE_ADDRESS_REFUSED);
+    assert!(!failure.last, "the agent may leave it out and try again");
+    assert_eq!(fixture.remote_branch("feature/7"), before);
+    fixture.write("app/main.txt", "by the account's owner");
+    submission.execute(|_| true).unwrap();
 }
 
 #[test]

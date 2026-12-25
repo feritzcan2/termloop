@@ -26,6 +26,7 @@ use crate::runtime::playbook_fixer::submission::{
     ChangeCommit, ChangeHost, GITHUB_TIMEOUT, PROTECTED_BRANCH, PushedChange, SubmissionFailure,
     github_failure, inert, message_with_trailers, push_refusal, unbuilt_trailer,
 };
+use crate::signed_in_accounts::SignedInAccounts;
 
 const NAME_MAX_CHARS: usize = 100;
 
@@ -295,6 +296,7 @@ pub struct WorkSubmission {
     pub(crate) protected_paths: Vec<String>,
     pub(crate) summary: String,
     pub(crate) origin: WorkOrigin,
+    pub(crate) signed_in: SignedInAccounts,
 }
 
 impl WorkSubmission {
@@ -331,6 +333,7 @@ impl WorkSubmission {
             state_directory: &self.state_directory,
             protected_paths: &self.protected_paths,
             base: &self.base_commit,
+            signed_in: &self.signed_in,
         }
         .make(
             &author,

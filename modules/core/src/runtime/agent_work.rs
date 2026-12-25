@@ -686,6 +686,7 @@ impl CoreRuntime {
         }
         let submission = WorkSubmission {
             run_id: run_id.clone(),
+            signed_in: self.signed_in_accounts(),
             container: run.container.clone(),
             checkout: run.checkout.clone(),
             state_directory: self.store.state_directory().to_path_buf(),
