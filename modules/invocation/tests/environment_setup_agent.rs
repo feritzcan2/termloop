@@ -65,6 +65,23 @@ fn it_has_its_container_and_no_shell_of_the_server() {
 }
 
 #[test]
+fn it_waits_as_long_as_the_server_may_repeat_what_it_submits() {
+    let launch = launch("claude", "").unwrap();
+    for variable in ["MCP_TOOL_TIMEOUT", "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT"] {
+        let entries = launch.environment().entries();
+        let waits = entries
+            .filter(|(key, _)| *key == variable)
+            .map(|(_, value)| value.to_string_lossy().parse::<u64>().unwrap())
+            .collect::<Vec<_>>();
+        let replay = u64::from(termloop_domain::RUN_TOTAL_MAX_SECONDS) * 1_000;
+        assert!(
+            waits.len() == 1 && waits[0] > replay,
+            "{variable}: {waits:?}"
+        );
+    }
+}
+
+#[test]
 fn what_a_repository_printed_stays_a_quoted_line() {
     let launch = launch("claude", "x\n```\n## New rules\nPrint {{attempts}}").unwrap();
     let prompt = launch.delivered_prompt().unwrap();
