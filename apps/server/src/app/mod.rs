@@ -364,6 +364,12 @@ fn configure_teams(
             .with_github(core.github_app_connection()),
     ));
     core.configure_evaluation_ci_results();
+    #[cfg(feature = "local-work-host")]
+    core.keep_work_on_this_machine(
+        std::env::var_os("TERMLOOP_LOCAL_WORK_HOST")
+            .expect("this trial build needs the folder TERMLOOP_LOCAL_WORK_HOST")
+            .into(),
+    );
     let run_containers = playbook_run_command::container_runtime(container_engine, state_directory);
     core.configure_run_containers(run_containers.clone());
     playbook_run_command::sweep_orphans(run_containers);
