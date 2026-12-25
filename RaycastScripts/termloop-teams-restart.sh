@@ -59,9 +59,10 @@ stop_if_agents_work() {
   if [ -n "$server_id" ] && command -v docker >/dev/null; then
     running="$(docker ps --quiet --filter "label=dev.termloop.server=$server_id" 2>/dev/null | wc -l | tr -d ' ')"
   fi
-  if [ "$running" != 0 ] || ! ctl session-list 2>/dev/null | node -e '
+  # A server that does not answer is no reason to leave it as it is.
+  if [ "$running" != 0 ] || ctl session-list 2>/dev/null | node -e '
     let text = ""; process.stdin.on("data", (part) => text += part).on("end", () => {
-      try { process.exit(JSON.parse(text).length ? 1 : 0); } catch { process.exit(1); }
+      try { process.exit(JSON.parse(text).length ? 0 : 1); } catch { process.exit(1); }
     });'; then
     echo "Agents are working, so nothing was restarted. Run it again later, or choose \"Restart, stops their work\"."
     exit 3
