@@ -75,7 +75,7 @@ export function StepPanel(props: Readonly<{
   const listed = props.groups.some((group) => group.key !== "off" && group.changes.some((change) => change.state && change.taskId === props.followed?.taskId));
   // Where nothing stands there is nothing else to read.
   const [explained] = useState(!props.groups.length && !props.actions.length && !props.releases.length);
-  const [asksForTrial, setAsksForTrial] = useState(false);
+  const [asksForTrial, setAsksForTrial] = useState(props.runTrial?.asked ?? false);
   return <div className="step-panel">
     <p className="step-byline">{stepByline(step, agents, props.path)}</p>
     {props.readingOnly ? <p className="step-note"><StatusIcon tone="error" /><span>Cannot run tests here<WaitRemedyLink projectId={props.projectId} /></span></p> : null}

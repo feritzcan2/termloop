@@ -37,7 +37,7 @@ export function ActionPanel(props: Readonly<{
   onAsk: (() => void) | null;
 }>) {
   const { details } = props;
-  const [asksForTrial, setAsksForTrial] = useState(false);
+  const [asksForTrial, setAsksForTrial] = useState(props.runTrial?.asked ?? false);
   return <div className="step-panel">
     <p className="step-byline">{details.byline}</p>
     <p>Runs after a {props.answer} at <button type="button" className="link-button" onClick={props.onStep}>{props.step}</button></p>

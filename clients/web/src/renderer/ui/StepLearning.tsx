@@ -8,20 +8,20 @@ import { Glyph, StatusIcon } from "./icons.js";
 export type SetTrial = (at: Readonly<{ projectId: string; milestoneId: string; act: ActRef | null; on: boolean }>) => Promise<string | null>;
 
 /** One line on a card about the trial of its agent. */
-export function TrialLine(props: { learning: StepLearning | null; /** Of the card. */ name: string; /** Null for someone who may only look. */ onOff: (() => Promise<string | null>) | null; onOpen: () => void }) {
+export function TrialLine(props: { learning: StepLearning | null; /** Of the card. */ name: string; /** Null for someone who may only look. */ onOff: (() => Promise<string | null>) | null; /** Opens the choice of the pull request to run it with. */ onChoose: () => void; onOpen: () => void }) {
   const { learning, onOff } = props;
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   if (!learning) return null;
   const { state, missing, proposal, way } = learning;
   if (state === "open") return <>
-    <p className="line-under line-trial"><span title="Its next run is its trial, by itself and for real.">Run trial</span>{onOff ? <button
+    <p className="line-under line-trial">{onOff ? <button type="button" aria-label={`Run trial: ${props.name}`} title="Runs it with a pull request you choose. Otherwise its next run is its trial." onClick={props.onChoose}>Run trial</button> : <span title="Its next run is its trial, by itself and for real.">Run trial</span>}{onOff ? <button
       type="button" className="line-trial-off" aria-label={`Turn the trial off: ${props.name}`} title="Turn the trial off" disabled={busy}
       onClick={() => { setBusy(true); setProblem(null); void onOff().then((result) => { setBusy(false); setProblem(result); }); }}
     ><Glyph name="close" /></button> : null}</p>
     {problem ? <p className="line-under access-error" role="alert">{problem}</p> : null}
   </>;
-  if (state === "running") return <p className="line-under">Trial running…</p>;
+  if (state === "running") return <p className="line-under"><button type="button" aria-label={`Trial running: ${props.name}`} onClick={props.onOpen}>Trial running…</button></p>;
   return <>
     {missing ? <p className="line-under line-missing"><StatusIcon tone="error" /><span>{missing}</span></p> : null}
     {way || proposal ? <p className="line-under"><button type="button" onClick={props.onOpen}>{way ? "How it is done" : "Suggests a change"}</button></p> : null}

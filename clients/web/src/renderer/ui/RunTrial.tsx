@@ -12,7 +12,7 @@ export type RunStepTrial = (at: Readonly<{ projectId: string; taskId: string; mi
 export type RunActionTrial = (at: Readonly<{ projectId: string; taskId: string; milestoneId: string }> & ActRef) => Promise<string | null>;
 
 /** The changes to choose from, and what starts it. */
-export type TrialStart = Readonly<{ changes: readonly TrialChange[]; onRun: (taskId: string) => Promise<string | null> }>;
+export type TrialStart = Readonly<{ changes: readonly TrialChange[]; /** The choice is open from the start. */ asked: boolean; onRun: (taskId: string) => Promise<string | null> }>;
 
 /** Which change to run the trial with. */
 export function RunTrialForm(props: TrialStart & Readonly<{ /** The change that is followed. */ first: string | null; /** One is at work, or its helper. */ running: boolean; /** What comes of it. */ hint: (change: TrialChange) => string }>) {

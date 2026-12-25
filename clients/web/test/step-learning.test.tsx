@@ -29,7 +29,7 @@ afterEach(async () => {
 
 async function show(onSetTrial: SetTrial | null, project = NOTIFY, onRunStepTrial: RunStepTrial | null = null) {
   const port = fixtureWorkflow({ admin: true, actor: { kind: "local" }, playbookOf: () => project.playbook, putPlaybook: () => {}, putAgents: () => {}, now: () => NOW, answerAfterMs: 60_000 });
-  await act(async () => root.render(createElement(WorkflowView, { project, agents: AGENTS, access: { port, admin: onSetTrial !== null, connected: true }, onSetTrial, onRunStepTrial, now: NOW })));
+  await act(async () => root.render(createElement(WorkflowView, { project, agents: AGENTS, access: { port, admin: onSetTrial !== null, connected: true }, onSetTrial, onRunStepTrial, onRunActionTrial: onRunStepTrial, now: NOW })));
 }
 
 const card = (title: string) => [...host.querySelectorAll<HTMLElement>("article.line-card")].find((value) => value.querySelector("h4")!.textContent!.startsWith(title))!;
@@ -102,9 +102,38 @@ describe("the first run of a step", () => {
     expect(side().querySelector<HTMLButtonElement>(".step-trial-form button")!.disabled).toBe(true);
   });
 
+  it("opens the choice of the pull request from the card, and starts nothing", async () => {
+    const started: unknown[] = [];
+    const [set, run] = [async () => null, async (at: unknown) => { started.push(at); return null; }];
+    await show(set, NOTIFY, run);
+    const chooses = async (title: string) => {
+      await press(button("Run trial", card(title))!);
+      await act(async () => { await new Promise((resolve) => requestAnimationFrame(resolve)); });
+      return side().querySelector("h3")!.textContent;
+    };
+    expect(await chooses("Only text or settings?")).toBe("Only text or settings?");
+    expect(document.activeElement).toBe(side().querySelector(".step-trial-form select"));
+    // Closed there, the card opens it once more.
+    await press(button("Run trial", side().querySelector(".step-asks")!)!);
+    expect(side().querySelector(".step-trial-form")).toBeNull();
+    await chooses("Only text or settings?");
+    expect(document.activeElement).toBe(side().querySelector(".step-trial-form select"));
+    expect(await chooses("Take it back")).toBe("Take it back");
+    expect(side().textContent).toContain("The agent really opens a pull request.");
+    expect(document.activeElement).toBe(side().querySelector(".step-trial-form select"));
+    expect(started).toEqual([]);
+  });
+
+  it("opens the panel from the card while the trial runs", async () => {
+    await show(async () => null);
+    await press(button("Trial running…", card("Code review"))!);
+    expect(side().querySelector("h3")!.textContent).toBe("Code review");
+    expect(side().querySelector(".step-trial-form")).toBeNull();
+  });
+
   it("lets a viewer only see it", async () => {
     await show(null);
-    expect(host.querySelector(".line-trial-off")).toBeNull();
+    expect(host.querySelector(".line-trial button")).toBeNull();
     expect(under("Only text or settings?")).toEqual(["Run trial"]);
     await press(button("How it is done", card("Do tests cover"))!);
     expect(side().querySelector(".step-learned pre")).not.toBeNull();
