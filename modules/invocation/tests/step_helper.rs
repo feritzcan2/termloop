@@ -43,6 +43,8 @@ fn context(output: &str) -> StepHelperContext {
             known_failures: None,
             unbuilt: None,
             docker: Default::default(),
+            platform: Default::default(),
+            proved: None,
         },
     }
 }

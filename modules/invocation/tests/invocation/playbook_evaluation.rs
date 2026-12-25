@@ -916,6 +916,8 @@ fn run_environment() -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
         commands_max: 60,
         unbuilt: None,
         known_failures: None,
+        platform: Default::default(),
+        proved: None,
         docker: Default::default(),
         setup: vec![
             command("npm ci", Outcome::Exited(0), "added 3 packages"),
@@ -1079,6 +1081,56 @@ fn a_run_is_told_its_limits_and_its_setup_as_untrusted_lines() {
             .unwrap()
             .contains("before you started: there are none.")
     );
+}
+
+#[test]
+fn a_run_is_told_what_worked_here_and_what_is_built_for_another_processor() {
+    let prompt = |environment| {
+        let launch = run_launch("claude", Some(environment));
+        launch.delivered_prompt().unwrap().to_owned()
+    };
+    let unknown = prompt(run_environment());
+    assert!(unknown.contains("- Processor: not known; `uname -m` says it."));
+    assert!(unknown.contains("```\nnone recorded\n```\n\nTake the build and test commands from"));
+
+    let mut environment = run_environment();
+    environment.platform.architecture = Some("arm64".into());
+    environment.proved = Some(termloop_domain::ProvedCommands {
+        image: "node:22".into(),
+        build: "dotnet build \"App.sln\" -c Debug --no-restore".into(),
+        test: None,
+        configuration: Some("Debug".into()),
+        foreign_runtimes: vec![],
+    });
+    let told = prompt(environment.clone());
+    assert!(told.contains("- Processor: `arm64`.\n"));
+    assert!(told.contains(
+        r#"{"command":"dotnet build \"App.sln\" -c Debug --no-restore","step":"build"}"#
+    ));
+    assert!(!told.contains(r#""step":"test""#));
+
+    environment.platform.foreign_runtimes = vec!["linux-x64".into()];
+    environment.proved.as_mut().unwrap().test = Some("dotnet test -c Debug".into());
+    let told = prompt(environment.clone());
+    assert!(told.contains("made nothing for that; another configuration may"));
+    assert!(told.contains("Keep their configuration"));
+    assert!(told.contains(r#"{"command":"dotnet test -c Debug","step":"test"}"#));
+
+    // What the build was seen to make: nobody is told to test in it.
+    let proved = environment.proved.as_mut().unwrap();
+    proved.configuration = Some("Release".into());
+    proved.foreign_runtimes = vec!["linux-x64".into()];
+    let told = prompt(environment.clone());
+    assert!(told.contains("Building in `Release` makes parts of this repository for `linux-x64`"));
+    assert!(told.contains("Do not keep its configuration for tests"));
+    assert!(told.contains("with `-p:RuntimeIdentifier=linux-arm64` on its own restore"));
+    assert!(!told.contains("Keep their configuration"));
+
+    // Only named by project files, and nothing tried.
+    environment.proved = None;
+    let told = prompt(environment);
+    assert!(told.contains("Build without it"));
+    assert!(!told.contains("Keep their configuration"));
 }
 
 #[test]

@@ -7,7 +7,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_FIXER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-fixer",
-    version: 6,
+    version: 7,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.playbook-fixer.md"),
 };
 
@@ -66,7 +66,7 @@ struct CriterionLine<'a> {
 }
 
 /// The names of the asset's values, in the order it uses them.
-const VALUES: [&str; 30] = [
+const VALUES: [&str; 33] = [
     "milestone_title",
     "complete_when",
     "checkout_commit",
@@ -89,10 +89,13 @@ const VALUES: [&str; 30] = [
     "cache",
     "network",
     "allowed_hosts",
+    "architecture",
     "command_seconds",
     "commands_max",
     "setup_status",
     "setup_results",
+    "proved_commands",
+    "proved_advice",
     "known_failures",
     "protected_paths",
     "files_max",

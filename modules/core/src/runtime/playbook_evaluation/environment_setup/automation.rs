@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use termloop_domain::{
     AgentEnvironmentSetup, EnvironmentAttempt, EnvironmentAutomation,
     EnvironmentSetupFailure as Failure, EnvironmentSetupStep, ProjectRunEnvironment,
-    RunEnvironmentSource as Source,
+    ProvedCommands, RunEnvironmentSource as Source,
 };
 
 use super::docker;
@@ -283,7 +283,16 @@ impl CoreRuntime {
         run: &PreparedRun,
     ) -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
         let mut told = run.container.evaluator_context(&run.setup);
-        if run.container.environment().source == Some(Source::Agent) {
+        told.platform = run.platform.clone();
+        let environment = run.container.environment();
+        // Those of another image say nothing about this one.
+        told.proved = self
+            .store
+            .environment_automation(project_id)
+            .and_then(|automation| automation.proved.as_ref())
+            .filter(|proved| environment.source.is_some() && proved.image == environment.image)
+            .cloned();
+        if environment.source == Some(Source::Agent) {
             told.known_failures = self
                 .store
                 .environment_automation(project_id)
@@ -291,6 +300,19 @@ impl CoreRuntime {
                 .and_then(|setup| setup.known_failures.clone());
         }
         told
+    }
+
+    pub(super) fn keep_proved_commands(
+        &mut self,
+        project_id: &str,
+        proved: Option<ProvedCommands>,
+    ) -> Result<(), CoreError> {
+        let mut automation = self.automation_of(project_id);
+        if automation.proved == proved {
+            return Ok(());
+        }
+        automation.proved = proved;
+        self.keep_automation(automation)
     }
 
     pub(super) fn keep_automation(
@@ -403,7 +425,20 @@ impl CoreRuntime {
                 .any(|attempt| attempt.failure == Failure::AgentUnavailable);
         // It is ready, but was made without the Docker its tests may need.
         let is_for_docker = automation.settled && docker::is_worth_a_setup(&automation, has_agent);
-        if is_new || is_older_failure || is_for_docker || (is_gone && automation.settled) {
+        // An agent's from before the server looked at what a build makes. It is
+        // repeated as it is; the present one stays until that worked.
+        let is_unproved = automation.settled
+            && !is_gone
+            && automation.proved.is_none()
+            && automation.agent_setup.is_some()
+            && saved.is_some_and(|saved| saved.source == Some(Source::Agent));
+        if is_unproved {
+            automation.fingerprint = Some(survey.fingerprint.clone());
+            automation.settled = false;
+            automation.begun = 0;
+            automation.attempts.clear();
+            automation.next = Some(Source::Agent);
+        } else if is_new || is_older_failure || is_for_docker || (is_gone && automation.settled) {
             begin_anew(&mut automation, &survey, &detected.missing);
         } else if gets_an_agent {
             automation
@@ -486,7 +521,9 @@ impl CoreRuntime {
                     .filter(|_| source == Source::Agent)
                     // What was found out without a Docker does not say
                     // whether one is needed. An agent looks again.
-                    .filter(|_| !(has_agent && docker::may_ask_for_one(&automation.docker))),
+                    .filter(|_| {
+                        is_unproved || !(has_agent && docker::may_ask_for_one(&automation.docker))
+                    }),
             };
             // Before it begins: a server that stops in it knows that it did.
             let mut begun = automation.clone();

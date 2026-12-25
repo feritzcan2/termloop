@@ -29,6 +29,37 @@ pub struct Tried {
     pub command: String,
     pub code: Option<i32>,
     pub output: String,
+    pub seen: Seen,
+}
+
+/// What a build and its tests really did, beside ending well.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Seen {
+    /// Runtimes for another processor that something was built for. It does
+    /// not load here.
+    pub foreign_runtimes: Vec<String>,
+    /// The build's own `dotnet test` found no test to run.
+    pub build_ran_no_test: bool,
+    /// The same of the test command.
+    pub test_ran_no_test: bool,
+}
+
+/// Whether tests of .NET ended well only because there were none.
+fn ran_no_test(command: &str, output: &str) -> bool {
+    let counted = |label: &str| {
+        output.split(label).skip(1).any(|rest| {
+            let rest = rest.trim_start();
+            let digits = rest.bytes().take_while(u8::is_ascii_digit);
+            digits.into_iter().any(|digit| digit != b'0')
+        })
+    };
+    command.contains("dotnet ")
+        && ["No test is available", "No test matches"]
+            .iter()
+            .any(|none| output.contains(none))
+        && !["Passed:", "Total tests:", "succeeded:"]
+            .iter()
+            .any(|label| counted(label))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -130,10 +161,11 @@ impl RunContainer {
                     command: command.to_owned(),
                     code,
                     output,
+                    seen: Seen::default(),
                 })
                 .map_err(gone)
         };
-        let built = tries(CommandUser::Own, build, self.command_timeout())?;
+        let mut built = tries(CommandUser::Own, build, self.command_timeout())?;
         if built.code == Some(0)
             && let Some(test) = test
         {
@@ -143,7 +175,37 @@ impl RunContainer {
             if tested.code.is_some_and(|code| code != 0) {
                 return Ok(Some(tested));
             }
+            built.seen.test_ran_no_test = ran_no_test(test, &tested.output);
+        }
+        if built.code == Some(0) {
+            built.seen.build_ran_no_test = ran_no_test(build, &built.output);
+            // Project files are the next best to go by.
+            built.seen.foreign_runtimes = self
+                .built_for_others()
+                .unwrap_or_else(|| self.platform().foreign_runtimes);
         }
         Ok(Some(built))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tests_that_found_nothing_to_run_are_not_taken_for_tests() {
+        const NONE: &str = "No test is available in /workspace/bin/A.Tests.dll. Make sure that";
+        const PASSED: &str =
+            "Passed!  - Failed:     0, Passed:    12, Skipped:     0, Total:    12";
+        let test = "dotnet test App.sln -c Release";
+        assert!(ran_no_test(test, NONE));
+        assert!(ran_no_test(
+            test,
+            "No test matches the given testcase filter `x`\nPassed:   0"
+        ));
+        assert!(!ran_no_test(test, &format!("{NONE}\n{PASSED}")));
+        assert!(!ran_no_test(test, PASSED));
+        assert!(!ran_no_test(test, ""));
+        assert!(!ran_no_test("npm test", NONE));
     }
 }

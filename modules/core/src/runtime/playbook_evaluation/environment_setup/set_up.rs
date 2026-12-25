@@ -9,11 +9,13 @@ use termloop_domain::{
     AgentDockerRule, AgentEnvironmentSetup, EnvironmentBuild, EnvironmentBuildOutcome,
     EnvironmentSetup, EnvironmentSetupAgentRun, EnvironmentSetupFailure as Failure,
     EnvironmentSetupState, EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment,
-    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork,
+    ProvedCommands, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunEnvironmentSource,
+    RunNetwork,
 };
 use termloop_platform::Cancellation;
 
 use super::agent::{AGENT_TIME, Judged, Next, SetupAgent, Workbench, environment_of, plan_of};
+use super::configuration;
 use super::{DetectedEnvironment, Proposal, image_hash};
 use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
@@ -29,7 +31,7 @@ use termloop_teams_containers::image_build::ImagePlan;
 use termloop_teams_containers::images::ImageFailure;
 use termloop_teams_containers::own_docker::OwnDocker;
 use termloop_teams_containers::run_output::{condensed, without_secrets};
-use termloop_teams_containers::trial::{Probe, TrialFailure, Tried};
+use termloop_teams_containers::trial::{Probe, Seen, TrialFailure, Tried};
 use termloop_teams_containers::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
 };
@@ -117,6 +119,8 @@ struct Trying<'a> {
     probes: &'a [Probe],
     build: Option<&'a str>,
     test: Option<&'a str>,
+    /// What its cache is made in.
+    volume: &'a str,
 }
 
 /// How it ended.
@@ -133,6 +137,32 @@ struct Made {
     agent_setup: Option<AgentEnvironmentSetup>,
     /// Whether the Docker it was tried with started. `None` without one.
     docker: Option<bool>,
+    seen: Seen,
+}
+
+impl Made {
+    /// What worked in it, for the agents that build and test there.
+    fn proved(&self) -> Option<ProvedCommands> {
+        let build = self
+            .build
+            .as_ref()
+            .filter(|build| build.outcome == EnvironmentBuildOutcome::Succeeded)?;
+        Some(ProvedCommands {
+            image: self.environment.image.clone(),
+            build: if self.seen.build_ran_no_test {
+                configuration::without_tests(&build.command)
+            } else {
+                build.command.clone()
+            },
+            test: self
+                .agent_setup
+                .as_ref()
+                .filter(|_| !self.seen.test_ran_no_test)
+                .and_then(|setup| setup.test_command.clone()),
+            configuration: configuration::built_by(&build.command).map(str::to_owned),
+            foreign_runtimes: self.seen.foreign_runtimes.clone(),
+        })
+    }
 }
 
 pub(super) enum Ended {
@@ -236,6 +266,7 @@ impl EnvironmentSetupPlan {
                 probes: &proposal.recipe.probes,
                 build: proposal.recipe.build.as_deref(),
                 test: None,
+                volume: &self.volume,
             };
             return self.make(&containers, &workspace, &trying, reached, leftover);
         }
@@ -372,13 +403,55 @@ impl EnvironmentSetupPlan {
         }
     }
 
-    /// Does what an agent wrote, in clean containers, and tries it as a run
-    /// would have it.
+    /// Does what an agent wrote, and once more without the configuration that
+    /// builds for another processor, where one does: that builds here, but
+    /// what it makes cannot run here. The second counts when it is better.
     fn repeats(
         &self,
         containers: &Arc<ContainerRuntime>,
         workspace: &Checkout,
         setup: &AgentEnvironmentSetup,
+        reached: &impl Fn(EnvironmentSetupStep),
+        leftover: &mut Option<Arc<RunContainer>>,
+    ) -> Result<Made, Ended> {
+        let setup = configuration::restoring_what_is_built(setup);
+        let first = self.repeats_in(
+            containers,
+            workspace,
+            (&setup, &self.volume),
+            reached,
+            leftover,
+        )?;
+        let foreign = &first.seen.foreign_runtimes;
+        let Some(other) = configuration::for_this_processor(&setup, foreign) else {
+            return Ok(first);
+        };
+        // The first one's is still needed should this not do.
+        let volume = containers.cache_volume_name();
+        let second = self.repeats_in(containers, workspace, (&other, &volume), reached, leftover);
+        match second {
+            Ok(second) if second.seen.foreign_runtimes.is_empty() => {
+                if first.cache.is_some() {
+                    containers.remove_cache_volume(&self.volume);
+                }
+                Ok(second)
+            }
+            second => {
+                if second.is_ok_and(|second| second.cache.is_some()) {
+                    containers.remove_cache_volume(&volume);
+                }
+                Ok(first)
+            }
+        }
+    }
+
+    /// Does what `setup` says, in clean containers, and tries it as a run
+    /// would have it. Its cache is made in `volume`.
+    fn repeats_in(
+        &self,
+        containers: &Arc<ContainerRuntime>,
+        workspace: &Checkout,
+        (setup, volume): (&AgentEnvironmentSetup, &str),
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
     ) -> Result<Made, Ended> {
@@ -396,11 +469,12 @@ impl EnvironmentSetupPlan {
             probes: &usual.recipe.probes,
             build: Some(&setup.check_command),
             test: setup.test_command.as_deref(),
+            volume,
         };
         let made = self.make(containers, workspace, &trying, reached, leftover);
         if made.is_err() && environment.has_cache() && leftover.is_none() {
             // The next one fills one of the same name.
-            containers.remove_cache_volume(&self.volume);
+            containers.remove_cache_volume(volume);
         }
         made.map(|made| Made {
             agent_setup: Some(setup.clone()),
@@ -445,7 +519,7 @@ impl EnvironmentSetupPlan {
         }
         self.goes_on()?;
         if trying.environment.has_cache() {
-            containers.remove_cache_volume(&self.volume);
+            containers.remove_cache_volume(trying.volume);
         }
         self.make_once(containers, workspace, trying, reached, leftover)
     }
@@ -482,7 +556,7 @@ impl EnvironmentSetupPlan {
             environment: trying.environment.for_warm_up(),
             source: workspace.directory.clone(),
             git: workspace.git.clone(),
-            cache: RunCacheMount::Fill(self.volume.clone()),
+            cache: RunCacheMount::Fill(trying.volume.to_owned()),
             makes_image: false,
             docker: OwnDocker::Off,
         };
@@ -522,7 +596,7 @@ impl EnvironmentSetupPlan {
             cache = Some(ProjectRunCache {
                 project_id: self.request.project_id.clone(),
                 current: Some(RunCacheVolume {
-                    volume: self.volume.clone(),
+                    volume: trying.volume.to_owned(),
                     branch: proposal.branch.clone(),
                     commit: workspace.commit.clone(),
                     warmed_at_epoch_ms: finished,
@@ -542,7 +616,7 @@ impl EnvironmentSetupPlan {
         reached(EnvironmentSetupStep::Trial);
         request.environment = trying.environment.for_commands();
         request.cache = match cache {
-            Some(_) => RunCacheMount::ReadOnly(self.volume.clone()),
+            Some(_) => RunCacheMount::ReadOnly(trying.volume.to_owned()),
             None => RunCacheMount::None,
         };
         request.docker = self.docker_of_a_trial();
@@ -553,6 +627,10 @@ impl EnvironmentSetupPlan {
             TrialFailure::Tool(output) => Ended::Failed(Failure::ToolFailed, kept(&output)),
             TrialFailure::Install(output) => Ended::Failed(Failure::InstallFailed, kept(&output)),
         })?;
+        let seen = tried
+            .as_ref()
+            .map(|tried| tried.seen.clone())
+            .unwrap_or_default();
         let build = tried.map(build_of);
         if let Some(build) = &build
             && self.must_build
@@ -572,6 +650,7 @@ impl EnvironmentSetupPlan {
             cache,
             build,
             agent_setup: None,
+            seen,
             docker: request.docker.has_place().then_some(trial.had_docker),
         })
     }
@@ -911,6 +990,8 @@ impl CoreRuntime {
         };
         self.note_lease_outcome(run_id, outcome, output);
         let pool = &mut self.playbook_evaluation.workspaces;
+        // Of two caches it may have left one that it could not remove.
+        pool.caches.look_again();
         if let Some(container) = end.leftover {
             pool.ended_containers
                 .push(EndedRunContainer::new(run_id, container));
@@ -957,6 +1038,9 @@ impl CoreRuntime {
             self.automatic_set_up_ended(&project_id, (record.step, agent_run_id), tries, ended)?;
         }
         self.keep_docker_of(&project_id, &result)?;
+        if let Ok(made) = &result {
+            self.keep_proved_commands(&project_id, made.proved())?;
+        }
         let mut made = None;
         match result {
             Ok(done) => {

@@ -85,7 +85,7 @@ pub use review_feedback::{
 };
 pub use run_environment::{
     OwnDockerContext, PlaybookEvaluatorRunCache, PlaybookEvaluatorRunEnvironment,
-    PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome, UnbuiltReason,
+    PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome, RunPlatform, UnbuiltReason,
 };
 pub use step_helper::{
     STEP_HELPER_MCP_TOOLS, StepHelperCommand, StepHelperContext, StepHelperRun, StepHelperStep,

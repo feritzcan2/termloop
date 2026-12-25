@@ -441,7 +441,11 @@ impl CoreRuntime {
 
     /// Whether the engine may hold cache volumes nobody needs. When it does,
     /// the caller lists them, asks which are unneeded, and removes those.
+    /// Not while a setup is under way, which may have made a second one.
     pub fn cache_collection_is_due(&mut self) -> bool {
+        if self.playbook_evaluation.workspaces.set_up.is_some() {
+            return false;
+        }
         let needed = self.needed_cache_volumes();
         let now = termloop_platform::current_epoch_ms();
         let caches = &mut self.playbook_evaluation.workspaces.caches;
@@ -464,8 +468,11 @@ impl CoreRuntime {
 
     /// Those of `listed` that no run reads, no Project has as its cache, and
     /// no warm-up fills. `listed` was read before this call, so a volume made
-    /// since is never in it.
+    /// since is never in it. None while a setup is under way.
     pub fn unneeded_cache_volumes(&self, listed: Vec<String>) -> Vec<String> {
+        if self.playbook_evaluation.workspaces.set_up.is_some() {
+            return vec![];
+        }
         let needed = self.needed_cache_volumes();
         listed
             .into_iter()

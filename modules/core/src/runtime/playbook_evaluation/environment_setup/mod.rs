@@ -35,6 +35,7 @@ use termloop_teams_containers::{ContainerProgram, ContainerRuntime, ContainerRun
 pub mod agent;
 pub(crate) mod automation;
 mod compiled;
+mod configuration;
 pub(crate) mod docker;
 mod docker_need;
 pub(crate) mod files;
