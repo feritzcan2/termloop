@@ -466,6 +466,7 @@ fn a_real_setup_gets_its_docker_when_it_asks() {
     let plan = ImagePlan {
         base: real_image(),
         copies: Vec::new(),
+        optional: Vec::new(),
         commands: Vec::new(),
         script: None,
         environment: Vec::new(),
