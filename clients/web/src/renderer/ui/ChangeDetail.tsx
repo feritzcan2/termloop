@@ -326,6 +326,7 @@ function StepFixer(props: { projectId: string; fixer: StepFixerView; now: number
         <div className="team-run-main">
           <p>{run.agentName} <span className="quiet">attempt {run.attempt}{run.headCommit ? <> on <span className="mono">{run.headCommit}</span></> : null}</span>{run.pushedCommit ? <>: <span className="mono">{run.pushedCommit}</span></> : null}</p>
           {run.commands ? <p className="field-hint">{run.commands}</p> : null}
+          {run.said ? <p className="team-run-evidence">{run.said}</p> : null}
           {run.detail ? <p className="team-run-evidence">{run.detail}</p> : null}
         </div>
         <Elapsed since={run.atEpochMs} now={now} />

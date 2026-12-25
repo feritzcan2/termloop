@@ -201,6 +201,11 @@ function causeOf(detail: AgentRunGetResult): string {
   return "";
 }
 
+/** Then the detail is all the agent itself said about it. */
+function changedNothing({ run, finding }: AgentRunGetResult): boolean {
+  return run.outcome === "nothingToSubmit" && !finding;
+}
+
 function whyOf(detail: AgentRunGetResult): string {
   const { run } = detail;
   if (run.outcome === "queued") return workWaitLabel(detail.waitReason);
@@ -210,7 +215,7 @@ function whyOf(detail: AgentRunGetResult): string {
     run.requestFailure ? requestFailure({ failure: run.requestFailure }) : "",
     detail.actionReason ? actionReasonLabel(detail.actionReason) : "",
     finding,
-    cleanText(detail.detail, 1_000),
+    changedNothing(detail) ? "" : cleanText(detail.detail, 1_000),
   ].filter(Boolean).join(" ");
 }
 
@@ -230,7 +235,7 @@ export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot
     cause: causeOf(detail),
     askedLabel: ASKED[run.kind] ?? "What was asked",
     asked: cleanText(detail.asked, 8_192),
-    said: cleanText(detail.evidence ?? detail.summary, 1_000),
+    said: cleanText(detail.evidence ?? detail.summary ?? (changedNothing(detail) ? detail.detail : undefined), 1_000),
     why: whyOf(detail),
     remedy: waitRemedy(run.outcome === "queued" ? detail.waitReason : detail.actionReason),
     criteria: (detail.criteria ?? []).map(({ criterion, status, evidence }) => ({

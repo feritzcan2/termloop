@@ -105,8 +105,8 @@ describe("a pushed fix where the change is read", () => {
   });
 
   it("stays visible when a later attempt pushed nothing", () => {
-    const html = page(snapshot([run({ id: "run-2", attempt: 2, startedAtEpochMs: NOW, outcome: "nothingPushed", reason: "No change was made" }), pushed()]));
-    for (const text of ["Fixed by Mender", "Fixer runs", "Pushed nothing", "No change was made"]) expect(html).toContain(text);
+    const html = page(snapshot([run({ id: "run-2", attempt: 2, startedAtEpochMs: NOW, outcome: "nothingPushed", reason: "No change was made", summary: "The test needs a database <b>first</b>." }), pushed()]));
+    for (const text of ["Fixed by Mender", "Fixer runs", "Pushed nothing", "No change was made", "The test needs a database &lt;b&gt;first&lt;/b&gt;."]) expect(html).toContain(text);
   });
 
   it("is not lost when its step has left the Playbook", () => {

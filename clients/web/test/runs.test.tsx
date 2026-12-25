@@ -104,6 +104,15 @@ describe("one run", () => {
     for (const label of ["Commit", "Commands", "Step", "Runs on", "Change", "Pull request", "What was asked"]) expect(html).not.toContain(`>${label}<`);
   });
 
+  it("says in the agent's own words why nothing was changed", () => {
+    const nothing = run({ kind: "work", result: "no", outcome: "nothingToSubmit", workState: "nothingToSubmit" });
+    const view = runDetailView({ run: nothing, detail: "The page is right already." }, SNAPSHOT, NOW);
+    expect(view).toMatchObject({ label: "Changed nothing", said: "The page is right already.", why: "" });
+    expect(page({ run: nothing, detail: "The page is right already." })).toContain('<p class="run-text">The page is right already.</p>');
+    const failed = run({ kind: "work", result: "failed", outcome: "failed", workState: "failed" });
+    expect(runDetailView({ run: failed, summary: "I left the lock file alone.", detail: "Too large" }, SNAPSHOT, NOW)).toMatchObject({ said: "I left the lock file alone.", why: "Too large" });
+  });
+
   it("shows what an agent wrote as text only", () => {
     const evil = "<img src=x onerror=alert(1)>\u202e<b>x</b>";
     const html = page({
