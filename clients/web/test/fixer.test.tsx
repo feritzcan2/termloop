@@ -63,7 +63,7 @@ describe("a step's fixer on the change page", () => {
     const pushed = { outcome: "pushed", finishedAtEpochMs: NOW, pushedCommit: "b".repeat(40), summary: "Check the bound" } as const;
     for (const [commands, text] of [
       [{ ran: 3, failed: 0, lastExitCode: 0 }, "Ran 3 commands, last exit 0"],
-      [{ ran: 1, failed: 1 }, "Ran 1 command, 1 failed, last timed out"],
+      [{ ran: 1, failed: 1 }, "Ran 1 command, 1 did not exit with 0, last timed out"],
       [{ ran: 0, failed: 0 }, "Ran no commands"],
     ] as const) {
       const value = snapshot([run({ ...pushed, commands })]);

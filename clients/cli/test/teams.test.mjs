@@ -561,7 +561,7 @@ test("a recorded result stays visible while a later attempt could not run", asyn
   assert.match(output.human, /- Fix login \(t1\): cannot be evaluated: .*\(evaluatorUnavailable\)/);
   assert.match(output.human, /Last result: blocked by routine, waiting on connector github; next check/);
   assert.match(output.human, /Evidence: The pull request diff could not be read\./);
-  assert.match(output.human, /Fixer Mender, attempt 1: pushed nothing: Too large\n    Its commands: 3 ran, 1 failed, last exit 0/);
+  assert.match(output.human, /Fixer Mender, attempt 1: pushed nothing: Too large\n    Its commands: 3 ran, 1 did not exit with 0, last exit 0/);
 });
 
 test("daemon text is printed without control, line-break, or bidi characters", async () => {

@@ -1330,7 +1330,7 @@ fn the_comment_names_the_steps_agent_and_its_fixers_last_result_for_this_head() 
     fixture.pass(&host, NOW + 30);
     assert!(
         body(&host).contains(
-            "Fix by `Fixer`: pushed nothing, ran 2 commands, 1 failed, last exit 1: `CLAUDE.md is protected`"
+            "Fix by `Fixer`: pushed nothing, ran 2 commands, 1 did not exit with 0, last exit 1: `CLAUDE.md is protected`"
         ),
         "{}",
         body(&host)
