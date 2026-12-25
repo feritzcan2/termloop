@@ -335,6 +335,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
             ..environment()
         },
         source: folders.source(),
+        git: None,
         cache,
     };
     let volume = Volume(runtime.clone(), runtime.cache_volume_name());

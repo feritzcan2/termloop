@@ -38,6 +38,7 @@ fn the_network_the_proxy_and_the_run_have_exactly_these_arguments() {
     std::fs::write(&configuration, "").unwrap();
     let request = RunContainerRequest {
         source: "/state/slot".into(),
+        git: None,
         ..request(&folders, listed())
     };
     let labels = [
@@ -574,6 +575,7 @@ fn a_real_engine_lets_a_run_reach_only_its_allowed_hosts() {
                         ..listed()
                     },
                     source: folders.source(),
+                    git: None,
                     cache: RunCacheMount::None,
                 })
                 .unwrap()

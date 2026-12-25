@@ -28,7 +28,7 @@ use crate::runtime::playbook_evaluation::run_container::{
 use crate::runtime::playbook_evaluation::run_output::condensed;
 use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
-    EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
+    EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
     EvaluationWorkspaceRequest, Lease,
 };
 use crate::{CoreError, CoreRuntime, store_error};
@@ -92,6 +92,14 @@ pub struct EnvironmentSetupPlan {
     must_build: bool,
     known: Option<AgentEnvironmentSetup>,
     agent: Option<Arc<Workbench>>,
+}
+
+/// The commit it is made for. Every container gets the same copy of it, so
+/// what worked here works in a run.
+struct Checkout {
+    directory: PathBuf,
+    git: Option<PathBuf>,
+    commit: String,
 }
 
 /// One environment to make and try.
@@ -204,6 +212,11 @@ impl EnvironmentSetupPlan {
                 EvaluationWorkspaceFailure::StorageFailed => Failure::DiskLimit,
                 _ => Failure::RepositoryUnreadable,
             })?;
+        let workspace = Checkout {
+            git: containers.noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
+            directory: PathBuf::from(workspace.directory),
+            commit: workspace.commit,
+        };
         if self.known.is_none() && self.agent.is_none() {
             let trying = Trying {
                 plan: &proposal.plan,
@@ -241,7 +254,7 @@ impl EnvironmentSetupPlan {
     /// one works.
     fn with_agent(
         &self,
-        (containers, workspace): (&Arc<ContainerRuntime>, &EvaluationWorkspace),
+        (containers, workspace): (&Arc<ContainerRuntime>, &Checkout),
         bench: &Workbench,
         ends_at: Instant,
         reached: &impl Fn(EnvironmentSetupStep),
@@ -353,7 +366,7 @@ impl EnvironmentSetupPlan {
     fn repeats(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         setup: &AgentEnvironmentSetup,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -385,14 +398,15 @@ impl EnvironmentSetupPlan {
 
     fn builder_request(
         &self,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         environment: &ProjectRunEnvironment,
         network: RunNetwork,
     ) -> RunContainerRequest {
         RunContainerRequest {
             run_id: self.request.run_id.clone(),
             environment: builder_environment(environment, network),
-            source: PathBuf::from(&workspace.directory),
+            source: workspace.directory.clone(),
+            git: workspace.git.clone(),
             cache: RunCacheMount::None,
             makes_image: true,
         }
@@ -404,7 +418,7 @@ impl EnvironmentSetupPlan {
     fn make(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         trying: &Trying<'_>,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -426,7 +440,7 @@ impl EnvironmentSetupPlan {
     fn make_once(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         trying: &Trying<'_>,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -442,6 +456,7 @@ impl EnvironmentSetupPlan {
         if trying.plan.script.is_none() {
             // A recipe's commands need nothing of the repository.
             builder.source = PathBuf::new();
+            builder.git = None;
         }
         containers
             .make_environment_image(trying.image_hash, trying.plan, &builder)
@@ -452,7 +467,8 @@ impl EnvironmentSetupPlan {
         let mut request = RunContainerRequest {
             run_id: self.request.run_id.clone(),
             environment: trying.environment.for_warm_up(),
-            source: PathBuf::from(&workspace.directory),
+            source: workspace.directory.clone(),
+            git: workspace.git.clone(),
             cache: RunCacheMount::Fill(self.volume.clone()),
             makes_image: false,
         };

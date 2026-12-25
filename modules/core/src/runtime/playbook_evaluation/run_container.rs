@@ -85,9 +85,23 @@ const ANSWER_MAX_BYTES: usize = 64 * 1_024;
 const NAME_PREFIX: &str = "termloop-run-";
 pub(crate) const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
 
-/// Copies the commit. `.git` only points at a folder on the server. A login
+/// Copies the commit. `.git` only points at a folder on the server, so the
+/// copy gets a repository of its own when there is one. The folder belongs to
+/// the container's root, which Git has to be told is right. Without a refresh
+/// some tools take every file for changed. None of it can fail a run. A login
 /// shell resets `PATH` in many images, so the image's own is put back.
-const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git && printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
+const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git || exit 1
+if [ -d /termloop-git ]; then
+  if cp -R /termloop-git /workspace/.git; then
+    printf '[safe]\n\tdirectory = /workspace\n' >> "$HOME/.gitconfig"
+    if command -v git > /dev/null && command -v timeout > /dev/null; then
+      timeout 30 git -C /workspace update-index -q --refresh > /dev/null 2>&1 || rm -f /workspace/.git/index.lock
+    fi
+  else
+    rm -rf /workspace/.git
+  fi
+fi
+printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
 /// Every process but the first one and this shell.
 const KILL_ALL: &str = "kill -9 -1 || true";
 
@@ -370,6 +384,14 @@ impl ContainerRuntime {
         self
     }
 
+    /// Says so when a run goes on without the small repository of its copy.
+    pub(super) fn noting_no_git(&self, git: Option<PathBuf>) -> Option<PathBuf> {
+        if git.is_none() {
+            (self.warn)("a run's copy of the repository has no Git data");
+        }
+        git
+    }
+
     pub fn program(&self) -> ContainerProgram {
         self.program
     }
@@ -559,7 +581,7 @@ impl ContainerRuntime {
         }
         if request.makes_image {
             return self
-                .copy_into_builder(name, &request.source)
+                .copy_into_builder(name, request)
                 .ok_or(RunContainerFailure::CopyFailed.into());
         }
         let copies_cache =
@@ -624,6 +646,8 @@ pub struct RunContainerRequest {
     pub environment: ProjectRunEnvironment,
     /// The pooled checkout, mounted read-only.
     pub source: PathBuf,
+    /// What `.git` of its copy is made from, when it gets one.
+    pub git: Option<PathBuf>,
     pub cache: RunCacheMount,
     /// Its commands are root in a container that can become an image, see
     /// [`image_build`]. It mounts no checkout; an empty `source` copies none.
