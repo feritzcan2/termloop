@@ -19,6 +19,7 @@ use termloop_domain::{
 };
 
 use crate::runtime::server_activity::RunLabel;
+use crate::runtime::step_trials::action_of;
 use crate::{CoreError, CoreRuntime};
 
 const PAGE_DEFAULT: usize = 50;
@@ -652,6 +653,16 @@ impl CoreRuntime {
         }
         .filter(|id| self.task_title(id).is_some());
         set("taskId", task_id.map(|id| json!(id)));
+        let action = match run {
+            AgentRun::Action(run) => run.name.as_deref(),
+            AgentRun::Work(run) => runs.asked_by(run).and_then(|action| action.name.as_deref()),
+            AgentRun::StepHelp(run) => run.action.and_then(|wanted| {
+                let step = self.step_of(&run.project_id, &run.milestone_id)?;
+                action_of(step, wanted)?.name()
+            }),
+            _ => None,
+        }
+        .filter(|name| !name.trim().is_empty());
         let title = match run {
             AgentRun::Check(run) => Some(run.task_title.as_str()),
             AgentRun::Work(run) => Some(run.title.as_str()),
@@ -660,7 +671,8 @@ impl CoreRuntime {
                 run.question.lines().find(|line| !line.trim().is_empty())
             }
             AgentRun::Setup(_) => None,
-            AgentRun::StepHelp(run) => Some(run.milestone_title.as_str()),
+            // It may learn an action of the step, and not how to answer it.
+            AgentRun::StepHelp(run) => action.or(Some(run.milestone_title.as_str())),
             AgentRun::Fix(_) | AgentRun::Action(_) => note
                 .and_then(|note| note.task_title.as_deref())
                 .or_else(|| self.task_title(task_id?)),
@@ -695,11 +707,6 @@ impl CoreRuntime {
             AgentRun::Request(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => None,
         };
         set("stepTitle", step.map(|step| json!(short(step))));
-        let action = match run {
-            AgentRun::Action(run) => run.name.as_deref(),
-            AgentRun::Work(run) => runs.asked_by(run).and_then(|action| action.name.as_deref()),
-            _ => None,
-        };
         set("actionName", action.map(|name| json!(short(name))));
         // Of these the answer counts, unlike of one that is only shown.
         let is_first = match run {

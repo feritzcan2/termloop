@@ -101,6 +101,15 @@ fn pieces(text: &str) -> impl Iterator<Item = Result<(&str, Option<&'static str>
 }
 
 impl PlaybookStepAction {
+    /// What people call it. A comment has no name.
+    pub fn name(&self) -> Option<&str> {
+        match self {
+            Self::Comment { .. } => None,
+            Self::Agent(action) => Some(&action.name),
+            Self::PullRequest(action) => Some(&action.name),
+        }
+    }
+
     pub fn kind(&self) -> PlaybookStepActionKind {
         match self {
             Self::Comment { .. } => PlaybookStepActionKind::Comment,

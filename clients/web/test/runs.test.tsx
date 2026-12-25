@@ -82,6 +82,13 @@ describe("one run", () => {
     expect(long.part).toBe("line 14\nline 15\nline 16\nline 17\nline 18\nline 19");
   });
 
+  it("says whether a helper learns a step or an action of it", () => {
+    const help = run({ kind: "stepHelp", title: "Deployed to dev", stepTitle: "Deployed to dev" });
+    expect(page({ run: help })).toContain("Finds out how &quot;Deployed to dev&quot; is best answered.");
+    const html = page({ run: { ...help, title: "Write the tests", actionName: "Write the tests" } });
+    expect(html).toContain("Finds out how the action &quot;Write the tests&quot; of &quot;Deployed to dev&quot; is best done.");
+  });
+
   it("shows every use of a tool by its name, what it was given and how it went", () => {
     const at = NOW - 60_000;
     const inputs = [{ name: "channel", text: "releases" }, { name: "message", text: "One\nTwo\nThree\nFour" }];

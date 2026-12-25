@@ -244,11 +244,7 @@ pub(crate) fn asked_run(
         unconfirmed: false,
         comment_id: None,
         finished_at_epoch_ms: None,
-        name: match action {
-            PlaybookStepAction::Comment { .. } => None,
-            PlaybookStepAction::Agent(action) => Some(action.name.clone()),
-            PlaybookStepAction::PullRequest(action) => Some(action.name.clone()),
-        },
+        name: action.name().map(str::to_owned),
         message: None,
         waits: action.pull_request().is_some_and(|action| action.waits),
         work: None,

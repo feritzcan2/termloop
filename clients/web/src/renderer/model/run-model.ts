@@ -197,7 +197,10 @@ function causeOf(detail: AgentRunGetResult): string {
   if (detail.requestedBy) return `Asked by ${actorLabel(detail.requestedBy)}, through ${workSourceLabel(detail.source)}.`;
   if (detail.conversation) return detail.conversation === "continued" ? "The agent went on with its earlier conversation." : "The earlier conversation could not be continued, so the agent read the whole thread again.";
   if (run.kind === "containerHelp") return "Asked on the Docker page.";
-  if (run.kind === "stepHelp") return `Finds out how "${step}" is best done.`;
+  if (run.kind === "stepHelp") {
+    const action = cleanLine(run.actionName, 200);
+    return action ? `Finds out how the action "${action}" of "${step}" is best done.` : `Finds out how "${step}" is best answered.`;
+  }
   if (run.kind === "fix") return `"${step}" was answered no${detail.attempt ? `. This was attempt ${detail.attempt} to fix it` : ""}.`;
   if (run.kind === "action" && detail.answer) return `"${step}" was answered ${detail.answer}.`;
   return "";

@@ -1033,3 +1033,63 @@ fn a_trial_that_counts_and_breaks_is_asked_again_once_it_has_a_way() {
     assert_eq!(trial.runs, [id, second]);
     assert!(trial.way.is_some());
 }
+
+#[test]
+fn a_run_says_which_action_its_helper_learns() {
+    let mut learning = Learning::new();
+    learning.run.runtime.keep_run_history(true);
+    learning.edit(|step| {
+        step.on_yes_actions = vec![termloop_domain::PlaybookStepAction::PullRequest(
+            termloop_domain::PlaybookPullRequestAction {
+                job_id: None,
+                name: "Write the missing tests".into(),
+                team_agent_id: "writer".into(),
+                instructions: "Write them.".into(),
+                waits: false,
+            },
+        )];
+    });
+    let step = learning.step_id(0);
+    let playbook = learning
+        .run
+        .runtime
+        .store
+        .playbook_for_project(&learning.run.project);
+    let title = playbook.unwrap().milestones[0].title.clone();
+    let action = PlaybookStepTrialAction {
+        answer: PlaybookStepAnswer::Yes,
+        kind: PlaybookStepActionKind::PullRequest,
+    };
+    let now = learning.now();
+    let runtime = &mut learning.run.runtime;
+    for (id, action) in [("action", Some(action)), ("answer", None)] {
+        let help = termloop_domain::StepHelpRecord {
+            id: id.into(),
+            project_id: learning.run.project.clone(),
+            milestone_id: step.clone(),
+            milestone_title: title.clone(),
+            action,
+            run_id: "run".into(),
+            started_at_epoch_ms: now,
+            finished_at_epoch_ms: Some(now),
+            state: StepHelpState::Failed,
+            detail: None,
+            commands: None,
+        };
+        runtime
+            .store
+            .keep_step_help(&runtime.write_authority, help, None)
+            .unwrap();
+    }
+    let mut run = |id: &str| {
+        let params = json!({"projectId": learning.run.project, "kind": "stepHelp", "id": id});
+        runtime.handle("agentRun.get", params).unwrap()["run"].clone()
+    };
+    let of_action = run("action");
+    assert_eq!(of_action["title"], "Write the missing tests");
+    assert_eq!(of_action["actionName"], "Write the missing tests");
+    assert_eq!(of_action["stepTitle"], json!(title));
+    let of_answer = run("answer");
+    assert_eq!(of_answer["title"], json!(title));
+    assert!(of_answer.get("actionName").is_none());
+}
