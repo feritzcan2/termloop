@@ -3,6 +3,7 @@
 use termloop_domain::RunEnvironmentSource as Source;
 
 use super::*;
+use crate::runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 
 #[test]
 fn a_net_project_gets_every_runtime_its_targets_name() {
@@ -40,7 +41,8 @@ fn a_net_project_gets_every_runtime_its_targets_name() {
             "aspnet:10.0-noble /shared",
         ]
     );
-    assert!(recipe.set_up[0].starts_with("dotnet restore"));
+    assert!(recipe.set_up[0].starts_with("for release in 8.0 9.0 10.0; do "));
+    assert!(recipe.set_up[1].starts_with("dotnet restore"));
     assert!(recipe.is_complete());
 
     // One it has no runtime for is no reason to do nothing: the agent hears it.
@@ -58,12 +60,52 @@ fn a_net_project_gets_every_runtime_its_targets_name() {
         images(&recipe),
         ["sdk:10.0-noble ", "aspnet:8.0-bookworm-slim /shared"]
     );
-    assert_eq!(
-        recipe.set_up[0],
-        "echo 'No runtime is installed here for .NET 2.1, 3.1, 5.0, 6.0 and others. Tests for it \
-         cannot run here; run those for the other target frameworks.'"
-    );
+    assert!(recipe.set_up[0].starts_with("for release in 8.0 7.0 6.0 5.0 3.1; do "));
+    let only_the_sdk = of(&[("App.csproj", "<TargetFramework>net10.0</TargetFramework>")]);
+    assert_eq!(only_the_sdk.set_up.len(), 1);
     assert!(recipe.is_complete());
+}
+
+#[test]
+fn a_runtime_that_does_not_come_is_left_out_and_the_rest_is_set_up() {
+    let targets = "<TargetFrameworks>net8.0;net9.0;net11.0</TargetFrameworks>";
+    for says in ["manifest unknown", "connection reset"] {
+        let mut setting = Setting::automatic();
+        setting.holds(&[("App.csproj", targets)]);
+        setting.engine(Engine {
+            fails: "pull --quiet -- mcr.microsoft.com/dotnet/aspnet:8.0",
+            says,
+            ..ENGINE
+        });
+        assert_eq!(setting.prepares(), [Source::Recipe], "{says}");
+        assert_eq!(setting.automation()["state"], "ready");
+        let copied = setting.run.cli.calls_of("run");
+        let copies = |image: &str| {
+            let mut parts = copied.iter().flatten();
+            parts.any(|part| part.starts_with(image))
+        };
+        assert!(copies("mcr.microsoft.com/dotnet/aspnet:9.0"));
+        assert!(!copies("mcr.microsoft.com/dotnet/aspnet:8.0"));
+        // A run asks the image which ones it has.
+        let commands = &setting.status()["configuration"]["setupCommands"];
+        assert!(commands[0].as_str().unwrap().contains("in 8.0 9.0; do"));
+    }
+
+    // Without its SDK there is nothing.
+    let mut setting = Setting::automatic();
+    setting.holds(&[("App.csproj", targets)]);
+    setting.engine(Engine {
+        fails: "pull --quiet -- mcr.microsoft.com/dotnet/sdk",
+        says: "connection reset",
+        ..ENGINE
+    });
+    let AutomaticStep::SetUp(plan) = setting.look() else {
+        panic!("nothing began");
+    };
+    let run_id = plan.run_id().to_owned();
+    let end = plan.run(|_| ());
+    setting.finish(&run_id, end);
+    assert_eq!(setting.automation()["waitingFor"], "download");
 }
 
 /// `cargo test -p termloop-core --lib a_real_engine_runs_every_target --

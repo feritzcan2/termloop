@@ -14,7 +14,8 @@ const GO_DEFAULT: [u32; 2] = [1, 24];
 const GO_OLDEST: u32 = 21;
 const DOTNET_PROJECTS_MAX: usize = 3;
 const DOTNET_PINNED: &str = "global.json";
-/// So many runtimes that are not there are named.
+const DOTNET_RUNTIMES: &str = "/usr/share/dotnet/shared/Microsoft.NETCore.App";
+/// So many releases without a runtime are named.
 const RUNTIMES_NAMED_MAX: usize = 4;
 
 pub(super) fn add_go(files: &Files, recipe: &mut Recipe) {
@@ -132,27 +133,29 @@ fn add_runtimes(files: &Files, sdk: u32, recipe: &mut Recipe) {
     wanted.extend(pinned_runtimes(files));
     wanted.retain(|version| version.part(0) != sdk);
     let mut unknown = vec![];
+    let mut named = vec![];
     for version in wanted {
         let Some(line) = line(version.part(0)).filter(|_| version.part(1) == 0) else {
             unknown.push(version.to_string());
             continue;
         };
         // It has the runtime of ASP.NET Core and the one below that.
-        recipe.copy(
+        recipe.copies_if_there(
             format!("{MICROSOFT}/dotnet/aspnet:{version}-{line}"),
             "/usr/share/dotnet/shared",
             MICROSOFT,
             100,
         );
+        named.push(version.to_string());
     }
-    if !unknown.is_empty() {
-        let mut names = unknown[..unknown.len().min(RUNTIMES_NAMED_MAX)].join(", ");
-        if unknown.len() > RUNTIMES_NAMED_MAX {
-            names.push_str(" and others");
-        }
-        // Every agent reads what the commands before its run printed.
+    // The newest are the likeliest to matter.
+    named.extend(unknown.into_iter().rev().take(RUNTIMES_NAMED_MAX));
+    if !named.is_empty() {
+        // Every agent reads what the commands before its run printed. The
+        // image is asked, for one that did not come is missing there, too.
         recipe.lays_out(format!(
-            "echo 'No runtime is installed here for .NET {names}. Tests for it cannot run here; run those for the other target frameworks.'"
+            "for release in {}; do ls -d {DOTNET_RUNTIMES}/$release.* >/dev/null 2>&1 || echo \"No runtime is installed here for .NET $release. Tests for it cannot run here; run those for the other target frameworks.\"; done",
+            named.join(" ")
         ));
     }
 }
