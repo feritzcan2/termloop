@@ -25,6 +25,7 @@ const VERBS: Record<Exclude<AgentRunKind, "containerHelp" | "setup">, readonly [
   action: ["Following up", "follow up"],
   work: ["Writing", "write"],
   request: ["Answering", "answer"],
+  stepHelp: ["Learning", "learn"],
 };
 
 const isWork = (run: AgentRunDto) => run.kind !== "containerHelp" && run.finishedAtEpochMs === undefined;

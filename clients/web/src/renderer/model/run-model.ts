@@ -74,7 +74,7 @@ const REQUEST_FAILURES: Record<NonNullable<AgentRunDto["requestFailure"]>, strin
   serverRestarted: "Interrupted",
 };
 
-const UNTITLED: Record<AgentRunDto["kind"], string> = { check: "Untitled change", fix: "Untitled change", action: "Untitled change", setup: "Preparing the Project", work: "Untitled work", request: "Untitled request", containerHelp: "A question about Docker" };
+const UNTITLED: Record<AgentRunDto["kind"], string> = { check: "Untitled change", fix: "Untitled change", action: "Untitled change", setup: "Preparing the Project", work: "Untitled work", request: "Untitled request", containerHelp: "A question about Docker", stepHelp: "How a step is done" };
 
 export const RESULT_LABELS: Record<AgentRunResult, string> = { running: "Running", yes: "Yes", no: "No", waiting: "Not yet", failed: "Failed" };
 
@@ -86,6 +86,7 @@ function projectOf(snapshot: TeamsSnapshot, projectId: string): TeamsProjectSnap
     or is of an agent that was deleted before names were kept. */
 function agentNameOf(run: AgentRunDto): string {
   if (run.kind === "setup") return "Setup agent";
+  if (run.kind === "stepHelp") return "Step helper";
   const name = cleanLine(run.agentName, 80);
   if (name) return name;
   if (run.teamAgentId) return "Deleted agent";
@@ -115,7 +116,7 @@ export function runView(run: AgentRunDto, snapshot: TeamsSnapshot, now: number):
     pullRequest: run.pullRequestNumber === undefined ? null : `#${run.pullRequestNumber}`,
     taskId: run.taskId !== undefined && project?.tasks.some((task) => task.id === run.taskId) ? run.taskId : null,
     at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120) || (run.channelName ? `Slack ${channelLabel(run.channelName)}` : run.kind === "containerHelp" ? "Docker setup" : ""),
-    label: run.trial ? `Test: ${outcome.label}` : (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? (run.kind === "setup" && run.outcome === "waiting" ? "Needs a password" : outcome.label),
+    label: run.trial ? `Test: ${outcome.label}` : run.first ? `Trial: ${outcome.label}` : (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? (run.kind === "setup" && run.outcome === "waiting" ? "Needs a password" : outcome.label),
     // Nobody has to act on an answer in a chat.
     tone: run.kind === "containerHelp" && run.outcome === "replied" ? "passed" : outcome.tone,
     over,
@@ -196,6 +197,7 @@ function causeOf(detail: AgentRunGetResult): string {
   if (detail.requestedBy) return `Asked by ${actorLabel(detail.requestedBy)}, through ${workSourceLabel(detail.source)}.`;
   if (detail.conversation) return detail.conversation === "continued" ? "The agent went on with its earlier conversation." : "The earlier conversation could not be continued, so the agent read the whole thread again.";
   if (run.kind === "containerHelp") return "Asked on the Docker page.";
+  if (run.kind === "stepHelp") return `Finds out how "${step}" is best done.`;
   if (run.kind === "fix") return `"${step}" was answered no${detail.attempt ? `. This was attempt ${detail.attempt} to fix it` : ""}.`;
   if (run.kind === "action" && detail.answer) return `"${step}" was answered ${detail.answer}.`;
   return "";
@@ -219,7 +221,7 @@ function whyOf(detail: AgentRunGetResult): string {
   ].filter(Boolean).join(" ");
 }
 
-const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked", request: "What was asked", containerHelp: "What was asked", setup: "What was asked" };
+const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked", request: "What was asked", containerHelp: "What was asked", setup: "What was asked", stepHelp: "What was asked" };
 
 export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot, now: number): RunDetailView {
   const { run } = detail;

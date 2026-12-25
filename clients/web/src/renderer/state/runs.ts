@@ -4,7 +4,7 @@ import type { AgentRunDto, AgentRunGetResult, AgentRunKind, AgentRunListResult, 
 export type RunFilter = Readonly<{ projectId?: string; agentId?: string; taskId?: string; result?: AgentRunResult }>;
 
 export const RUN_RESULTS: readonly AgentRunResult[] = ["running", "yes", "no", "waiting", "failed"];
-export const RUN_KINDS: readonly AgentRunKind[] = ["check", "fix", "action", "work", "request", "containerHelp", "setup"];
+export const RUN_KINDS: readonly AgentRunKind[] = ["check", "fix", "action", "work", "request", "containerHelp", "setup", "stepHelp"];
 
 export type RunKey = Readonly<{ projectId: string; kind: AgentRunKind; id: string }>;
 

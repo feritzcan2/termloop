@@ -84,6 +84,11 @@
 .line-under > svg { flex: none; width: 1rem; height: 1rem; margin-top: .2143rem; color: var(--faint-foreground); }
 .line-under button { position: relative; z-index: 1; min-width: 0; padding: 0; border: 0; background: none; font: inherit; text-align: left; color: inherit; cursor: pointer; overflow-wrap: anywhere; }
 .line-under button:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: .2143rem; }
+.line-trial { align-items: center; }
+.line-trial-off { display: grid; color: var(--faint-foreground); }
+.line-trial-off svg { width: 1rem; height: 1rem; }
+.line-missing > .status-icon { flex: none; margin-top: .2143rem; }
+.line-missing > span { min-width: 0; overflow-wrap: anywhere; }
 .face { position: relative; flex: none; display: grid; place-items: center; width: 1.7143rem; height: 1.7143rem; border-radius: var(--radius-md); color: #fff; }
 .face > svg { width: 1.2143rem; height: 1.2143rem; }
 .face.plain { color: var(--muted-foreground); background: var(--muted); }

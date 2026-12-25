@@ -190,6 +190,12 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       put(trial);
       setTimer(() => put({ ...trial, state: "done", finishedAtEpochMs: now(), message: "Did what it was told." }), latencyMs + 3_000);
     },
+    setStepTrial: (projectId, milestoneId, action, on) => {
+      const project = current?.projects.find((value) => value.project.id === projectId);
+      if (!project?.playbook) return;
+      const milestones = project.playbook.milestones.map((step) => step.id !== milestoneId ? step : { ...step, trials: (step.trials ?? []).map((row) => row.answer !== action?.answer || row.kind !== action?.kind ? row : { ...action ?? {}, state: on ? "open" as const : "off" as const }) });
+      putProject({ ...project, playbook: { ...project.playbook, milestones } });
+    },
     actAgain: (projectId, runId) => {
       const project = current?.projects.find((value) => value.project.id === projectId);
       if (!project?.runtime?.actionRuns) return;

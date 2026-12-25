@@ -157,13 +157,20 @@ function notify(now: number): ProjectSpec {
     id: "proj-notify", name: "Notifications", folder: "/srv/termloop/repos/notify", pipelineName: "Careful", trackedBranches: ["development"], independentLines: true,
     milestones: [
       { id: "ci", title: "CI is green", check: { kind: "pullRequestChecksPassing", baseBranch: null } },
-      { id: "small", title: "Only text or settings?", teamAgentId: "pr-reviewer", onYes: { kind: "goTo", milestoneId: "approved" }, onNo: { kind: "goTo", milestoneId: "review" } },
-      { id: "review", title: "Code review", teamAgentId: "pr-reviewer", fixerTeamAgentId: "agent-code-fixer", fixerJob: { jobId: "fix", name: "Fix what the review found", instructions: "Fix it." }, onNo: { kind: "stop" } },
-      { id: "tests", title: "Do tests cover what this change adds, including its error paths?", teamAgentId: "pr-reviewer", onNo: { kind: "goTo", milestoneId: "review" }, onNoActions: [{ kind: "comment", text: "Tests are missing." }] },
+      { id: "small", title: "Only text or settings?", teamAgentId: "pr-reviewer", trials: [{ state: "open" }], onYes: { kind: "goTo", milestoneId: "approved" }, onNo: { kind: "goTo", milestoneId: "review" } },
+      { id: "review", title: "Code review", teamAgentId: "pr-reviewer", trials: [{ state: "helping" }], fixerTeamAgentId: "agent-code-fixer", fixerJob: { jobId: "fix", name: "Fix what the review found", instructions: "Fix it." }, onNo: { kind: "stop" } },
+      { id: "tests", title: "Do tests cover what this change adds, including its error paths?", teamAgentId: "pr-reviewer", trials: [{
+        state: "done", usualSeconds: 240, usualMemoryMb: 1_900, proposal: "Say in the question whether a snapshot counts as a test.",
+        way: { commands: [{ command: "npm ci", downloads: true }, { command: "npx jest --runInBand --testTimeout=20000 --testPathIgnorePatterns 'cloud|legacy'" }], needs: ["Node.js 22"], seenAtCommit: oid(77),
+          leftOut: [
+            { tests: "Tests of the cloud mail store", count: 7, reason: "cannotRunHere", why: "They need a sign-in to a cloud service.", filter: "--testPathIgnorePatterns 'cloud|legacy'", shownBy: "npx jest --testTimeout=20000 src/cloud" },
+            { tests: "src/legacy/mailer.test.ts", count: 2, reason: "failsAlready", why: "It expects a year that is over.", filter: "--testPathIgnorePatterns 'cloud|legacy'", shownBy: "npx jest src/legacy/mailer.test.ts" },
+          ], hints: ["Only the tests of the folders that changed are needed."] },
+      }], onNo: { kind: "goTo", milestoneId: "review" }, onNoActions: [{ kind: "comment", text: "Tests are missing." }] },
       { id: "approved", title: "Approved by the team", gate: "human", approver: "Dana", teamAgentId: "pr-reviewer", onYesActions: [{ kind: "comment", text: "Approved." }] },
       { id: "merged-dev", title: "Merged to development", check: { kind: "changeReachedBranch", baseBranch: "development" } },
-      { id: "delivered", title: "Mails are delivered?", teamAgentId: "environment-verifier", onYes: { kind: "done" }, onNo: { kind: "goTo", milestoneId: "complaints" }, onNoActions: [{ kind: "pullRequest", jobId: "repair", name: "Take it back", teamAgentId: "agent-code-fixer", instructions: "Revert it.", waits: false }] },
-      { id: "complaints", title: "Complaints looked at?", teamAgentId: "environment-verifier", onNo: { kind: "goTo", milestoneId: "delivered" } },
+      { id: "delivered", title: "Mails are delivered?", teamAgentId: "environment-verifier", trials: [{ state: "failed", missing: "The mail log can only be read with a password nobody gave the Project." }, { answer: "no", kind: "pullRequest", state: "open" }], onYes: { kind: "done" }, onNo: { kind: "goTo", milestoneId: "complaints" }, onNoActions: [{ kind: "pullRequest", jobId: "repair", name: "Take it back", teamAgentId: "agent-code-fixer", instructions: "Revert it.", waits: false }] },
+      { id: "complaints", title: "Complaints looked at?", teamAgentId: "environment-verifier", trials: [{ state: "off" }], onNo: { kind: "goTo", milestoneId: "delivered" } },
     ],
     changes: [{
       taskId: "task-notify-digest", title, createdAtEpochMs: now - 2 * D, at: "tests", pullRequest: { owner: "octo", repository: "notify", number: 77, headBranch: "digest", baseBranch: "development", author: "mira-k" },

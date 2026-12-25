@@ -1,3 +1,4 @@
+import type { PlaybookMilestoneDto } from "@termloop/contract/current";
 import { Fragment, useId, type ReactNode } from "react";
 import { isAct, type ActRef } from "../model/action-details.js";
 import type { ChangeView } from "../model/change-model.js";
@@ -7,10 +8,12 @@ import type { SideAction } from "../model/flow-actions.js";
 import type { FlowTool } from "../model/flow-tools.js";
 import type { FlowChanges } from "../model/flow-changes.js";
 import { actionKey, actionPart, countedParts, type AnswerPart, type CardAnswer, type Counted, type LineCounts } from "../model/line-changes.js";
+import { stepLearning } from "../model/step-learning.js";
 import type { CardView, ExitWords, LineRow } from "../model/line-view.js";
 import { Face, Mark, ProgramMark } from "./FlowMark.js";
 import { MarkWord } from "./FlowParts.js";
 import { Glyph, StatusIcon, type StatusTone } from "./icons.js";
+import { TrialLine } from "./StepLearning.js";
 
 /** The cards of a workflow's lines, and the words a way ends in. */
 
@@ -35,6 +38,9 @@ export type LinesProps = Readonly<{
   onStart: () => void;
   /** Writes the start of a request; null for someone who may only look. */
   onAdd: ((request: string) => void) | null;
+  /** Turns off the trial of a step's agent. Null for someone who may only
+      look; absent on a proposal, which has none yet. */
+  onTrialOff?: ((stepId: string, act: ActRef | null) => Promise<string | null>) | null;
   now: number;
 }>;
 
@@ -62,6 +68,7 @@ export function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for
     <h4><button type="button" id={`${id}-title`} className="stretched" data-step={step.id} aria-pressed={selected} aria-controls={props.panelId} aria-describedby={`${id}-who ${id}-said${told ? ` ${id}-answer` : ""}`} onClick={() => props.onSelect(step.id)}>{card.title}</button></h4>
     <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span><ProgramMark provider={card.provider} /></p>
     <Reaches reach={card.reach} />
+    <Trial {...props} step={step} act={null} name={card.title} onOpen={() => props.onSelect(step.id)} />
     <p id={`${id}-said`} className="visually-hidden">{card.said}</p>
     {parts.length ? <div className="line-answer" id={`${id}-answer`}>
       {answers.length ? <ul className="line-counts">{answers.filter(({ key }) => key !== "waiting").map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul> : null}
@@ -94,6 +101,13 @@ function Uses(props: { tools: readonly FlowTool[]; beside: string }) {
 /** How far its agent gets with the code, at the same place on every card. */
 function Reaches({ reach }: { reach: Reach | null }) {
   return reach ? <p className="line-under line-reach" title={reach.detail}><Glyph name={reach.glyph} />{reach.text}</p> : null;
+}
+
+/** Where its agent stands with its first run. One change says nothing of it. */
+function Trial(props: LinesProps & Readonly<{ step: Pick<PlaybookMilestoneDto, "id" | "trials">; act: ActRef | null; name: string; onOpen: () => void }>) {
+  const { step, act, onTrialOff } = props;
+  if (onTrialOff === undefined || props.change) return null;
+  return <TrialLine learning={stepLearning(step, act)} name={props.name} onOff={onTrialOff && (() => onTrialOff(step.id, act))} onOpen={props.onOpen} />;
 }
 
 const FIXER: ActRef = { kind: "fixer", answer: "no" };
@@ -142,6 +156,7 @@ function ActMark({ action }: { action: SideAction }) {
     its own. */
 export function Act(props: LinesProps & Readonly<{ stepId: string; action: SideAction; pointing: Pointing }>) {
   const { stepId, action, change } = props;
+  const step = props.rows.flatMap((row) => row.cards).find((card) => card.step.id === stepId)?.step;
   const run = change?.steps.find((value) => value.milestoneId === stepId)?.actions.find((value) => value.kind === action.kind && value.answer === action.answer);
   const came: readonly AnswerPart[] = !change ? props.counts.actions.get(actionKey(stepId, action)) ?? []
     : run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? (run.sentTo && sentWords(run.sentTo)) ?? `${run.label}${run.pullRequests.length ? `, opened ${run.pullRequests.map(({ number }) => `#${number}`).join(", ")}` : ""}` }] : [];
@@ -152,6 +167,7 @@ export function Act(props: LinesProps & Readonly<{ stepId: string; action: SideA
     <h4><button type="button" className="stretched line-act-name" aria-pressed={open} aria-controls={props.panelId} onClick={() => props.onAct(stepId, { kind: action.kind, answer: action.answer })}>{action.title}</button></h4>
     <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={who} /></span><ProgramMark provider={action.provider} /></p>
     <Reaches reach={action.reach} />
+    {step ? <Trial {...props} step={step} act={{ kind: action.kind, answer: action.answer }} name={action.title} onOpen={() => props.onAct(stepId, { kind: action.kind, answer: action.answer })} /> : null}
     {action.continues ? <p className="line-under"><Glyph name="returns" /><StepLink to={action.continues.id} pointing={props.pointing}>{action.continues.text}</StepLink></p> : null}
     {action.recipient ? <p className="line-under" title={action.recipientTitle ?? undefined}>{action.recipient}</p> : null}
     {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}{part.sent ? <button type="button" onClick={() => props.onSent(stepId, action.answer)}>{part.text}</button> : <Part part={part} />}</Fragment>)}</p> : null}

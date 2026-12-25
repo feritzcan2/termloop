@@ -6,6 +6,7 @@ import type { FlowRelease } from "../model/flow-changes.js";
 import { addRequest, noRequest, stepByline, stepStory, type AddOffer } from "../model/flow-words.js";
 import type { ActionGroup } from "../model/action-groups.js";
 import type { StepGroup } from "../model/step-groups.js";
+import type { StepLearning } from "../model/step-learning.js";
 import type { StepTrial, TriableChange } from "../model/step-trials.js";
 import type { ChangePath } from "../model/change-path.js";
 import { agentDecides, agentName, stepFacts, type Fact, type NamedAgents } from "../model/workflow-facts.js";
@@ -16,6 +17,7 @@ import { WaitRemedyLink } from "./WaitRemedyLink.js";
 import { StepActions } from "./StepActions.js";
 import { StepChanges } from "./StepChanges.js";
 import { TryAgain, type ActAgain } from "./TryAgain.js";
+import { StepLearned } from "./StepLearning.js";
 import { StepTrials, TryStepForm } from "./TryStep.js";
 
 /** Facts the story above them tells already. */
@@ -54,6 +56,12 @@ export function StepPanel(props: Readonly<{
   trials: readonly StepTrial[];
   /** Absent for someone who may only look, and where no agent answers. */
   tryIt: Readonly<{ changes: readonly TriableChange[]; onTry: (taskId: string) => Promise<string | null> }> | null;
+  /** What the first run of its agent taught. */
+  learning: StepLearning | null;
+  /** Has its next run be its trial again. Absent for someone who may only look. */
+  onSetTrial: ((on: boolean) => Promise<string | null>) | null;
+  /** Writes the start of a request to the assistant. */
+  onRequest: ((request: string) => void) | null;
   now: number;
   /** Absent for someone who may only look. */
   onAsk: (() => void) | null;
@@ -77,6 +85,7 @@ export function StepPanel(props: Readonly<{
       <h4><a href={routeHref({ view: "change", projectId: props.projectId, taskId: props.followed.taskId })}>{props.followed.label}</a>{props.followed.answer.parts.length ? `: ${props.followed.answer.parts.map((part) => part.text).join(", ")}` : null}</h4>
       {props.followed.answer.reason ? <p className="quiet">{props.followed.answer.reason}</p> : null}
     </section> : null}
+    <StepLearned learning={props.learning} onSet={props.onSetTrial} onAsk={props.onRequest} />
     <StepTrials trials={props.trials} now={props.now} />
     <StepActions groups={props.actions} projectId={props.projectId} onActAgain={props.onActAgain} />
     <StepChanges groups={props.groups} projectId={props.projectId} />
