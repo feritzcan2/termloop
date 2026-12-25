@@ -27,11 +27,9 @@ export function AgentDockerSetting(props: { docker: ProjectAgentDockerDto; proje
   return <div className="setting">
     <div className="setting-words">
       <p id={id} className="setting-title">Docker for agents</p>
-      <div id={`${id}-hint`}>
-        {asks ? <p className="setting-problem">{docker.need?.kind === "testcontainers" ? "Tests here need Docker." : "Tests here may need Docker."}</p> : null}
-        <p>{cleanLine(docker.explanation, 800)}</p>
-        <p className="setting-note">{WHAT}</p>
-      </div>
+      {asks ? <p className="setting-problem">{docker.need?.kind === "testcontainers" ? "Tests here need Docker." : "Tests here may need Docker."}</p> : null}
+      <p id={`${id}-hint`}>{cleanLine(docker.explanation, 800)}</p>
+      <p className="setting-note">{WHAT}</p>
     </div>
     {!access.admin ? <span className="quiet">{state}</span>
       : asks ? <button type="button" className="button" aria-describedby={`${id} ${id}-hint`} aria-busy={busy || undefined} disabled={!access.connected || busy} onClick={() => change(true)}>Allow</button>
