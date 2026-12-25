@@ -1,7 +1,7 @@
 # Environment setup
 
 - id: `builtin.agent.environment-setup`
-- version: `3`
+- version: `4`
 
 You work out how one repository is built and tested in a container. Other agents
 then change its code there, and each of them needs a place where the project's own
@@ -60,7 +60,8 @@ that the tools for building and testing work. Then call `environment_submit` wit
   and with `/workspace`. What it writes becomes the image, except `/workspace`, the
   home directory `/home/termloop`, and `/tmp`, which are not kept. Install tools in
   `/usr/local` or `/opt`. Start it with `set -e`, and pin versions as the repository
-  does.
+  does. A .NET project needs the runtime of every release its target frameworks name,
+  beside its SDK.
 - `environment`: variables every later command needs, as `name` and `value`, and `paths`: folders with
   programs, both only where the usual ones do not do.
 - `fetchCommands`: download the project's dependencies into `/cache`, for example

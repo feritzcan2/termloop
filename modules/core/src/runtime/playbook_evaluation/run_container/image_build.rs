@@ -50,6 +50,8 @@ pub(crate) struct ImagePlan {
     pub(crate) base: String,
     /// Folders of other images to copy, in order.
     pub(crate) copies: Vec<(String, String)>,
+    /// Those of them it is made without when they cannot be had.
+    pub(crate) optional: Vec<String>,
     /// Each an argument vector.
     pub(crate) commands: Vec<Vec<String>>,
     pub(crate) script: Option<String>,
@@ -172,9 +174,7 @@ impl ContainerRuntime {
         plan: &ImagePlan,
         request: &RunContainerRequest,
     ) -> Result<Arc<RunContainer>, ImageFailure> {
-        for image in plan.images() {
-            self.have_image(image)?;
-        }
+        let plan = &self.with_what_can_be_had(plan)?;
         let mut request = request.clone();
         request.makes_image = true;
         request.environment.image = plan.base.clone();
@@ -267,6 +267,24 @@ impl ContainerRuntime {
                 "The engine does not have the image it just made.".into(),
             ))
         }
+    }
+
+    /// Pulls what the plan is made of, and leaves out what is optional and
+    /// does not come.
+    fn with_what_can_be_had(&self, plan: &ImagePlan) -> Result<ImagePlan, ImageFailure> {
+        let mut had = plan.clone();
+        for image in plan.images() {
+            match self.have_image(image) {
+                Err(ImageFailure::Download(_) | ImageFailure::Failed(_))
+                    if plan.optional.iter().any(|optional| optional == image)
+                        && !self.limits.cancelled.is_cancelled() =>
+                {
+                    had.copies.retain(|(from, _)| from != image);
+                }
+                ended => ended?,
+            }
+        }
+        Ok(had)
     }
 
     /// Downloads one of the closed list's images when it is not there.

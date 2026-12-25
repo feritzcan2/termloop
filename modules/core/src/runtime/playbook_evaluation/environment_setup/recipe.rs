@@ -103,6 +103,8 @@ pub(crate) struct Recipe {
     pub(crate) downloads: Vec<Download>,
     /// Folders of images to copy, in order.
     copies: Vec<(String, &'static str)>,
+    /// Those of them that are no reason to give up.
+    optional: Vec<String>,
     installs: Vec<Vec<String>>,
     environment: BTreeMap<&'static str, String>,
     paths: Vec<&'static str>,
@@ -182,6 +184,18 @@ impl Recipe {
             size_mb: Some(size_mb),
         });
         self.copies.push((image, folder));
+    }
+
+    /// The same, for what the Project can do without when it does not come.
+    pub(super) fn copies_if_there(
+        &mut self,
+        image: String,
+        folder: &'static str,
+        from: &'static str,
+        size_mb: u32,
+    ) {
+        self.optional.push(image.clone());
+        self.copy(image, folder, from, size_mb);
     }
 
     /// Another folder of an image that is copied from already.
@@ -277,6 +291,7 @@ impl Recipe {
                 .iter()
                 .map(|(image, folder)| (image.clone(), (*folder).to_owned()))
                 .collect(),
+            optional: self.optional.clone(),
             commands: self.installs.clone(),
             script: None,
             environment: self.environment.iter().map(owned).collect(),

@@ -547,6 +547,7 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 match call.last().unwrap().as_str() {
                     "node --version" => "v22.4.1\n",
                     "pnpm --version" => "10.14.0\n",
+                    "dotnet --version" => "11.0.1\n",
                     "git --version" => "git version 2.39.5\n",
                     _ => "",
                 },
