@@ -216,6 +216,7 @@ fn only_a_warm_up_has_a_relay_and_only_to_what_is_named() {
         RunContainerRequest {
             cache,
             makes_image,
+            tree: KeptTree::None,
             ..request(&folders, environment)
         }
     };

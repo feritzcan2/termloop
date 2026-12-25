@@ -561,6 +561,7 @@ fn a_real_engine_lets_a_run_reach_only_its_allowed_hosts() {
             runtime
                 .start(&RunContainerRequest {
                     makes_image: false,
+                    tree: KeptTree::None,
                     docker: OwnDocker::Off,
                     run_id: "termloop-test-proxy".into(),
                     environment: ProjectRunEnvironment {

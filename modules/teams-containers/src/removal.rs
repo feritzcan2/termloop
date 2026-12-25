@@ -8,6 +8,7 @@ use termloop_domain::RunNetwork;
 
 use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writable_volumes};
 use super::cache_layer::{CacheLayer, is_layer};
+use super::kept_tree::TreeLayer;
 use super::own_docker::{docker_name, docker_volumes};
 use super::proxy::{network_name, proxy_name};
 use super::public_only::guard_name;
@@ -27,6 +28,8 @@ pub(super) struct RunParts {
     volumes: Vec<String>,
     /// The writable layer over the shared cache.
     pub(super) layer: Option<CacheLayer>,
+    /// The one over a kept tree.
+    pub(super) tree: Option<TreeLayer>,
     /// The proxy's configuration on the server.
     configuration: Option<PathBuf>,
 }
@@ -73,6 +76,7 @@ impl ContainerRuntime {
             networks: proxied.then(|| network_name(name)).into_iter().collect(),
             volumes: volumes.into_iter().map(|(volume, _)| volume).collect(),
             layer,
+            tree: None,
             configuration: proxied.then(|| self.configuration_path(name)),
         }
     }
@@ -211,6 +215,8 @@ impl ContainerRuntime {
         let layers = parts.layer.as_ref().is_none_or(|layer| {
             self.remove_volume(&layer.volume) && self.remove_volume(&layer.changes)
         });
+        let tree = parts.tree.as_ref();
+        let layers = tree.is_none_or(|layer| self.remove_volume(&layer.volume)) && layers;
         parts.volumes.iter().fold(networks && layers, |gone, name| {
             self.remove_volume(name) && gone
         })

@@ -8,6 +8,7 @@ use termloop_domain::{RunNetwork, RunWorkspaceStorage};
 
 use super::cache::{CACHE_FOLDER, RunCacheMount};
 use super::cache_layer::{CHANGES_FOLDER, PREPARE_LAYER};
+use super::kept_tree::PREPARE_TREE_LAYER;
 use super::packages::SEED_FOLDER;
 use super::proxy::{NO_PROXY, PROXY_URL, network_name};
 use super::{ContainerProgram, RUN_PIDS_MAX, RunContainerRequest};
@@ -67,15 +68,20 @@ pub(super) fn run_volumes(
 ) -> Vec<(String, &'static str)> {
     match request.environment.effective_workspace_storage() {
         RunWorkspaceStorage::Memory => vec![],
-        RunWorkspaceStorage::Disk => vec![
-            (format!("{name}-workspace"), "/workspace"),
-            (format!("{name}-home"), HOME),
-        ],
+        RunWorkspaceStorage::Disk => {
+            let workspace = (format!("{name}-workspace"), "/workspace");
+            let home = (format!("{name}-home"), HOME);
+            match request.tree.filled() {
+                Some(_) => vec![home],
+                None => vec![workspace, home],
+            }
+        }
     }
 }
 
 /// The volumes a run may write, which are readied for its user before it
-/// starts and measured while it lasts. A warm-up's cache outlives it.
+/// starts and measured while it lasts. A warm-up's cache outlives it, and so
+/// does a tree that is built.
 pub(super) fn writable_volumes(
     name: &str,
     request: &RunContainerRequest,
@@ -83,6 +89,9 @@ pub(super) fn writable_volumes(
     let mut volumes = run_volumes(name, request);
     if let Some(volume) = request.cache.filled() {
         volumes.push((volume.to_owned(), CACHE_FOLDER));
+    }
+    if let Some(volume) = request.tree.filled() {
+        volumes.push((volume.to_owned(), "/workspace"));
     }
     volumes
 }
@@ -157,6 +166,7 @@ pub(super) fn prepare_arguments(
     name: &str,
     request: &RunContainerRequest,
     volumes: &[(String, &'static str)],
+    on_tree: bool,
 ) -> Vec<String> {
     let mut arguments = ["run", "--rm", "--pull=never", "--name", &prepare_name(name)]
         .map(str::to_owned)
@@ -167,7 +177,14 @@ pub(super) fn prepare_arguments(
     for (volume, folder) in volumes {
         arguments.extend(["--volume".into(), format!("{volume}:{folder}:rw,nocopy")]);
     }
-    let has_layer = volumes.iter().any(|(_, folder)| *folder == CHANGES_FOLDER);
+    let mut script = if volumes.iter().any(|(_, folder)| *folder == CHANGES_FOLDER) {
+        PREPARE_LAYER.to_owned()
+    } else {
+        PREPARE.to_owned()
+    };
+    if on_tree {
+        script.push_str(PREPARE_TREE_LAYER);
+    }
     arguments.extend(
         [
             "--no-healthcheck",
@@ -176,7 +193,7 @@ pub(super) fn prepare_arguments(
             "--",
             &request.environment.image,
             "-c",
-            if has_layer { PREPARE_LAYER } else { PREPARE },
+            &script,
             "termloop",
         ]
         .map(str::to_owned),

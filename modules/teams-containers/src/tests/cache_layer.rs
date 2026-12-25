@@ -150,7 +150,8 @@ fn a_run_gets_a_layer_with_exactly_these_calls() {
                 (format!("{name}-workspace"), "/workspace"),
                 (format!("{name}-home"), "/home/termloop"),
                 (changes.clone(), "/cache-layer"),
-            ]
+            ],
+            false,
         )
     );
     // Two mounts are all that differs from a run that copies, and the shared

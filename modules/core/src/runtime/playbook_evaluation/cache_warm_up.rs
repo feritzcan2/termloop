@@ -25,6 +25,7 @@ use super::workspace::{
 use crate::package_registries::PackageRegistries;
 use crate::{CoreError, CoreRuntime, required_string};
 use termloop_teams_containers::cache::{RunCacheMount, WarmedCache};
+use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::registry_relay::RegistryAccess;
 use termloop_teams_containers::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RUN_CACHE_MISSING, RunContainer,
@@ -151,6 +152,7 @@ impl CacheWarmUpPlan {
                 git,
                 cache: RunCacheMount::Fill(self.volume),
                 makes_image: false,
+                tree: KeptTree::None,
                 docker: OwnDocker::Off,
             },
             &self.packages,

@@ -207,7 +207,13 @@ fn a_warm_up_fills_a_new_volume_and_leaves_only_that() {
     let name = &runs[1][5];
     assert_eq!(
         runs[0],
-        prepare_arguments(&server, name, &request, &[(VOLUME.to_owned(), "/cache")])
+        prepare_arguments(
+            &server,
+            name,
+            &request,
+            &[(VOLUME.to_owned(), "/cache")],
+            false
+        )
     );
     assert_eq!(runs[0].last().unwrap(), "/cache");
     assert_eq!(mounts(&runs[1]), ["termloop-run-7-cache:/cache:rw,nocopy"]);
@@ -322,6 +328,7 @@ fn a_real_engine_shares_a_warmed_cache_that_no_run_can_write() {
     }
     let small = |storage, commands: &[&str], cache| RunContainerRequest {
         makes_image: false,
+        tree: KeptTree::None,
         docker: OwnDocker::Off,
         run_id: "termloop-test-cache".into(),
         environment: ProjectRunEnvironment {

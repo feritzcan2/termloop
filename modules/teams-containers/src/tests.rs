@@ -98,6 +98,7 @@ pub(super) fn request(
         git: None,
         cache: RunCacheMount::None,
         makes_image: false,
+        tree: KeptTree::None,
         docker: OwnDocker::Off,
     }
 }
@@ -145,6 +146,7 @@ fn the_container_is_created_with_exactly_these_arguments() {
     let source = PathBuf::from("/state/pool/slot 1");
     let request = RunContainerRequest {
         makes_image: false,
+        tree: KeptTree::None,
         docker: OwnDocker::Off,
         run_id: "check-1".into(),
         environment: ProjectRunEnvironment {
@@ -804,6 +806,7 @@ fn a_real_engine_isolates_a_run() {
     let prepared = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
             run_id: "termloop-test-run".into(),
             environment: ProjectRunEnvironment {
@@ -910,6 +913,7 @@ fn a_real_engine_isolates_a_run() {
     let left_behind = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
             run_id: "termloop-test-orphan".into(),
             environment: ProjectRunEnvironment {
@@ -948,6 +952,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
     let prepared = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
             run_id: "termloop-test-changes".into(),
             environment: ProjectRunEnvironment {

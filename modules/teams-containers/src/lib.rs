@@ -20,6 +20,23 @@ use termloop_platform::{
     Cancellation, CommandOutputTail, CommandRequest, CommandTermination, PipedProcess,
 };
 
+/// The part of [`COPY`] that is about Git and the shell.
+macro_rules! copy_git {
+    () => {
+        r#"if [ -d /termloop-git ]; then
+  if cp -R /termloop-git /workspace/.git; then
+    printf '[safe]\n\tdirectory = /workspace\n' >> "$HOME/.gitconfig"
+    if command -v git > /dev/null && command -v timeout > /dev/null; then
+      timeout 30 git -C /workspace update-index -q --refresh > /dev/null 2>&1 || rm -f /workspace/.git/index.lock
+    fi
+  else
+    rm -rf /workspace/.git
+  fi
+fi
+printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#
+    };
+}
+
 mod arguments;
 mod balance;
 pub mod cache;
@@ -32,6 +49,7 @@ mod downloads;
 pub mod image_build;
 pub mod images;
 pub mod journals;
+pub mod kept_tree;
 pub mod killed;
 pub mod measures;
 pub mod memory_gate;
@@ -56,10 +74,11 @@ use arguments::{
     volume_arguments, writable_volumes,
 };
 use cache::{COPY_CACHE, RunCacheMount};
-use cache_layer::{CHANGES_FOLDER, CacheLayer, NotCreated, SharedLayerSupport};
+use cache_layer::{CHANGES_FOLDER, NotCreated, SharedLayerSupport};
 use disk::DiskBudget;
 use images::SetupLimits;
 use journals::{EndedCommand, RunJournals};
+use kept_tree::KeptTree;
 use killed::{Bounds, EXECUTE, Kill, Tried, note_of};
 use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
 use memory_gate::{MemoryGate, NoRoom, Pass, Patience, Wanted};
@@ -103,18 +122,10 @@ pub const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
 /// the container's root, which Git has to be told is right. Without a refresh
 /// some tools take every file for changed. None of it can fail a run. A login
 /// shell resets `PATH` in many images, so the image's own is put back.
-const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git || exit 1
-if [ -d /termloop-git ]; then
-  if cp -R /termloop-git /workspace/.git; then
-    printf '[safe]\n\tdirectory = /workspace\n' >> "$HOME/.gitconfig"
-    if command -v git > /dev/null && command -v timeout > /dev/null; then
-      timeout 30 git -C /workspace update-index -q --refresh > /dev/null 2>&1 || rm -f /workspace/.git/index.lock
-    fi
-  else
-    rm -rf /workspace/.git
-  fi
-fi
-printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
+const COPY: &str = concat!(
+    "cp -RP /source/. /workspace/ && rm -rf /workspace/.git || exit 1\n",
+    copy_git!()
+);
 /// Every process but the first one and this shell.
 const KILL_ALL: &str = "kill -9 -1 || true";
 
@@ -524,6 +535,7 @@ impl ContainerRuntime {
         );
         let layer = self.plan_cache_layer(&name, request, rootless)?;
         let mut parts = self.parts_of(&name, request, layer);
+        parts.tree = self.plan_tree_layer(&name, request, rootless);
         self.measures
             .begin(&request.run_id, parts.measured(&name).collect());
         let created = self.create_all(
@@ -557,6 +569,7 @@ impl ContainerRuntime {
             disk: DiskBudget::new(
                 folders,
                 parts.layer.is_some(),
+                parts.tree.is_some(),
                 request.installs_programs(),
                 request.environment.effective_disk_mb(),
             ),
@@ -602,8 +615,9 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
         proxy_image: Option<&str>,
         rootless: bool,
-        layer: Option<&CacheLayer>,
+        parts: &RunParts,
     ) -> Result<(), NotCreated> {
+        let (layer, tree) = (parts.layer.as_ref(), parts.tree.as_ref());
         let mut arguments = create_arguments(self.program, server_id, name, request, rootless)
             .ok_or(RunContainerFailure::CreateFailed)?;
         if let Some(image) = proxy_image {
@@ -613,6 +627,7 @@ impl ContainerRuntime {
             self.created(&volume_arguments(server_id, &volume, request))?;
         }
         self.create_filled_cache(server_id, request, rootless)?;
+        self.create_filled_tree(server_id, request, rootless)?;
         let mut volumes = writable_volumes(name, request);
         if request.docker.has_place() {
             for (volume, folder) in own_docker::docker_volumes(name) {
@@ -625,15 +640,24 @@ impl ContainerRuntime {
             self.create_layer(server_id, request, layer)?;
             volumes.push((layer.changes.clone(), CHANGES_FOLDER));
         }
-        if !volumes.is_empty() {
-            self.created(&prepare_arguments(server_id, name, request, &volumes))?;
+        if let Some(tree) = tree {
+            self.create_tree_layer(server_id, request, tree)?;
+            tree.mount_in(&mut arguments);
         }
-        match layer {
-            Some(layer) => {
-                self.create_on_layer(layer, arguments)?;
-                self.try_layer(name)?;
-            }
-            None => self.created(&arguments)?,
+        if !volumes.is_empty() {
+            let prepare = prepare_arguments(server_id, name, request, &volumes, tree.is_some());
+            self.created(&prepare)?;
+        }
+        if let Some(layer) = layer {
+            layer.mount_in(&mut arguments);
+        }
+        if layer.is_some() || tree.is_some() {
+            self.create_on_layer(&arguments)?;
+        } else {
+            self.created(&arguments)?;
+        }
+        if layer.is_some() {
+            self.try_layer(name)?;
         }
         if request.makes_image {
             return self
@@ -650,16 +674,22 @@ impl ContainerRuntime {
         }
         let copies_cache =
             layer.is_none() && request.cache.is_for_reading() && request.environment.copies_cache();
-        [Some(COPY), copies_cache.then_some(COPY_CACHE)]
-            .into_iter()
-            .flatten()
-            .all(|script| {
-                self.call(&["exec", "--", name, "sh", "-c", script], COPY_TIMEOUT)
-                    .is_some_and(|answer| answer.success())
-            })
-            .then(|| self.trust_relay(name, request))
-            .flatten()
-            .ok_or(RunContainerFailure::CopyFailed.into())
+        if tree.is_some() {
+            self.sync_tree(name)?;
+        }
+        [
+            tree.is_none().then_some(COPY),
+            copies_cache.then_some(COPY_CACHE),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|script| {
+            self.call(&["exec", "--", name, "sh", "-c", script], COPY_TIMEOUT)
+                .is_some_and(|answer| answer.success())
+        })
+        .then(|| self.trust_relay(name, request))
+        .flatten()
+        .ok_or(RunContainerFailure::CopyFailed.into())
     }
 
     fn created(&self, arguments: &[String]) -> Result<(), RunContainerFailure> {
@@ -705,6 +735,8 @@ pub struct RunContainerRequest {
     /// What `.git` of its copy is made from, when it gets one.
     pub git: Option<PathBuf>,
     pub cache: RunCacheMount,
+    /// What an earlier build of the tracked branch left.
+    pub tree: KeptTree,
     /// Its commands are root in a container that can become an image, see
     /// [`image_build`]. It mounts no checkout; an empty `source` copies none.
     pub makes_image: bool,
@@ -898,6 +930,11 @@ impl RunContainer {
             proved: None,
             docker: self.docker_context(),
         }
+    }
+
+    /// Whether its workspace began with what a build left.
+    pub fn has_kept_tree(&self) -> bool {
+        self.parts.tree.is_some()
     }
 
     pub fn unbuilt_source(&self) -> Option<termloop_domain::RunEnvironmentSource> {

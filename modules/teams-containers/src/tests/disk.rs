@@ -56,6 +56,7 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         git: None,
         cache: RunCacheMount::None,
         makes_image: false,
+        tree: KeptTree::None,
         docker: OwnDocker::Off,
     };
     let volumes = run_volumes("name-1", &request);
@@ -97,7 +98,7 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         "name-1-home:/home/termloop:rw,nocopy",
     ];
     assert_eq!(
-        prepare_arguments("server-1", "name-1", &request, &volumes),
+        prepare_arguments("server-1", "name-1", &request, &volumes, false),
         [
             &["run", "--rm", "--pull=never", "--name", "name-1-prepare"][..],
             &labels,
@@ -526,6 +527,7 @@ fn a_real_engine_keeps_a_run_on_disk_and_within_its_budget() {
         runtime
             .start(&RunContainerRequest {
                 makes_image: false,
+                tree: KeptTree::None,
                 docker: OwnDocker::Off,
                 run_id: "termloop-test-disk".into(),
                 environment: ProjectRunEnvironment {

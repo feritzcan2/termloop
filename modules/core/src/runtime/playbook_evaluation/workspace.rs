@@ -44,6 +44,7 @@ use crate::{CoreError, CoreRuntime};
 use engine_places::EnginePlaces;
 use termloop_teams_containers::cache::RunCacheMount;
 use termloop_teams_containers::journals::RunJournals;
+use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::own_docker::OwnDocker;
 use termloop_teams_containers::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, PreparedRun, RunContainer,
@@ -546,6 +547,7 @@ impl EvaluationWorkspacePlan {
                         .noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
                     cache: run.cache,
                     makes_image: false,
+                    tree: KeptTree::None,
                     docker,
                 })
             })

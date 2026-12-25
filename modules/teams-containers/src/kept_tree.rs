@@ -1,0 +1,346 @@
+//! What a build of the tracked branch left behind: a volume with its sources
+//! and everything the build made. A run lays a writable layer over it, brings
+//! only the files that differ, and so its tools build only what they must.
+//!
+//! Only a container without a pull request's code ever writes such a volume.
+//! A run that cannot use it, for whatever reason, gets a plain copy of its
+//! commit and builds anew; it never fails because of the tree.
+
+use std::sync::Arc;
+use std::time::Duration;
+
+use termloop_domain::RunWorkspaceStorage;
+use termloop_invocation::{PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome};
+
+use super::arguments::run_user;
+use super::cache::lasting_volume_arguments;
+use super::cache_layer::{LayerSupport, NotCreated, overlay_arguments};
+use super::proxy::engine_error;
+use super::{
+    ANSWER_MAX_BYTES, COPY_TIMEOUT, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram,
+    ContainerRuntime, KILL_ALL, KILL_TIMEOUT, RUN_SETUP_OUTPUT_MAX_BYTES, RunContainer,
+    RunContainerFailure, RunContainerRequest, lock,
+};
+
+/// More than this is not kept, once equal files are one.
+pub const KEPT_TREE_MAX_KB: u64 = 5 * 1_024 * 1_024;
+/// Making the equal files of 15 GB one took 44 s.
+const KEEP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// Marks a kept tree, with its Project.
+pub(super) const LABEL_TREE: &str = "dev.termloop.tree";
+/// Where the run sees what it changed, read-only, so that alone is measured.
+const CHANGES_FOLDER: &str = "/workspace-layer";
+pub(super) const CHANGED_FILES: &str = "/workspace-layer/upper";
+/// The tree itself: while a container mounts it the engine does not remove it.
+const TREE_FOLDER: &str = "/kept-tree";
+pub(super) const LAYER_SUFFIX: &str = "-tree-layer";
+/// Readies the layer once its volume is writable.
+pub(super) const PREPARE_TREE_LAYER: &str =
+    " && mkdir -m 1777 /workspace/upper && mkdir /workspace/work";
+
+/// What a container finds at `/workspace` before its commit comes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum KeptTree {
+    #[default]
+    None,
+    /// This volume, below a layer of the run's own.
+    ReadOnly(String),
+    /// This new volume, to be built in.
+    Fill(String),
+}
+
+impl KeptTree {
+    pub(super) fn filled(&self) -> Option<&str> {
+        match self {
+            Self::Fill(volume) => Some(volume),
+            Self::None | Self::ReadOnly(_) => None,
+        }
+    }
+}
+
+/// Lists sources with their hashes, one `kind hash  path` line each. Names
+/// that do not fit on a line are refused.
+macro_rules! listing {
+    () => {
+        r#"export LC_ALL=C
+newline=$(printf '\n.') newline=${newline%.}
+paths() {
+  ( cd "$1" && find . -path ./.git -prune -o \( -type f -o -type l \) -print ) | sort > "$2" &&
+    [ -s "$2" ] && ! grep -q '[[:cntrl:]\\]' "$2" &&
+    [ -z "$(cd "$1" && find . -path ./.git -prune -o -name "*$newline*" -print)" ]
+}
+hashes() {
+  ( cd "$1" || exit 1
+    while IFS= read -r path; do
+      if [ -L "$path" ]; then
+        printf 'l %s  %s\n' "$(readlink "$path" | sha256sum | cut -b1-64)" "$path" >&3
+      elif [ -x "$path" ]; then printf '%s\n' "$path" >&4
+      else printf '%s\n' "$path" >&5
+      fi
+    done < "$2" 3> "$3.l" 4> "$3.x" 5> "$3.f"
+    { cat "$3.l"
+      for kind in x f; do
+        tr '\n' '\0' < "$3.$kind" | xargs -0 -r sha256sum | sed "s/^/$kind /"
+      done
+    } | sort > "$3"
+    rm -f "$3.l" "$3.x" "$3.f"
+    [ "$(wc -l < "$3")" -eq "$(wc -l < "$2")" ] )
+}
+nothing_else() {
+  [ -d /workspace/.git ] && command -v git > /dev/null || return 0
+  others=$(git -C /workspace ls-files --others --exclude-standard) && [ -z "$others" ]
+}
+"#
+    };
+}
+
+/// Brings the commit into a workspace that holds the tree. Only files that
+/// differ are written, as many tools go by the time of a file; a folder
+/// without any source left goes with what was built in it. Another toolchain
+/// or lock file makes what was built worthless. Whatever is odd ends it.
+pub(super) const SYNC: &str = concat!(
+    listing!(),
+    r#"kept=/workspace/.termloop-kept
+folders() {
+  cut -b69- "$1" | awk -F/ '{ at = $1; for (i = 2; i < NF; i++) { at = at "/" $i; if (!seen[at]++) print at } }' | sort > "$2"
+}
+each() { tr '\n' '\0' < "$1" | xargs -0 -r "$2" "$3" --; }
+t=$(mktemp -d) && paths /source "$t/paths" && hashes /source "$t/paths" "$t/now" &&
+  cp "$kept/listed" "$t/then" || exit 1
+comm -23 "$t/then" "$t/now" | cut -b69- > "$t/old"
+comm -13 "$t/then" "$t/now" | cut -b69- > "$t/new"
+if cat "$t/old" "$t/new" | grep -Eq '/(global\.json|rust-toolchain(\.toml)?|\.(nvmrc|node-version|python-version|tool-versions)|go(\.work)?\.sum|npm-shrinkwrap\.json|requirements[^/]*\.txt|[^/]*[.-]lock(file|b)?(\.[a-z]+)?)$'; then
+  echo 'a toolchain or lock file differs' >&2
+  exit 1
+fi
+folders "$t/then" "$t/before" && folders "$t/now" "$t/after" && comm -23 "$t/before" "$t/after" > "$t/gone" || exit 1
+if [ -d "$kept/go-build" ]; then
+  mkdir -p "$HOME/.cache" && cp -RP "$kept/go-build" "$HOME/.cache/go-build" || exit 1
+fi
+cd /workspace && each "$t/gone" rm -rf && each "$t/old" rm -f && rm -rf "$kept" || exit 1
+if [ -s "$t/new" ]; then
+  tar -C /source -cf - -T "$t/new" | tar -C /workspace -xmf - || exit 1
+fi
+hashes /workspace "$t/paths" "$t/brought" && cmp -s "$t/now" "$t/brought" && rm -rf "$t" || exit 1
+"#,
+    copy_git!(),
+    "\n[ $? -eq 0 ] && nothing_else"
+);
+
+/// Turns the workspace in which a build is over into a tree to keep, and says how
+/// many kilobytes it has. A build that changed a source, or made a file that
+/// Git would show, leaves none. Equal files become one, as a solution can
+/// hold each library many times; so nothing may write there afterwards, and
+/// whatever the build left running has to be gone.
+pub(super) const KEEP: &str = concat!(
+    listing!(),
+    r#"kept=/workspace/.termloop-kept
+t=$(mktemp -d) && nothing_else && mkdir "$kept" && paths /source "$t/paths" &&
+  hashes /source "$t/paths" "$t/now" && hashes /workspace "$t/paths" "$t/built" &&
+  cmp -s "$t/now" "$t/built" && cp "$t/now" "$kept/listed" || exit 1
+if command -v go > /dev/null && [ -f /workspace/go.mod ]; then
+  go clean -testcache
+  made=$(go env GOCACHE)
+  if [ -d "$made" ]; then cp -RP "$made" "$kept/go-build" || exit 1; fi
+fi
+rm -rf /workspace/.git "$t"
+if command -v hardlink > /dev/null; then hardlink /workspace > /dev/null 2>&1; fi
+du -sk /workspace"#
+);
+
+/// One run's layer over a kept tree. Its names are fixed before anything is
+/// created.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct TreeLayer {
+    /// The volume that is the layer.
+    pub(super) volume: String,
+    /// The run's own workspace volume, which holds what it changes.
+    changes: String,
+    tree: String,
+    /// Where the engine keeps the tree.
+    tree_path: String,
+    rootless: bool,
+}
+
+impl TreeLayer {
+    /// Puts the layer where the run's own volume would be.
+    pub(super) fn mount_in(&self, arguments: &mut Vec<String>) {
+        let own = format!("{}:/workspace:rw,nocopy", self.changes);
+        let Some(at) = arguments.iter().position(|argument| *argument == own) else {
+            return;
+        };
+        arguments.splice(
+            at..=at,
+            [
+                format!("{}:/workspace:rw,nocopy", self.volume),
+                "--volume".into(),
+                format!("{}:{CHANGES_FOLDER}:ro,nocopy", self.changes),
+                "--volume".into(),
+                format!("{}:{TREE_FOLDER}:ro,nocopy", self.tree),
+            ],
+        );
+    }
+}
+
+/// How a build of the tracked branch ended.
+pub struct BuiltTree {
+    pub failure: Option<RunContainerFailure>,
+    pub commands: Vec<PlaybookEvaluatorSetupCommand>,
+    /// What the volume holds. `None` when it is no tree to keep.
+    pub kept_kb: Option<u64>,
+    /// The container, when it could not be removed. It may still write the
+    /// volume, so that is no tree then.
+    pub leftover: Option<Arc<RunContainer>>,
+}
+
+impl ContainerRuntime {
+    /// A name for a new tree volume, which nothing holds yet.
+    pub fn tree_volume_name(&self) -> String {
+        format!(
+            "{}{}-tree",
+            self.name_prefix,
+            termloop_platform::generate_uuid_v4()
+        )
+    }
+
+    /// Runs the request's commands in its new tree volume and makes that one
+    /// to keep when every one of them worked. Blocking.
+    pub fn build_tree(self: &Arc<Self>, request: &RunContainerRequest) -> BuiltTree {
+        let container = match self.create(request) {
+            Ok(container) => container,
+            Err(failure) => {
+                return BuiltTree {
+                    failure: Some(failure),
+                    commands: vec![],
+                    kept_kb: None,
+                    leftover: None,
+                };
+            }
+        };
+        let total = Duration::from_secs(request.environment.total_seconds.into());
+        let commands = container.run_configured(total, RUN_SETUP_OUTPUT_MAX_BYTES, true);
+        let succeeded = commands
+            .iter()
+            .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
+        let kept_kb = (succeeded && !container.is_closed())
+            .then(|| self.keep_tree(&container.name))
+            .flatten()
+            .filter(|kb| *kb <= KEPT_TREE_MAX_KB);
+        let over_budget = container.is_over_disk_budget();
+        let removed = container.remove();
+        BuiltTree {
+            failure: match (over_budget, removed) {
+                (true, _) => Some(RunContainerFailure::DiskLimit),
+                (false, true) => None,
+                (false, false) => Some(RunContainerFailure::CreateFailed),
+            },
+            commands,
+            kept_kb: kept_kb.filter(|_| removed && !over_budget),
+            leftover: (!removed).then_some(container),
+        }
+    }
+
+    fn keep_tree(&self, name: &str) -> Option<u64> {
+        // It always ends with an error of its own shell, so only `KEEP` tells.
+        self.call(&["exec", "--", name, "sh", "-c", KILL_ALL], KILL_TIMEOUT);
+        let answer = self
+            .call(&["exec", "--", name, "sh", "-c", KEEP], KEEP_TIMEOUT)
+            .filter(ContainerAnswer::success)?;
+        let said = String::from_utf8_lossy(&answer.stdout).into_owned();
+        said.lines().last()?.split_whitespace().next()?.parse().ok()
+    }
+
+    pub(super) fn create_filled_tree(
+        &self,
+        server_id: &str,
+        request: &RunContainerRequest,
+        rootless: bool,
+    ) -> Result<(), RunContainerFailure> {
+        let Some(volume) = request.tree.filled() else {
+            return Ok(());
+        };
+        self.created(&lasting_volume_arguments(
+            server_id,
+            LABEL_TREE,
+            volume,
+            &request.environment.project_id,
+            &run_user(request, rootless),
+        ))
+    }
+
+    /// The tree volumes of this server, of whatever Project. `None` when the
+    /// engine does not say. Blocking.
+    pub fn tree_volumes(&self) -> Option<Vec<String>> {
+        self.lasting_volumes(LABEL_TREE)
+    }
+
+    /// Whether the run can begin from the tree. One that is gone, or that was
+    /// made for another user, is as good as none.
+    pub(super) fn plan_tree_layer(
+        &self,
+        name: &str,
+        request: &RunContainerRequest,
+        rootless: bool,
+    ) -> Option<TreeLayer> {
+        let KeptTree::ReadOnly(tree) = &request.tree else {
+            return None;
+        };
+        let can = self.program == ContainerProgram::Docker
+            && !request.makes_image
+            && request.environment.effective_workspace_storage() == RunWorkspaceStorage::Disk
+            && *lock(&self.layer_support) != LayerSupport::Refused;
+        if !can {
+            return None;
+        }
+        let made = self.made_volume(tree).ok()??;
+        (made.user == run_user(request, rootless)).then(|| TreeLayer {
+            volume: format!("{name}{LAYER_SUFFIX}"),
+            changes: format!("{name}-workspace"),
+            tree: tree.clone(),
+            tree_path: made.path,
+            rootless,
+        })
+    }
+
+    /// Creates the layer's volume over the run's own one, which exists.
+    pub(super) fn create_tree_layer(
+        &self,
+        server_id: &str,
+        request: &RunContainerRequest,
+        layer: &TreeLayer,
+    ) -> Result<(), NotCreated> {
+        let changes = self
+            .inspected_volume(&layer.changes, "{{.Mountpoint}}")?
+            .ok_or(RunContainerFailure::CreateFailed)?;
+        let arguments = overlay_arguments(
+            server_id,
+            request,
+            &layer.volume,
+            &[&layer.tree_path],
+            changes.trim(),
+            layer.rootless,
+        )
+        .ok_or_else(|| NotCreated::Unlayered {
+            said: "its volumes are not in a folder that can be named in a mount".into(),
+            repeats: true,
+        })?;
+        self.layered(&arguments, CREATE_TIMEOUT, |_| true)
+    }
+
+    /// Brings the commit into the layer.
+    pub(super) fn sync_tree(&self, name: &str) -> Result<(), NotCreated> {
+        let arguments = ["exec", "--", name, "sh", "-c", SYNC].map(str::to_owned);
+        let answer = self.cli.call(&arguments, COPY_TIMEOUT, ANSWER_MAX_BYTES);
+        if answer.as_ref().is_some_and(ContainerAnswer::success) {
+            return Ok(());
+        }
+        Err(NotCreated::Unlayered {
+            said: engine_error(answer.as_ref()),
+            repeats: false,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;

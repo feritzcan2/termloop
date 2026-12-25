@@ -13,6 +13,7 @@ use termloop_domain::RunWorkspaceStorage;
 
 use super::arguments::{HOME, LABEL_CACHE_USER, labels, run_user, volume_arguments};
 use super::cache::RunCacheMount;
+use super::kept_tree;
 use super::proxy::engine_error;
 use super::removal::RunParts;
 use super::{
@@ -40,6 +41,10 @@ pub(super) const TRY_LAYER: &str =
 /// only be opened through it.
 pub(super) const MEASURE_LAYERED: &str = r#"find "$@" -xdev -type d ! -perm -500 -exec chmod u+rwx {} \; 2>/dev/null; (cd /cache-layer/upper && find . -type d ! -perm -500 -exec sh -c 'cd "$HOME/cache" && chmod u+rwx "$1"' sh {} \;) 2>/dev/null; du -skx -- "$@" 2>/dev/null; exit 0"#;
 
+/// The same when the workspace is a layer as well, whose folders come before
+/// the cache's.
+pub(super) const MEASURE_ON_TREE: &str = r#"find "$@" -xdev -type d ! -perm -500 -exec chmod u+rwx {} \; 2>/dev/null; (cd /workspace-layer/upper && find . -type d ! -perm -500 -exec sh -c 'cd /workspace && chmod u+rwx "$1"' sh {} \;) 2>/dev/null; (cd /cache-layer/upper && find . -type d ! -perm -500 -exec sh -c 'cd "$HOME/cache" && chmod u+rwx "$1"' sh {} \;) 2>/dev/null; du -skx -- "$@" 2>/dev/null; exit 0"#;
+
 /// Whether this engine can make layers, as far as one was tried.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum LayerSupport {
@@ -63,6 +68,11 @@ pub(super) struct CacheLayer {
     rootless: bool,
 }
 
+pub(super) struct MadeVolume {
+    pub(super) user: String,
+    pub(super) path: String,
+}
+
 /// Why a run's parts were not created.
 pub(super) enum NotCreated {
     Failed(RunContainerFailure),
@@ -82,7 +92,7 @@ impl From<RunContainerFailure> for NotCreated {
 
 /// Whether a volume must be removed before the others of its run.
 pub(super) fn is_layer(volume: &str) -> bool {
-    volume.ends_with(LAYER_SUFFIX)
+    volume.ends_with(LAYER_SUFFIX) || volume.ends_with(kept_tree::LAYER_SUFFIX)
 }
 
 impl CacheLayer {
@@ -102,40 +112,47 @@ impl CacheLayer {
             ],
         );
     }
+}
 
-    /// Creates the layer's volume. Nothing is mounted before a container uses
-    /// it. `None` when a path means something else in the mount's options.
-    fn arguments(
-        &self,
-        server_id: &str,
-        request: &RunContainerRequest,
-        changes_path: &str,
-    ) -> Option<Vec<String>> {
-        let shared = layerable(&self.shared_path)?;
-        let changes = layerable(changes_path)?;
-        // Without it an engine without root cannot note deleted folders.
-        let attributes = if self.rootless { ",userxattr" } else { "" };
-        let mut arguments = ["volume", "create", "--driver", "local"]
-            .map(str::to_owned)
-            .to_vec();
-        arguments.extend(labels(server_id, request));
-        arguments.extend(
-            [
-                "--opt",
-                "type=overlay",
-                "--opt",
-                "device=overlay",
-                "--opt",
-                &format!(
-                    "o=lowerdir={changes}/check:{shared},upperdir={changes}/upper,workdir={changes}/work{attributes}"
-                ),
-                "--",
-                &self.volume,
-            ]
-            .map(str::to_owned),
-        );
-        Some(arguments)
-    }
+/// Creates a layer's volume over `lower`, the first of which hides the others.
+/// Nothing is mounted before a container uses it. `None` when a path means
+/// something else in the mount's options.
+pub(super) fn overlay_arguments(
+    server_id: &str,
+    request: &RunContainerRequest,
+    volume: &str,
+    lower: &[&str],
+    changes: &str,
+    rootless: bool,
+) -> Option<Vec<String>> {
+    let changes = layerable(changes)?;
+    let lower = lower
+        .iter()
+        .map(|path| layerable(path))
+        .collect::<Option<Vec<_>>>()?
+        .join(":");
+    // Without it an engine without root cannot note deleted folders.
+    let attributes = if rootless { ",userxattr" } else { "" };
+    let mut arguments = ["volume", "create", "--driver", "local"]
+        .map(str::to_owned)
+        .to_vec();
+    arguments.extend(labels(server_id, request));
+    arguments.extend(
+        [
+            "--opt",
+            "type=overlay",
+            "--opt",
+            "device=overlay",
+            "--opt",
+            &format!(
+                "o=lowerdir={lower},upperdir={changes}/upper,workdir={changes}/work{attributes}"
+            ),
+            "--",
+            volume,
+        ]
+        .map(str::to_owned),
+    );
+    Some(arguments)
 }
 
 /// `path` when it can stand in an overlay's options as it is.
@@ -175,25 +192,39 @@ impl ContainerRuntime {
                 .then_some(None)
                 .ok_or(RunContainerFailure::CacheMissing);
         }
-        let format = format!("{{{{index .Labels \"{LABEL_CACHE_USER}\"}}}}|{{{{.Mountpoint}}}}");
-        let known = self
-            .inspected_volume(volume, &format)?
+        let made = self
+            .made_volume(volume)?
             .ok_or(RunContainerFailure::CacheMissing)?;
         let user = run_user(request, rootless);
-        Ok(known
-            .trim()
-            .split_once('|')
-            .filter(|(owner, _)| *owner == user)
-            .map(|(_, path)| CacheLayer {
+        Ok(Some(made)
+            .filter(|made| made.user == user)
+            .map(|made| CacheLayer {
                 volume: format!("{name}{LAYER_SUFFIX}"),
                 changes: format!("{name}-cache-changes"),
-                shared_path: path.to_owned(),
+                shared_path: made.path,
                 rootless,
             }))
     }
 
-    /// Creates everything a run has. When the engine refuses the layer, all
-    /// of it is removed and made once more with a copy of the cache.
+    /// Whose files a volume holds that outlives its container, and where the
+    /// engine keeps them. `None` when it does not have it.
+    pub(super) fn made_volume(
+        &self,
+        volume: &str,
+    ) -> Result<Option<MadeVolume>, RunContainerFailure> {
+        let format = format!("{{{{index .Labels \"{LABEL_CACHE_USER}\"}}}}|{{{{.Mountpoint}}}}");
+        Ok(self.inspected_volume(volume, &format)?.map(|said| {
+            let (user, path) = said.trim().split_once('|').unwrap_or_default();
+            MadeVolume {
+                user: user.to_owned(),
+                path: path.to_owned(),
+            }
+        }))
+    }
+
+    /// Creates everything a run has. When the engine refuses a layer, all of
+    /// it is removed and made once more: first without the kept tree, which
+    /// is only worth time, and then with a copy of the cache.
     pub(super) fn create_all(
         &self,
         server_id: &str,
@@ -203,36 +234,34 @@ impl ContainerRuntime {
         rootless: bool,
         parts: &mut RunParts,
     ) -> Result<(), RunContainerFailure> {
-        let layer = parts.layer.clone();
-        let created = self.create_parts(
-            server_id,
-            name,
-            request,
-            proxy_image,
-            rootless,
-            layer.as_ref(),
-        );
-        let (said, repeats) = match created {
-            Ok(()) => {
-                if layer.is_some() {
-                    *lock(&self.layer_support) = LayerSupport::Works;
+        let mut uncached: Option<(String, bool)> = None;
+        loop {
+            let created = self.create_parts(server_id, name, request, proxy_image, rootless, parts);
+            let (said, repeats) = match created {
+                Ok(()) => {
+                    if parts.layer.is_some() || parts.tree.is_some() {
+                        *lock(&self.layer_support) = LayerSupport::Works;
+                    }
+                    if let Some((said, repeats)) = uncached {
+                        self.note_unlayered(&said, repeats);
+                    }
+                    return Ok(());
                 }
-                return Ok(());
+                Err(NotCreated::Failed(failure)) => return Err(failure),
+                Err(NotCreated::Unlayered { said, repeats }) => (said, repeats),
+            };
+            if !self.remove_run(parts) {
+                return Err(RunContainerFailure::CreateFailed);
             }
-            Err(NotCreated::Failed(failure)) => return Err(failure),
-            Err(NotCreated::Unlayered { said, repeats }) => (said, repeats),
-        };
-        if !self.remove_run(parts) {
-            return Err(RunContainerFailure::CreateFailed);
-        }
-        parts.layer = None;
-        match self.create_parts(server_id, name, request, proxy_image, rootless, None) {
-            Ok(()) => {
-                self.note_unlayered(&said, repeats);
-                Ok(())
+            if parts.tree.take().is_some() {
+                (self.warn)(&format!(
+                    "a run builds anew, as it could not begin from the kept build: {said}"
+                ));
+            } else if parts.layer.take().is_some() {
+                uncached = Some((said, repeats));
+            } else {
+                return Err(RunContainerFailure::CreateFailed);
             }
-            Err(NotCreated::Failed(failure)) => Err(failure),
-            Err(NotCreated::Unlayered { .. }) => Err(RunContainerFailure::CreateFailed),
         }
     }
 
@@ -264,24 +293,26 @@ impl ContainerRuntime {
         let path = self
             .inspected_volume(&layer.changes, "{{.Mountpoint}}")?
             .ok_or(RunContainerFailure::CreateFailed)?;
-        let arguments = layer
-            .arguments(server_id, request, path.trim())
-            .ok_or_else(|| NotCreated::Unlayered {
-                said: "its volumes are not in a folder that can be named in a mount".into(),
-                repeats: true,
-            })?;
+        let changes = path.trim();
+        let arguments = overlay_arguments(
+            server_id,
+            request,
+            &layer.volume,
+            &[&format!("{changes}/check"), &layer.shared_path],
+            changes,
+            layer.rootless,
+        )
+        .ok_or_else(|| NotCreated::Unlayered {
+            said: "its volumes are not in a folder that can be named in a mount".into(),
+            repeats: true,
+        })?;
         self.layered(&arguments, CREATE_TIMEOUT, |_| true)
     }
 
-    /// Starts the run's container on its layer, which mounts that.
-    pub(super) fn create_on_layer(
-        &self,
-        layer: &CacheLayer,
-        mut arguments: Vec<String>,
-    ) -> Result<(), NotCreated> {
-        layer.mount_in(&mut arguments);
+    /// Starts the run's container on its layers, which mounts them.
+    pub(super) fn create_on_layer(&self, arguments: &[String]) -> Result<(), NotCreated> {
         // Anything else that is wrong is found again without the layer.
-        self.layered(&arguments, CREATE_TIMEOUT, |said| said.contains("mount"))
+        self.layered(arguments, CREATE_TIMEOUT, |said| said.contains("mount"))
     }
 
     pub(super) fn try_layer(&self, name: &str) -> Result<(), NotCreated> {
@@ -294,7 +325,7 @@ impl ContainerRuntime {
 
     /// Makes a call that may be refused because of the layer. No answer in
     /// time says nothing about layers and fails the run as it always did.
-    fn layered(
+    pub(super) fn layered(
         &self,
         arguments: &[String],
         timeout: Duration,

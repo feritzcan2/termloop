@@ -173,8 +173,9 @@ impl ContainerRuntime {
         let Some(volume) = request.cache.filled() else {
             return Ok(());
         };
-        self.created(&cache_volume_arguments(
+        self.created(&lasting_volume_arguments(
             server_id,
+            LABEL_CACHE,
             volume,
             &request.environment.project_id,
             &run_user(request, rootless),
@@ -189,26 +190,32 @@ impl ContainerRuntime {
     /// The cache volumes of this server, of whatever Project. `None` when the
     /// engine does not say. Blocking.
     pub fn cache_volumes(&self) -> Option<Vec<String>> {
+        self.lasting_volumes(LABEL_CACHE)
+    }
+
+    pub(super) fn lasting_volumes(&self, label: &str) -> Option<Vec<String>> {
         // Before the first container there is no identity, and so no volume.
         if let Ok(None) = termloop_platform::read_bounded_file_if_present(&self.identity_path, 128)
         {
             return Some(vec![]);
         }
         let server_id = self.swept_server_id()?;
-        self.listed(&["volume", "ls", "--quiet"], &server_id, LABEL_CACHE)
+        self.listed(&["volume", "ls", "--quiet"], &server_id, label)
     }
 
-    /// Removes one of [`Self::cache_volumes`]. Blocking. False when it may
+    /// Removes one of [`Self::cache_volumes`] or [`Self::tree_volumes`]. Blocking. False when it may
     /// still exist, as while a container uses it.
     pub fn remove_cache_volume(&self, volume: &str) -> bool {
         self.is_own_name(volume) && self.remove_volume(volume)
     }
 }
 
-/// Creates an empty volume for a warm-up. It carries no run's label, so what
-/// removes a run's leftovers never takes a cache.
-fn cache_volume_arguments(
+/// Creates an empty volume that outlives its container, `label` saying what
+/// it is. It carries no run's label, so what removes a run's leftovers never
+/// takes it.
+pub(super) fn lasting_volume_arguments(
     server_id: &str,
+    label: &str,
     volume: &str,
     project_id: &str,
     user: &str,
@@ -219,7 +226,7 @@ fn cache_volume_arguments(
         "--label".into(),
         format!("{LABEL_SERVER}={server_id}"),
         "--label".into(),
-        format!("{LABEL_CACHE}={project_id}"),
+        format!("{label}={project_id}"),
         "--label".into(),
         format!("{LABEL_CACHE_USER}={user}"),
         "--".into(),

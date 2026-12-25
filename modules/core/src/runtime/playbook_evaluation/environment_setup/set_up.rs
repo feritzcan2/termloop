@@ -28,6 +28,7 @@ use crate::runtime::playbook_evaluation::workspace::{
 use crate::{CoreError, CoreRuntime, store_error};
 use termloop_teams_containers::cache::RunCacheMount;
 use termloop_teams_containers::image_build::ImagePlan;
+use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::own_docker::OwnDocker;
 use termloop_teams_containers::trial::{Probe, Seen, TrialFailure};
 use termloop_teams_containers::{
@@ -482,6 +483,7 @@ impl EnvironmentSetupPlan {
             git: workspace.git.clone(),
             cache: RunCacheMount::None,
             makes_image: true,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
         }
     }
@@ -545,6 +547,7 @@ impl EnvironmentSetupPlan {
             git: workspace.git.clone(),
             cache: RunCacheMount::Fill(trying.volume.to_owned()),
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
         };
         let mut cache = None;

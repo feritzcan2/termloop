@@ -7,6 +7,7 @@ use std::sync::Arc;
 
 use termloop_domain::{ProjectRunCache, RunCacheVolume, RunNetwork, RunPackage};
 use termloop_teams_containers::cache::RunCacheMount;
+use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::own_docker::OwnDocker;
 use termloop_teams_containers::packages::AddedPackages;
 use termloop_teams_containers::{ContainerRuntime, RunContainer, RunContainerRequest};
@@ -78,6 +79,7 @@ impl PackageFetchPlan {
                     from: self.from.volume.clone(),
                 },
                 makes_image: false,
+                tree: KeptTree::None,
                 docker: OwnDocker::Off,
             },
             &self.packages,
