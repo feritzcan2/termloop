@@ -41,6 +41,8 @@ export type LinesProps = Readonly<{
   /** Turns off the trial of a step's agent. Null for someone who may only
       look; absent on a proposal, which has none yet. */
   onTrialOff?: ((stepId: string, act: ActRef | null) => Promise<string | null>) | null;
+  /** Opens the choice of the pull request to run its trial with. */
+  onChooseTrial: (stepId: string, act: ActRef | null) => void;
   now: number;
 }>;
 
@@ -107,7 +109,7 @@ function Reaches({ reach }: { reach: Reach | null }) {
 function Trial(props: LinesProps & Readonly<{ step: Pick<PlaybookMilestoneDto, "id" | "trials">; act: ActRef | null; name: string; onOpen: () => void }>) {
   const { step, act, onTrialOff } = props;
   if (onTrialOff === undefined || props.change) return null;
-  return <TrialLine learning={stepLearning(step, act)} name={props.name} onOff={onTrialOff && (() => onTrialOff(step.id, act))} onOpen={props.onOpen} />;
+  return <TrialLine learning={stepLearning(step, act)} name={props.name} onOff={onTrialOff && (() => onTrialOff(step.id, act))} onChoose={() => props.onChooseTrial(step.id, act)} onOpen={props.onOpen} />;
 }
 
 const FIXER: ActRef = { kind: "fixer", answer: "no" };

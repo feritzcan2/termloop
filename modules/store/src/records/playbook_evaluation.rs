@@ -104,6 +104,25 @@ impl Store {
         self.commit_or_restore(previous).map(|_| ())
     }
 
+    /// The change moved on while this trial ran, so what it says is only shown.
+    pub fn only_show_playbook_evaluation(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        id: &str,
+    ) -> Result<(), StoreError> {
+        let previous = self.state.clone();
+        let record = self
+            .state
+            .playbook_evaluations
+            .iter_mut()
+            .find(|record| {
+                record.id == id && record.outcome == PlaybookEvaluationOutcome::InProgress
+            })
+            .ok_or(StoreError::NotFound)?;
+        record.trial = true;
+        self.commit_or_restore(previous).map(|_| ())
+    }
+
     pub fn finish_playbook_evaluation(
         &mut self,
         _authority: &CoreWriteAuthority,

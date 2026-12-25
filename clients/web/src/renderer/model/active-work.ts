@@ -46,7 +46,7 @@ function runLine(run: AgentRunDto): ActiveLine {
   const does = waits ? `Waiting to ${step ? "run " + step : later}` : step || now;
   return {
     key: `${run.kind}:${run.id}`,
-    words: `${does}${about}`,
+    words: `${run.trial || run.first ? "Trial: " : ""}${does}${about}`,
     title: [title, cleanLine(run.agentName, 80), run.now ? nowWords(run.now) : ""].filter(Boolean).join(", "),
     href: pageOf(run),
     waits,

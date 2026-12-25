@@ -701,7 +701,7 @@ impl CoreRuntime {
             _ => None,
         };
         set("actionName", action.map(|name| json!(short(name))));
-        // Of these the answer counts, unlike of one a person tried.
+        // Of these the answer counts, unlike of one that is only shown.
         let is_first = match run {
             AgentRun::Check(run) => self.is_first_run(run),
             AgentRun::Action(run) => self.is_first_action(run),

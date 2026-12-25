@@ -67,6 +67,16 @@ fn commit(root: &Path, request: &mut RunContainerRequest) {
     std::fs::remove_dir_all(root.join("source/.git")).unwrap();
 }
 
+/// Without an answer no build is ever kept.
+#[test]
+#[ignore = "needs a Docker engine with the proxy image"]
+fn a_real_engine_says_how_much_disk_is_free() {
+    let folders = Folders::new();
+    let engine = RealEngine::new(&folders);
+    let free = engine.free_disk_in_engine_mb();
+    assert!(free.is_some_and(|free| free > 0), "{free:?}");
+}
+
 /// Builds a made-up program with `make`, keeps that, and begins runs from it.
 #[test]
 #[ignore = "needs a Docker engine with buildpack-deps:bookworm"]

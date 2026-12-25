@@ -321,7 +321,7 @@ pub struct PlaybookActionRun {
     /// with an earlier conversation started fresh.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
-    /// A person tried the action with this change. It is carried out like any
+    /// A person started the trial of the action with this change. It is carried out like any
     /// other, but follows no answer: the change never waits for it, and it
     /// never stands in for the action of an answer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

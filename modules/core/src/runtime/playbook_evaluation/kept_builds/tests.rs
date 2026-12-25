@@ -33,9 +33,9 @@ fn ready() -> Fixture {
     let (ends, free) = (code.clone(), free_gb.clone());
     let cli = FakeCli::new(move |call| {
         let last = call.last().unwrap();
-        if call.iter().any(|part| part == "df") {
+        if call.iter().any(|part| part.contains("statfs")) {
             let free = free.load(Ordering::Relaxed) * GB_IN_KB;
-            return exited(0, &format!("Filesystem\n/dev/x 1 1 {free} 1% /\n"));
+            return exited(0, &format!("{free}\n"));
         }
         if call.iter().any(|part| part.contains("MemTotal")) {
             return exited(0, "8\t8589934592\t/engine\tOrbStack\n");

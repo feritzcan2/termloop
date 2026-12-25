@@ -83,10 +83,10 @@ main > .workflow { flex: 1 1 0; }
 .step-learned > * + *, .step-learned details > * + * { margin-top: .5714rem; }
 .step-learned pre { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-caption); }
 .step-learned h5 { font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--muted-foreground); }
-.step-try { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2857rem .5714rem; align-items: center; }
-.step-try > label, .step-try > .field-hint, .step-try > .access-error { grid-column: 1 / -1; }
-.step-try > label { font-size: var(--text-label); font-weight: var(--weight-medium); }
-.step-try > select { min-width: 0; width: 100%; }
+.step-trial-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2857rem .5714rem; align-items: center; }
+.step-trial-form > label, .step-trial-form > .field-hint, .step-trial-form > .access-error { grid-column: 1 / -1; }
+.step-trial-form > label { font-size: var(--text-label); font-weight: var(--weight-medium); }
+.step-trial-form > select { min-width: 0; width: 100%; }
 .step-asks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: .5714rem; }
 .step-add > summary { list-style: none; cursor: pointer; }
 .step-add > summary::-webkit-details-marker { display: none; }

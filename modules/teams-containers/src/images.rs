@@ -28,6 +28,8 @@ pub(super) const LABEL_ENVIRONMENT: &str = "dev.termloop.environment";
 const IMAGE_PREFIX: &str = "termloop-env/";
 const PULL_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 const REMOVE_IMAGE_TIMEOUT: Duration = Duration::from_secs(60);
+/// The proxy image has Perl, but no `df`.
+const FREE_DISK: &str = include_str!("free_disk.pl");
 /// Of a build's own words, which it writes to its standard error.
 const BUILD_OUTPUT_MAX_BYTES: usize = 4 * 1_024 * 1_024;
 
@@ -275,7 +277,7 @@ impl ContainerRuntime {
 
     /// Asks from a container that can do nothing else. It takes an image that
     /// is there already.
-    fn free_disk_in_engine_mb(&self) -> Option<u64> {
+    pub(super) fn free_disk_in_engine_mb(&self) -> Option<u64> {
         let server_id = self.swept_server_id()?;
         let image = self.present_proxy_image().ok()??;
         let name = format!(
@@ -310,21 +312,21 @@ impl ContainerRuntime {
                 "64m",
                 "--read-only",
                 "--entrypoint",
-                "df",
+                "perl",
                 "--",
                 image,
-                "-Pk",
-                "/",
+                "-e",
+                FREE_DISK,
             ],
             INSPECT_TIMEOUT,
         );
         if !answer.as_ref().is_some_and(ContainerAnswer::success) {
+            self.warn_of("the free disk of the engine is not known", answer.as_ref());
             self.remove(&name);
             return None;
         }
         let text = String::from_utf8(answer?.stdout).ok()?;
-        let free_kb = text.lines().last()?.split_whitespace().nth(3)?;
-        Some(free_kb.parse::<u64>().ok()? >> 10)
+        Some(text.trim().parse::<u64>().ok()? >> 10)
     }
 
     /// What the image with this hash is called.

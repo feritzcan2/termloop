@@ -1,5 +1,6 @@
-//! The first run of a step's agent is its trial. It is an ordinary run that
-//! starts, acts, and counts like every other; this only watches it.
+//! The first run of a step's agent is its trial, and any other a person starts
+//! as one (`by_hand.rs`). The first run starts, acts, and counts like every
+//! other; this only watches it.
 //!
 //! What a trial is at follows from the records of the step's own runs, looked
 //! at on every pass of the server, so a restart loses nothing and repeats
@@ -19,10 +20,15 @@ use termloop_domain::{
 };
 use termloop_invocation::ToldStepWay;
 
+use crate::companion_integrations::tracker_runtime::step_trials::STEP_TRIAL_CHANGED;
 use crate::{CoreError, CoreRuntime, store_error};
 
+mod by_hand;
 pub(crate) mod helper;
 mod left_out;
+mod ways;
+
+pub(crate) use ways::{StepWayDraft, replace_ways};
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -100,19 +106,6 @@ fn answer_fingerprint(prompt: &str, step: &PlaybookMilestone) -> String {
     fingerprint(&json!([prompt, step.team_agent_id, step.evaluator_models]))
 }
 
-/// How one of a step's agents does it, as a person or their assistant wrote
-/// it.
-#[derive(Debug, Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct StepWayDraft {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    answer: Option<PlaybookStepAnswer>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    kind: Option<PlaybookStepActionKind>,
-    /// `null` removes it.
-    pub(crate) way: Option<PlaybookStepWay>,
-}
-
 fn action_named(
     answer: Option<PlaybookStepAnswer>,
     kind: Option<PlaybookStepActionKind>,
@@ -124,86 +117,6 @@ fn action_named(
             "an action is named by its answer and its kind".into(),
         )),
     }
-}
-
-/// Puts `ways` in the place of what the step's agents learnt. `prompt` is what
-/// the step asks from now on.
-pub(crate) fn replace_ways(
-    step: &mut PlaybookMilestone,
-    prompt: &str,
-    ways: &[StepWayDraft],
-    now: u64,
-) -> Result<(), CoreError> {
-    let refused = |problem: &str| {
-        CoreError::InvalidParams(format!("ways of step \"{}\": {problem}", step.title))
-    };
-    let mut trials = step.trials.clone();
-    for draft in ways {
-        let action = action_named(draft.answer, draft.kind)?;
-        let asked_for = match action {
-            None if step.deterministic_check.is_none() => Some(answer_fingerprint(prompt, step)),
-            None => None,
-            Some(wanted) => action_of(step, wanted)
-                .filter(|action| action.pull_request().is_some())
-                .map(action_fingerprint),
-        }
-        .ok_or_else(|| refused("only an agent that answers or opens a pull request has one"))?;
-        let way = draft.way.clone().filter(|way| !way.is_empty());
-        if let Some(way) = &way {
-            if let Some(problem) = way.problem() {
-                return Err(refused(&problem));
-            }
-            if way
-                .texts()
-                .any(|text| termloop_domain::may_not_be_public(text))
-            {
-                return Err(refused("leave passwords, tokens, and e-mail addresses out"));
-            }
-        }
-        // Only a trial finds out what may be left out: here it stays or goes.
-        let known = trials
-            .iter()
-            .find(|trial| trial.action == action)
-            .and_then(|trial| trial.way.as_ref());
-        let is_known = |left_out| known.is_some_and(|known| known.left_out.contains(left_out));
-        let way = way.map(|way| PlaybookStepWay {
-            seen_at_commit: known.and_then(|known| known.seen_at_commit.clone()),
-            seen_at_epoch_ms: known.and_then(|known| known.seen_at_epoch_ms),
-            seen_in: known.and_then(|known| known.seen_in.clone()),
-            ..way
-        });
-        if way
-            .iter()
-            .flat_map(|way| &way.left_out)
-            .any(|left_out| !is_known(left_out))
-        {
-            return Err(refused(
-                "leftOut may only lose entries. A trial adds them once it saw them fail without a change",
-            ));
-        }
-        let silent = way
-            .as_ref()
-            .zip(known)
-            .and_then(|(way, known)| way.leaves_out_in_silence(known));
-        if let Some(problem) = silent {
-            return Err(refused(&problem));
-        }
-        match trials.iter_mut().find(|trial| trial.action == action) {
-            Some(known) if known.asked_for == asked_for => known.way = way,
-            Some(known) => {
-                *known = PlaybookStepTrial {
-                    way,
-                    ..PlaybookStepTrial::open(action, asked_for, now)
-                }
-            }
-            None => trials.push(PlaybookStepTrial {
-                way,
-                ..PlaybookStepTrial::open(action, asked_for, now)
-            }),
-        }
-    }
-    step.trials = trials;
-    Ok(())
 }
 
 fn has_begun(run: &PlaybookActionRun) -> bool {
@@ -310,7 +223,7 @@ impl CoreRuntime {
         }
     }
 
-    /// The step's own checks, those an admin tried by hand left out.
+    /// The step's own checks, those that were only shown left out.
     fn checks_of<'a>(
         &'a self,
         project_id: &'a str,
@@ -385,30 +298,41 @@ impl CoreRuntime {
             trial.since_epoch_ms = now;
             trial
         };
+        let called_off = |trial: PlaybookStepTrial, said: Option<&str>| {
+            if trial.by_hand {
+                self.after_a_run_called_off(project_id, step, trial, said, now)
+            } else {
+                again(trial)
+            }
+        };
         if trial.repeats {
             return self.with_its_repeat(project_id, step, trial, now);
         }
         let Some(run_id) = trial.runs.last() else {
             return again(trial);
         };
-        let (end, seconds, ran) = match trial.action {
+        let mut only_shown = trial.only_shown;
+        let (end, seconds, ran, said) = match trial.action {
             None => {
-                let Some(run) = self
-                    .checks_of(project_id, step)
-                    .find(|run| run.id == *run_id)
-                else {
-                    return again(trial);
+                let mut runs = self.store.playbook_evaluations().iter();
+                let Some(run) = runs.find(|run| run.id == *run_id) else {
+                    return if trial.by_hand {
+                        self.before_its_record(project_id, step, trial, now)
+                    } else {
+                        again(trial)
+                    };
                 };
+                only_shown |= run.trial;
                 let Some(end) = self.check_end(run) else {
                     return trial;
                 };
                 let ran = run.commands.is_some_and(|commands| commands.ran > 0);
                 let seconds = seconds(run.started_at_epoch_ms, run.finished_at_epoch_ms);
-                (end, seconds, ran)
+                (end, seconds, ran, Some(run.evidence.as_str()))
             }
             Some(_) => {
                 let Some(run) = self.action_run(run_id) else {
-                    return again(trial);
+                    return called_off(trial, None);
                 };
                 let Some(end) = self.action_end(run) else {
                     return trial;
@@ -424,30 +348,32 @@ impl CoreRuntime {
                     .and_then(|work| work.started_at_epoch_ms)
                     .or(run.last_attempt_at_epoch_ms)
                     .unwrap_or(run.created_at_epoch_ms);
-                (end, seconds(started, run.finished_at_epoch_ms), ran)
+                let seconds = seconds(started, run.finished_at_epoch_ms);
+                (end, seconds, ran, run.message.as_deref())
             }
         };
-        let mut trial = trial;
+        let mut trial = PlaybookStepTrial {
+            only_shown,
+            ..trial
+        };
         let technical = matches!(end, End::Technical(_));
         let gets_help =
             (technical || ran) && self.step_can_be_helped(project_id, step, trial.action);
         match end {
-            End::Unused => return again(trial),
+            End::Unused => return called_off(trial, said),
             End::Good => {
                 trial.usage.seconds = seconds;
                 trial.missing = None;
-                trial.state = State::Done;
             }
             End::Technical(said) => {
-                trial.state = State::Failed;
                 // What the helper said is missing is plainer than that.
                 trial.missing = trial.missing.or(Some(said));
             }
             End::Final(said) => {
-                trial.state = State::Failed;
                 trial.missing = Some(said);
                 trial.technical = false;
                 trial.since_epoch_ms = now;
+                trial.settle(State::Failed);
                 return trial;
             }
         }
@@ -457,6 +383,12 @@ impl CoreRuntime {
         if gets_help && (!technical || trial.may_repeat()) {
             trial.state = State::Helping;
             trial.begun = 0;
+        } else {
+            trial.settle(if technical {
+                State::Failed
+            } else {
+                State::Done
+            });
         }
         trial
     }
@@ -479,6 +411,8 @@ impl CoreRuntime {
         if let Some(run) = next {
             trial.runs.push(run.id.clone());
             trial.repeats = false;
+        } else if trial.by_hand {
+            return self.without_its_repeat(step, &trial, now).unwrap_or(trial);
         } else if self
             .askable_step_assignment(&step.routine_id, &task_id)
             .is_none()
@@ -584,7 +518,9 @@ impl CoreRuntime {
             .playbook_step_progress()
             .iter()
             .find(|answer| {
-                answer.task_id == run.task_id
+                // What is only shown left no answer.
+                !run.trial
+                    && answer.task_id == run.task_id
                     && answer.milestone_id == run.milestone_id
                     && answer.decided_at_epoch_ms >= run.started_at_epoch_ms
                     // Else it is of another check of the same step.
@@ -596,6 +532,9 @@ impl CoreRuntime {
             Outcome::Interrupted => End::Unused,
             _ if error.is_some_and(|error| error.needs.is_some()) => {
                 End::Final(sentence(&run.evidence, SAID))
+            }
+            Outcome::Failed if run.evidence == STEP_TRIAL_CHANGED => {
+                End::Final(run.evidence.clone())
             }
             Outcome::Failed => End::Technical(sentence(&run.evidence, SAID)),
             _ if error.is_some() => End::Technical(sentence(&run.evidence, SAID)),
@@ -701,9 +640,11 @@ impl CoreRuntime {
             return false;
         };
         if trial.action.is_some() {
-            return self
-                .action_run(run_id)
-                .is_some_and(|run| self.is_repeatable(run) && run.run_again().is_some());
+            // One a person started acts once.
+            return !trial.by_hand
+                && self
+                    .action_run(run_id)
+                    .is_some_and(|run| self.is_repeatable(run) && run.run_again().is_some());
         }
         let acts_outside = self
             .team_agent(step.team_agent_id.as_deref())
@@ -712,9 +653,13 @@ impl CoreRuntime {
             });
         !acts_outside
             && trial.task_id.as_deref().is_some_and(|task_id| {
-                self.askable_step_assignment(&step.routine_id, task_id)
-                    .is_some()
-                    && self.change_is_on(task_id)
+                self.change_is_on(task_id)
+                    && if trial.only_shown {
+                        self.task_is_open(task_id)
+                    } else {
+                        self.askable_step_assignment(&step.routine_id, task_id)
+                            .is_some()
+                    }
             })
     }
 
@@ -727,7 +672,7 @@ impl CoreRuntime {
             .flat_map(|playbook| &playbook.milestones)
             .filter_map(|step| {
                 let trial = step.trials.iter().find(|trial| trial.action.is_none())?;
-                (trial.state == State::Helping && trial.technical)
+                (trial.state == State::Helping && trial.technical && !trial.only_shown)
                     .then(|| Some((step.routine_id.clone(), trial.task_id.clone()?)))?
             })
             .collect::<Vec<_>>();
@@ -828,7 +773,7 @@ impl CoreRuntime {
     }
 
     /// `playbook.stepTrialSet`: the small x turns a trial off that did not
-    /// begin, "Try again" forgets what was learnt and lets the next run be one.
+    /// begin; on, the next run by itself is one. What was learnt stays.
     pub(crate) fn set_step_trial(&mut self, params: Value) -> Result<Value, CoreError> {
         let params: SetTrial = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("trial of a step".into()))?;
@@ -843,35 +788,13 @@ impl CoreRuntime {
         let step = self
             .step_of(&project_id, &params.milestone_id)
             .ok_or(CoreError::NotFound)?;
-        let (_, asked_for) = self
-            .trials_wanted(step)
-            .into_iter()
-            .find(|(wanted, _)| *wanted == action)
-            .ok_or_else(|| {
-                CoreError::InvalidParams("no agent does this, so it has no trial".into())
-            })?;
-        let mut trials = step.trials.clone();
-        let at = trials.iter().position(|trial| trial.action == action);
-        if at.is_some_and(|at| matches!(trials[at].state, State::Running | State::Helping)) {
-            return Err(CoreError::InvalidParams(
-                "this step is being tried right now".into(),
-            ));
-        }
+        Self::require_no_trial_at_work(step, action)?;
         let now = termloop_platform::current_epoch_ms();
-        let mut trial = PlaybookStepTrial::open(action, asked_for, now);
+        let mut trial = self.opened_trial(step, action, now)?;
         if !params.on {
             trial.state = State::Off;
-            // What an earlier one taught stays true.
-            trial.way = at.and_then(|at| trials[at].way.clone());
         }
-        match at {
-            Some(at) => trials[at] = trial,
-            None => trials.push(trial),
-        }
-        let step_id = params.milestone_id;
-        self.store
-            .keep_step_trials(&self.write_authority, &project_id, vec![(step_id, trials)])
-            .map_err(store_error)?;
+        self.put_step_trial(&project_id, &params.milestone_id, trial)?;
         Ok(json!({ "stateRevision": self.store.revision() }))
     }
 
