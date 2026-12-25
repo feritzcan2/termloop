@@ -3069,7 +3069,13 @@
           "items": { "type": "string", "minLength": 1, "maxLength": 1000 }
         },
         "checkCommand": {
-          "description": "The project's own build or tests, exit code 0 when they pass.",
+          "description": "The project's own build, or a quick part of its tests when nothing is built. Exit code 0 when it works.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "testCommand": {
+          "description": "A part of the tests that takes at most a few minutes, when checkCommand builds. Exit code 0 when they pass.",
           "type": "string",
           "minLength": 1,
           "maxLength": 1000

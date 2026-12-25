@@ -259,6 +259,10 @@ impl Workbench {
             fetch_commands: texts("fetchCommands"),
             setup_commands: texts("setupCommands"),
             check_command: text(&value["checkCommand"]),
+            test_command: value
+                .get("testCommand")
+                .map(text)
+                .filter(|command| !command.is_empty()),
         };
         match setup.problem().or_else(|| unusable(&setup)) {
             Some(problem) => Err(problem),
@@ -269,30 +273,18 @@ impl Workbench {
 
 /// Beyond its form: what would prove nothing, or must not be kept.
 fn unusable(setup: &AgentEnvironmentSetup) -> Option<String> {
-    let check = &setup.check_command;
-    if check
-        .replace("&&", "")
-        .replace("2>&1", "")
-        .contains(['|', ';', '&'])
-    {
-        return Some(
-            "checkCommand: join steps with && only; |, ;, ||, and & hide a failure".into(),
-        );
+    let checks = [
+        ("checkCommand", Some(&setup.check_command)),
+        ("testCommand", setup.test_command.as_ref()),
+    ];
+    for (name, check) in checks {
+        if let Some(problem) = check.and_then(|check| proves_nothing(check)) {
+            return Some(format!("{name}: {problem}"));
+        }
     }
-    let is_empty = only_runs_these(check, PROVES_NOTHING)
-        || check.split("&&").all(|part| {
-            only_runs_these(part, PROVES_NOTHING)
-                || part
-                    .split_whitespace()
-                    .any(|word| ["--version", "--help", "-version"].contains(&word))
-        });
-    if is_empty {
-        return Some(
-            "checkCommand: it has to build or test the project, not only print or read".into(),
-        );
-    }
-    let all = [&setup.script, check]
+    let all = [&setup.script, &setup.check_command]
         .into_iter()
+        .chain(&setup.test_command)
         .chain(&setup.fetch_commands)
         .chain(&setup.setup_commands)
         .chain(setup.environment.iter().map(|variable| &variable.value));
@@ -305,6 +297,24 @@ fn unusable(setup: &AgentEnvironmentSetup) -> Option<String> {
         }
     }
     None
+}
+
+fn proves_nothing(check: &str) -> Option<&'static str> {
+    if check
+        .replace("&&", "")
+        .replace("2>&1", "")
+        .contains(['|', ';', '&'])
+    {
+        return Some("join steps with && only; |, ;, ||, and & hide a failure");
+    }
+    let is_empty = only_runs_these(check, PROVES_NOTHING)
+        || check.split("&&").all(|part| {
+            only_runs_these(part, PROVES_NOTHING)
+                || part
+                    .split_whitespace()
+                    .any(|word| ["--version", "--help", "-version"].contains(&word))
+        });
+    is_empty.then_some("it has to build or test the project, not only print or read")
 }
 
 /// The image and the environment of a submission, on top of the usual tools.

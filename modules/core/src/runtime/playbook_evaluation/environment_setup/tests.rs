@@ -464,6 +464,10 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 ..Default::default()
             })
         };
+        // Stopped at its time limit.
+        if all.contains("runs forever") {
+            return Some(ContainerAnswer::default());
+        }
         if engine.fails.split('|').any(|part| all.contains(part)) {
             return Some(ContainerAnswer {
                 code: Some(7),

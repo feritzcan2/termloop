@@ -48,6 +48,9 @@ pub struct AgentEnvironmentSetup {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setup_commands: Vec<String>,
     pub check_command: String,
+    /// A quick part of the tests, when `check_command` only builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -127,6 +130,12 @@ impl AgentEnvironmentSetup {
                 crate::run_environment::commands_problem(
                     "checkCommand",
                     std::slice::from_ref(&self.check_command),
+                )
+            })
+            .or_else(|| {
+                crate::run_environment::commands_problem(
+                    "testCommand",
+                    self.test_command.as_slice(),
                 )
             })
     }
@@ -225,6 +234,7 @@ mod tests {
             fetch_commands: vec!["bundle install".into()],
             setup_commands: vec![],
             check_command: "bundle exec rake".into(),
+            test_command: None,
         };
         assert_eq!(good.problem(), None);
         let changed = |change: &dyn Fn(&mut AgentEnvironmentSetup)| {
@@ -255,6 +265,9 @@ mod tests {
         }
         assert!(changed(&|setup| setup.script = "x".repeat(20_000)).starts_with("script: "));
         assert!(changed(&|setup| setup.check_command.clear()).starts_with("checkCommand: "));
+        assert!(
+            changed(&|setup| setup.test_command = Some(" ".into())).starts_with("testCommand: ")
+        );
         assert!(
             changed(&|setup| setup.fetch_commands = vec!["a\nb".into()])
                 .starts_with("fetchCommands: ")

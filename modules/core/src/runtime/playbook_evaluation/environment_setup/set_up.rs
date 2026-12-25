@@ -109,6 +109,7 @@ struct Trying<'a> {
     environment: &'a ProjectRunEnvironment,
     probes: &'a [Probe],
     build: Option<&'a str>,
+    test: Option<&'a str>,
 }
 
 /// How it ended.
@@ -224,6 +225,7 @@ impl EnvironmentSetupPlan {
                 environment: &proposal.environment,
                 probes: &proposal.recipe.probes,
                 build: proposal.recipe.build.as_deref(),
+                test: None,
             };
             return self.make(&containers, &workspace, &trying, reached, leftover);
         }
@@ -384,6 +386,7 @@ impl EnvironmentSetupPlan {
             environment: &environment,
             probes: &usual.recipe.probes,
             build: Some(&setup.check_command),
+            test: setup.test_command.as_deref(),
         };
         let made = self.make(containers, workspace, &trying, reached, leftover);
         if made.is_err() && environment.has_cache() && leftover.is_none() {
@@ -531,7 +534,7 @@ impl EnvironmentSetupPlan {
             Some(_) => RunCacheMount::ReadOnly(self.volume.clone()),
             None => RunCacheMount::None,
         };
-        let trial = containers.try_out(&request, trying.probes, trying.build);
+        let trial = containers.try_out(&request, trying.probes, trying.build, trying.test);
         *leftover = trial.leftover;
         let tried = trial.result.map_err(|failure| match failure {
             TrialFailure::Container(failure) => container_failed(failure).into(),
@@ -607,7 +610,9 @@ impl Ended {
                     Failure::ImageFailed => "script failed in a clean container.",
                     Failure::CacheFailed => "A command of fetchCommands failed.",
                     Failure::InstallFailed => "A command of setupCommands failed.",
-                    Failure::BuildFailed => "checkCommand did not end with 0.",
+                    Failure::BuildFailed => {
+                        "checkCommand or testCommand did not end with 0; output starts with the one."
+                    }
                     Failure::DiskLimit => "It needs more disk space than a run may use.",
                     _ => "The image lost its usual tools: git does not answer.",
                 },
