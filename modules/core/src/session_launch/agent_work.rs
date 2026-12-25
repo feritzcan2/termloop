@@ -64,6 +64,10 @@ impl CoreRuntime {
                     finds_cause: origin.finds_cause,
                 }),
             approved: work.request.clone(),
+            way: work
+                .origin
+                .as_ref()
+                .and_then(|origin| self.way_of_work(&work.project_id, origin)),
         });
         Ok(Some(plan))
     }

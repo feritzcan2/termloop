@@ -162,7 +162,16 @@ fn begin_anew(automation: &mut EnvironmentAutomation, survey: &Survey, missing: 
     automation.settled = false;
     automation.begun = 0;
     automation.attempts.clear();
-    automation.next = Some(if is_same && automation.agent_setup.is_some() {
+    if let Some(wanted) = &automation.wanted {
+        automation.attempts.push(EnvironmentAttempt {
+            detail: Some(wanted.clone()),
+            ..attempt(Source::Recipe, Failure::NotRecognised)
+        });
+    }
+    automation.next = Some(if automation.wanted.is_some() {
+        // What a recipe makes is what lacked it.
+        Source::Agent
+    } else if is_same && automation.agent_setup.is_some() {
         // The recipe did not do for the same repository.
         Source::Agent
     } else if survey.has_nothing_to_build {
@@ -621,10 +630,41 @@ impl CoreRuntime {
         automation.next = None;
         automation.begun = 0;
         automation.agent_setup = None;
+        automation.wanted = None;
         automation.taken_over |= !is_managed;
         self.keep_automation(automation)?;
         self.look_later(&project_id, 0, None);
         Ok(json!({ "accepted": true }))
+    }
+
+    /// Has the environment set up anew by an agent that is told what a run of a
+    /// step missed. `false` where a person decided about the environment.
+    pub(crate) fn set_up_environment_with(&mut self, project_id: &str, wanted: &str) -> bool {
+        let wanted = termloop_domain::one_line(
+            &format!("A step of the workflow also needs: {wanted}"),
+            DETAIL_MAX_BYTES,
+        );
+        let is_on = self.playbook_evaluation.workspaces.automatic.is_on;
+        if !is_on || self.environment_setup_agent().is_none() {
+            return false;
+        }
+        let accepted = self
+            .retry_environment(&json!({ "projectId": project_id }))
+            .is_ok_and(|answer| answer["accepted"] == true);
+        let mut automation = self.automation_of(project_id);
+        automation.wanted = Some(wanted);
+        accepted && self.keep_automation(automation).is_ok()
+    }
+
+    /// Whether another environment is on its way.
+    pub(crate) fn environment_is_being_made(&self, project_id: &str) -> bool {
+        let automation = self.automation_of(project_id);
+        let looks = self.playbook_evaluation.workspaces.automatic.is_on
+            && self.prepares_environment_of(project_id);
+        self.sets_up_environment(project_id)
+            || (looks
+                && !automation.settled
+                && (automation.next.is_some() || automation.fingerprint.is_none()))
     }
 
     /// How far the server is with this Project, for people. `None` where it

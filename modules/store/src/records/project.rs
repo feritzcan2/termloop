@@ -200,6 +200,9 @@ impl Store {
             .environment_setups
             .retain(|setup| setup.project_id != project_id);
         self.state
+            .step_helps
+            .retain(|help| help.project_id != project_id);
+        self.state
             .environment_automations
             .retain(|automation| automation.project_id != project_id);
         self.state

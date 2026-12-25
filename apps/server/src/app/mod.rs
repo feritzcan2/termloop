@@ -270,6 +270,9 @@ fn generated_mcp_tool_catalog()
             if termloop_contract::current::MCP_ENVIRONMENT_SETUP_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::EnvironmentSetup);
             }
+            if termloop_contract::current::MCP_STEP_HELPER_TOOLS.contains(&tool_name) {
+                roles.push(termloop_core::McpToolRole::StepHelper);
+            }
             if termloop_contract::current::MCP_HELPER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::Helper);
             }

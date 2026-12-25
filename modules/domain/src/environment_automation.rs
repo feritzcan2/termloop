@@ -192,6 +192,10 @@ pub struct EnvironmentAutomation {
     /// before another one is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_setup: Option<AgentEnvironmentSetup>,
+    /// What a run of a step missed, in words of an agent: from then on an
+    /// agent sets the environment up, and is told it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wanted: Option<String>,
     /// Whether its jobs get a Docker of their own.
     #[serde(default, skip_serializing_if = "crate::AgentDocker::is_default")]
     pub docker: crate::AgentDocker,
@@ -239,6 +243,10 @@ impl EnvironmentAutomation {
                 .agent_setup
                 .as_ref()
                 .is_none_or(|setup| setup.problem().is_none())
+            && self
+                .wanted
+                .as_deref()
+                .is_none_or(|wanted| valid_environment_text(wanted, ENVIRONMENT_REASON_MAX_BYTES))
             && self.docker.is_valid()
     }
 }

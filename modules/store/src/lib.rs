@@ -165,6 +165,10 @@ struct CurrentState {
     /// Omitted while no Project had one, so earlier state stays as it was.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     environment_setups: Vec<termloop_domain::EnvironmentSetup>,
+    /// The newest run of each Project's step helper. Omitted when there was
+    /// none, so state without any serializes exactly as before.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    step_helps: Vec<termloop_domain::StepHelpRecord>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     environment_automations: Vec<termloop_domain::EnvironmentAutomation>,
     /// The dependency caches of Projects that warmed one. Omitted when there
@@ -335,6 +339,7 @@ impl Default for CurrentState {
             runs_know_the_internet: false,
             shared_run_limits: None,
             environment_setups: vec![],
+            step_helps: vec![],
             environment_automations: vec![],
             project_run_caches: vec![],
             playbook_fixer_runs: vec![],

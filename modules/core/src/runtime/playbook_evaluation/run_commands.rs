@@ -140,6 +140,9 @@ impl CoreRuntime {
         if let Ok(run) = self.authenticated_work_run(token) {
             return Ok(run.container.clone());
         }
+        if let Some(container) = self.step_helper_container(token) {
+            return Ok(container);
+        }
         let evaluation = self
             .authenticated_playbook_evaluation(token)
             .map_err(|_| refused())?;
@@ -175,7 +178,7 @@ impl CoreRuntime {
             }
             return;
         }
-        if self.end_work_over_disk_limit(token) {
+        if self.end_work_over_disk_limit(token) || self.end_step_help_over_disk_limit(token) {
             return;
         }
         let Ok(evaluation) = self.authenticated_playbook_evaluation(token) else {

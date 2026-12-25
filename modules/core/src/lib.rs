@@ -111,6 +111,9 @@ pub use runtime::request::{
     RequestPostRetry, RequestPreparation, RequestRefusal,
 };
 pub use runtime::server_activity::ServerActivity;
+pub use runtime::step_trials::helper::{
+    PreparedStepHelp, StepHelpPreparation, StepWayCall, StepWayOutcome, StepWayProof,
+};
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use runtime::work_folders::ProjectWorkFolders;
 pub use runtime::workflow_assistant::WorkflowAssistantEffects;
@@ -290,6 +293,7 @@ pub struct CoreRuntime {
     pub(crate) playbook_evaluation: runtime::playbook_evaluation::PlaybookEvaluationRuntime,
     pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
     pub(crate) agent_work: runtime::agent_work::AgentWorkRuntime,
+    pub(crate) step_helpers: runtime::step_trials::helper::StepHelpers,
     pub(crate) requests: runtime::request::RequestRuntime,
     pub(crate) workflow_assistant: runtime::workflow_assistant::WorkflowAssistantRuntime,
     pub(crate) outside_services: outside_services::OutsideServices,
@@ -860,6 +864,7 @@ impl CoreRuntime {
             playbook_evaluation: Default::default(),
             playbook_fixer: Default::default(),
             agent_work: Default::default(),
+            step_helpers: Default::default(),
             requests: Default::default(),
             workflow_assistant: Default::default(),
             outside_services: Default::default(),

@@ -36,6 +36,7 @@ mod session;
 mod session_admission;
 pub(crate) mod shared_run_limits;
 pub(crate) mod slack_link;
+pub(crate) mod step_trial;
 mod steward;
 mod task;
 pub(crate) mod task_branch;

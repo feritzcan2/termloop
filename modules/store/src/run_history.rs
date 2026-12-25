@@ -173,6 +173,7 @@ impl ProjectRunHistory {
             AgentRunKind::Request,
             AgentRunKind::ContainerHelp,
             AgentRunKind::Setup,
+            AgentRunKind::StepHelp,
         ] {
             let mut kept = self
                 .runs
@@ -375,7 +376,13 @@ impl CurrentState {
             .iter()
             .filter(|setup| setup.project_id == project_id)
             .filter_map(|setup| Some(setup.agent_run.as_ref()?.id.as_str()));
+        let helps = self
+            .step_helps
+            .iter()
+            .filter(|run| run.project_id == project_id)
+            .map(|run| run.id.as_str());
         checks
+            .chain(helps)
             .chain(fixes)
             .chain(actions)
             .chain(work)

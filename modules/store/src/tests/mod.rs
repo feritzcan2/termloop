@@ -181,6 +181,7 @@ mod schema_version;
 mod session;
 mod session_admission;
 mod slack_link;
+mod step_trial;
 mod task_branch;
 mod task_source;
 mod team_agent;

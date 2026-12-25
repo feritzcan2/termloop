@@ -81,6 +81,11 @@ fn a_setup_is_recorded_with_what_it_made_or_not_at_all() {
     assert!(
         !std::fs::read_to_string(&path)
             .unwrap()
+            .contains("step_helps")
+    );
+    assert!(
+        !std::fs::read_to_string(&path)
+            .unwrap()
             .contains("environment_setups")
     );
     for (record, made) in [

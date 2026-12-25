@@ -102,6 +102,7 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             on_no: Default::default(),
             on_yes_actions: Vec::new(),
             on_no_actions: Vec::new(),
+            trials: Vec::new(),
         }],
         updated_at_epoch_ms: 1,
         watches: Vec::new(),

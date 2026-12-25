@@ -256,7 +256,8 @@ impl CoreRuntime {
         Ok(json!({"status": "completed", "stewardReviewRequired": false}))
     }
 
-    /// The newest trials of every step, the newest first.
+    /// The newest trials of every step, the newest first: those an admin asked
+    /// for, and the step's own first run.
     pub(crate) fn project_step_trials(&self, project_id: &str, view: &mut Value) {
         let Some(playbook) = self.store.playbook_for_project(project_id) else {
             return;
@@ -265,8 +266,12 @@ impl CoreRuntime {
             .store
             .playbook_evaluations()
             .iter()
-            .filter(|record| record.trial && record.project_id == project_id)
-            .map(|record| {
+            .filter(|record| record.project_id == project_id)
+            .filter_map(|record| {
+                let is_first = self.is_first_run(record);
+                (record.trial || is_first).then_some((record, is_first))
+            })
+            .map(|(record, is_first)| {
                 let mut row = json!({
                     "id": record.id,
                     "milestoneId": record.milestone_id,
@@ -279,6 +284,9 @@ impl CoreRuntime {
                 if let Some(at) = record.finished_at_epoch_ms {
                     row["finishedAtEpochMs"] = json!(at);
                     row["evidence"] = json!(record.evidence);
+                }
+                if is_first {
+                    row["first"] = json!(true);
                 }
                 (record.started_at_epoch_ms, row)
             })

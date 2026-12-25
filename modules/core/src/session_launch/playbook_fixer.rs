@@ -100,6 +100,7 @@ impl AgentLaunchPlan {
                     | AgentMcpRole::OutsideAction { .. }
                     | AgentMcpRole::ContainerAssistant { .. }
                     | AgentMcpRole::EnvironmentSetup { .. }
+                    | AgentMcpRole::StepHelper { .. }
             )
             || self.runs_headless_playbook_evaluator()
     }

@@ -23,6 +23,7 @@ use crate::companion_integrations::playbook::{
 };
 use crate::companion_integrations::playbook_jobs::{Job, JobKind};
 use crate::configuration_version::naming_actions;
+use crate::runtime::step_trials::StepWayDraft;
 use crate::{CoreError, CoreRuntime, store_error};
 
 mod actions;
@@ -104,6 +105,7 @@ struct StepDraft {
     on_no_actions: Option<Vec<ActionDraft>>,
     retry_delay_seconds: Option<u64>,
     keep_watching: Option<bool>,
+    ways: Option<Vec<StepWayDraft>>,
 }
 
 #[derive(Deserialize)]
@@ -821,6 +823,7 @@ fn step_drafts(steps: Value) -> Value {
     for step in steps.as_array_mut().into_iter().flatten() {
         if let Some(step) = step.as_object_mut() {
             step.remove("routineId");
+            step.remove("trials");
         }
     }
     steps
@@ -915,6 +918,7 @@ fn new_step(id: String) -> PlaybookMilestoneDraft {
         on_no: Default::default(),
         on_yes_actions: Some(Vec::new()),
         on_no_actions: Some(Vec::new()),
+        ways: None,
     }
 }
 
@@ -1069,6 +1073,14 @@ fn completed_step(
                     .map_err(|problem| format!("{field} of step \"{}\": {problem}", step.title))?,
             );
         }
+    }
+    if let Some(ways) = draft.ways {
+        for way in ways.iter().filter_map(|draft| draft.way.as_ref()) {
+            if let Some(problem) = way.problem() {
+                return Err(format!("ways of step \"{}\": {problem}", step.title));
+            }
+        }
+        step.ways = Some(ways);
     }
     Ok(step)
 }

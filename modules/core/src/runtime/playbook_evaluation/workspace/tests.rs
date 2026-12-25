@@ -92,6 +92,19 @@ pub(crate) fn install_fake_for(runtime: &mut CoreRuntime, project_id: &str) -> A
     fake
 }
 
+pub(crate) fn leased_container(
+    runtime: &CoreRuntime,
+    run_id: &str,
+) -> Arc<termloop_teams_containers::RunContainer> {
+    let leases = &runtime.playbook_evaluation.workspaces.leases;
+    leases[run_id].container.clone().unwrap()
+}
+
+/// As after a restart of the server.
+pub(crate) fn forget_leases(runtime: &mut CoreRuntime) {
+    runtime.playbook_evaluation.workspaces.leases.clear();
+}
+
 /// Ends the workspaces of earlier checks, whose agents never ran here.
 pub(crate) fn free_workspaces(runtime: &mut CoreRuntime) {
     for lease in runtime.playbook_evaluation.workspaces.leases.values_mut() {

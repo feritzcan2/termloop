@@ -1875,6 +1875,7 @@ pub(crate) mod tests {
             on_no: Default::default(),
             on_yes_actions: Vec::new(),
             on_no_actions: Vec::new(),
+            trials: Vec::new(),
         }
     }
 

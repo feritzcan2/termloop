@@ -86,6 +86,40 @@ impl CoreRuntime {
         )
     }
 
+    /// The same for the helper that finds out how a step is best done. It
+    /// never gets the change: only what the Project's branch already holds.
+    pub(crate) fn lease_step_help_workspace(
+        &mut self,
+        run_id: &str,
+        project_id: &str,
+        step_title: &str,
+        environment: ProjectRunEnvironment,
+    ) -> Result<EvaluationWorkspacePlan, &'static str> {
+        let branch = self
+            .tracked_branches(project_id)
+            .into_iter()
+            .next()
+            .ok_or(FIXER_WORKSPACE_FAILED)?;
+        self.lease_change_workspace(
+            run_id,
+            project_id,
+            None,
+            EvaluationCommit::Landed {
+                branch,
+                commit: None,
+                change: None,
+            },
+            environment,
+            LeaseUse::by_run(
+                project_id,
+                AgentRunKind::StepHelp,
+                run_id,
+                Some(title(step_title)),
+                Some(step_title.to_owned()),
+            ),
+        )
+    }
+
     /// A checkout at `head` without a container, for an agent action that works
     /// with the repository and runs no commands. It takes the place of an
     /// evaluation, not of a container.

@@ -59,6 +59,7 @@ mod pull_request;
 mod repository_rules;
 mod review_feedback;
 mod run_environment;
+mod step_helper;
 mod team_agent;
 pub use agent_fork::{
     agent_fork_active_source_template, agent_fork_notice_template,
@@ -85,6 +86,10 @@ pub use review_feedback::{
 pub use run_environment::{
     OwnDockerContext, PlaybookEvaluatorRunCache, PlaybookEvaluatorRunEnvironment,
     PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome, UnbuiltReason,
+};
+pub use step_helper::{
+    STEP_HELPER_MCP_TOOLS, StepHelperCommand, StepHelperContext, StepHelperRun, StepHelperStep,
+    ToldStepWay, step_helper_headless,
 };
 pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 
@@ -389,6 +394,8 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         workflow_assistant::WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
         container_assistant::CONTAINER_ASSISTANT_TEMPLATE,
         environment_setup_agent::ENVIRONMENT_SETUP_TEMPLATE,
+        step_helper::STEP_HELPER_TEMPLATE,
+        step_helper::STEP_WAY_TEMPLATE,
         container_assistant::CONTAINER_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
         workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
         workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,

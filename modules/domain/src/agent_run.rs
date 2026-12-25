@@ -8,6 +8,7 @@ use crate::{
     AgentWorkRecord, AgentWorkState, ContainerHelpRecord, EnvironmentSetup, EnvironmentSetupState,
     PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX, PlaybookActionRun, PlaybookEvaluationOutcome,
     PlaybookEvaluationRecord, PlaybookFixerOutcome, PlaybookFixerRunRecord, RequestTurnRecord,
+    StepHelpRecord, StepHelpState,
 };
 
 /// Runs of one kind a server keeps per Project, the newest.
@@ -36,6 +37,8 @@ pub enum AgentRunKind {
     ContainerHelp,
     /// It worked out how a Project is built.
     Setup,
+    /// It found out how a step is best done.
+    StepHelp,
 }
 
 /// A run in the record that keeps it.
@@ -49,6 +52,7 @@ pub enum AgentRun<'a> {
     ContainerHelp(&'a ContainerHelpRecord),
     /// A setup with an agent's run.
     Setup(&'a EnvironmentSetup),
+    StepHelp(&'a StepHelpRecord),
 }
 
 impl<'a> AgentRun<'a> {
@@ -61,6 +65,7 @@ impl<'a> AgentRun<'a> {
             Self::Request(_) => AgentRunKind::Request,
             Self::ContainerHelp(_) => AgentRunKind::ContainerHelp,
             Self::Setup(_) => AgentRunKind::Setup,
+            Self::StepHelp(_) => AgentRunKind::StepHelp,
         }
     }
 
@@ -73,6 +78,7 @@ impl<'a> AgentRun<'a> {
             Self::Request(run) => &run.id,
             Self::ContainerHelp(run) => &run.id,
             Self::Setup(run) => run.agent_run.as_ref().map_or("", |run| &run.id),
+            Self::StepHelp(run) => &run.id,
         }
     }
 
@@ -85,6 +91,7 @@ impl<'a> AgentRun<'a> {
             Self::Request(run) => &run.project_id,
             Self::ContainerHelp(run) => &run.project_id,
             Self::Setup(run) => &run.project_id,
+            Self::StepHelp(run) => &run.project_id,
         }
     }
 
@@ -104,6 +111,7 @@ impl<'a> AgentRun<'a> {
                 .agent_run
                 .as_ref()
                 .map_or(run.started_at_epoch_ms, |run| run.started_at_epoch_ms),
+            Self::StepHelp(run) => run.started_at_epoch_ms,
         }
     }
 
@@ -116,6 +124,7 @@ impl<'a> AgentRun<'a> {
             Self::Request(run) => run.end.is_some(),
             Self::ContainerHelp(run) => run.state.is_over(),
             Self::Setup(run) => run.state != EnvironmentSetupState::Running,
+            Self::StepHelp(run) => run.state != StepHelpState::Running,
         }
     }
 
@@ -128,7 +137,8 @@ impl<'a> AgentRun<'a> {
             | Self::Fix(_)
             | Self::Action(_)
             | Self::ContainerHelp(_)
-            | Self::Setup(_) => false,
+            | Self::Setup(_)
+            | Self::StepHelp(_) => false,
         }
     }
 
@@ -141,6 +151,7 @@ impl<'a> AgentRun<'a> {
             Self::Request(run) => run.is_valid(),
             Self::ContainerHelp(run) => run.is_valid(),
             Self::Setup(run) => run.agent_run.is_some() && run.is_valid(),
+            Self::StepHelp(run) => run.is_valid(),
         }
     }
 }
@@ -156,6 +167,7 @@ pub enum PastAgentRun {
     Request(RequestTurnRecord),
     ContainerHelp(ContainerHelpRecord),
     Setup(EnvironmentSetup),
+    StepHelp(StepHelpRecord),
 }
 
 impl PastAgentRun {
@@ -168,6 +180,7 @@ impl PastAgentRun {
             Self::Request(run) => AgentRun::Request(run),
             Self::ContainerHelp(run) => AgentRun::ContainerHelp(run),
             Self::Setup(run) => AgentRun::Setup(run),
+            Self::StepHelp(run) => AgentRun::StepHelp(run),
         }
     }
 }

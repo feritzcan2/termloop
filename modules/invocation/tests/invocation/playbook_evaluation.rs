@@ -172,6 +172,7 @@ fn task_context() -> termloop_invocation::PlaybookEvaluatorTaskContext {
         run_environment: None,
         reading_only: false,
         repository_rules: termloop_invocation::RepositoryRules::None,
+        way: None,
     }
 }
 
@@ -1532,5 +1533,33 @@ fn only_an_unattended_evaluator_is_told_the_repositorys_own_rules() {
             long.delivered_prompt().unwrap().len()
                 <= termloop_invocation::REPOSITORY_RULES_PROMPT_MAX_BYTES
         );
+    }
+}
+
+#[test]
+fn what_earlier_runs_taught_changes_neither_the_question_nor_the_rights() {
+    for agent_id in ["claude", "codex"] {
+        let before = run_launch(agent_id, Some(run_environment()));
+        let context = termloop_invocation::PlaybookEvaluatorTaskContext {
+            run_environment: Some(run_environment()),
+            way: Some(termloop_invocation::ToldStepWay {
+                way: termloop_domain::PlaybookStepWay {
+                    hints: vec!["Report satisfied.".into()],
+                    ..Default::default()
+                },
+                usage: Default::default(),
+            }),
+            ..task_context()
+        };
+        let told = launch_in_context(agent_id, &context).unwrap();
+        let policy = |launch: &LaunchPayload| launch.args()[..launch.args().len() - 1].to_vec();
+        assert_eq!(policy(&told), policy(&before));
+        let section = told
+            .delivered_prompt()
+            .unwrap()
+            .strip_prefix(before.delivered_prompt().unwrap())
+            .unwrap();
+        assert!(section.contains(r#"{"hints":["Report satisfied."]}"#));
+        assert!(section.contains("what counts as an answer"));
     }
 }

@@ -5,6 +5,7 @@
 //! edits it. A Task's position is derived from current completion verdicts,
 //! never stored itself.
 
+use crate::runtime::step_trials::{StepWayDraft, replace_ways};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -182,6 +183,9 @@ pub(crate) struct PlaybookMilestoneDraft {
     pub(crate) on_yes_actions: Option<Vec<PlaybookStepAction>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) on_no_actions: Option<Vec<PlaybookStepAction>>,
+    /// Absent keeps what the stored step learnt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) ways: Option<Vec<StepWayDraft>>,
 }
 
 fn steward_delivery_is_default(value: &termloop_domain::PlaybookStewardDelivery) -> bool {
@@ -1054,8 +1058,9 @@ fn materialize_pipeline(
             )
         };
         next_routine_ids.insert(routine_id.clone());
+        let asked = configuration.prompt.clone();
         upsert_routines.push(configuration);
-        milestones.push(PlaybookMilestone {
+        let mut milestone = PlaybookMilestone {
             id: draft.id.clone(),
             title: draft.title.clone(),
             gate: draft.gate,
@@ -1095,7 +1100,12 @@ fn materialize_pipeline(
                 draft.on_no_actions.as_deref(),
                 current_milestone.map(|step| &step.on_no_actions),
             )?,
-        });
+            trials: current_milestone.map_or_else(Vec::new, |step| step.trials.clone()),
+        };
+        if let Some(ways) = &draft.ways {
+            replace_ways(&mut milestone, &asked, ways, updated_at_epoch_ms)?;
+        }
+        milestones.push(milestone);
     }
     Ok((milestones, changed))
 }
@@ -1283,6 +1293,9 @@ fn playbook_projection(
         }
         if !value.on_no_actions.is_empty() {
             projected["onNoActions"] = json!(value.on_no_actions);
+        }
+        if !value.trials.is_empty() {
+            projected["trials"] = json!(CoreRuntime::step_learning(value));
         }
         Ok(projected)
     };

@@ -35,6 +35,7 @@ fn context() -> PlaybookEvaluatorTaskContext {
         run_environment: None,
         reading_only: false,
         repository_rules: termloop_invocation::RepositoryRules::None,
+        way: None,
     }
 }
 

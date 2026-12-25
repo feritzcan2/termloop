@@ -172,6 +172,9 @@ impl CoreRuntime {
         if let Some((run_id, session_id)) = self.setup_agent_session() {
             unattended.insert(session_id, (run_id, self.setup_label(run_id)));
         }
+        for (run_id, session_id) in self.step_helpers.sessions() {
+            unattended.insert(session_id, (run_id, self.step_help_label(run_id)));
+        }
         unattended
     }
 
@@ -184,6 +187,19 @@ impl CoreRuntime {
                 kind: Some(AgentRunKind::Setup),
                 id: Some(run_id.to_owned()),
                 title: None,
+            })
+            .unwrap_or_default()
+    }
+
+    fn step_help_label(&self, run_id: &str) -> RunLabel {
+        let mut helps = self.store.step_helps().iter();
+        helps
+            .find(|help| help.id == run_id)
+            .map(|help| RunLabel {
+                project_id: Some(help.project_id.clone()),
+                kind: Some(AgentRunKind::StepHelp),
+                id: Some(run_id.to_owned()),
+                title: Some(title(&help.milestone_title)),
             })
             .unwrap_or_default()
     }

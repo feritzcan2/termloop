@@ -138,6 +138,17 @@ struct StepRunNow {
 }
 
 impl TrackerRuntimeState {
+    /// Keeps the step from being asked by itself for this Task until then.
+    pub(crate) fn hold_step_task(&mut self, step: (String, String), until_epoch_ms: u64) {
+        let at = self.step_task_not_before.entry(step).or_default();
+        *at = (*at).max(until_epoch_ms);
+    }
+
+    pub(crate) fn release_step_task(&mut self, routine_id: &str, task_id: &str) {
+        self.step_task_not_before
+            .remove(&(routine_id.to_owned(), task_id.to_owned()));
+    }
+
     pub(crate) fn tracker_is_active(&self, routine_id: &str) -> bool {
         self.health
             .get(routine_id)

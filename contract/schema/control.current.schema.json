@@ -1873,6 +1873,10 @@
       "params": { "$ref": "#/$defs/playbookTryActionParams" },
       "result": { "$ref": "#/$defs/playbookTryActionResult" }
     },
+    "playbook.stepTrialSet": {
+      "params": { "$ref": "#/$defs/playbookStepTrialSetParams" },
+      "result": { "$ref": "#/$defs/playbookStepTrialSetResult" }
+    },
     "playbook.actionRunAgain": {
       "params": { "$ref": "#/$defs/playbookActionRunAgainParams" },
       "result": { "$ref": "#/$defs/playbookActionRunAgainResult" }
@@ -3069,6 +3073,7 @@
         "playbook.checkAgain",
         "playbook.tryStep",
         "playbook.tryAction",
+        "playbook.stepTrialSet",
         "playbook.actionRunAgain",
         "developer.list",
         "developer.setEnabled",
@@ -3510,6 +3515,7 @@
         "container_help_reply",
         "environment_command",
         "environment_submit",
+        "step_way_submit",
         "request_reply",
         "request_define",
         "outside_action_report",
@@ -3533,6 +3539,7 @@
         "workflowAssistant",
         "containerAssistant",
         "environmentSetup",
+        "stepHelper",
         "productOwner",
         "outsideAction"
       ]
@@ -3604,7 +3611,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 59,
+          "maxItems": 60,
           "uniqueItems": true
         }
       }
@@ -6431,9 +6438,9 @@
     "agentRunKind": {
       "x-codegen": true,
       "x-codegen-name": "AgentRunKind",
-      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow. request: it took one turn of a request. containerHelp: it answered in the server's Docker setup chat, which belongs to no Project; projectId is the one it ran under. setup: it worked out how a Project is built, in a container of its own; the server then repeats what it submits. More values may follow.",
+      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow. request: it took one turn of a request. containerHelp: it answered in the server's Docker setup chat, which belongs to no Project; projectId is the one it ran under. setup: it worked out how a Project is built, in a container of its own; the server then repeats what it submits. stepHelp: it found out how a step is best done, after a run of that step. More values may follow.",
       "type": "string",
-      "enum": ["check", "fix", "action", "work", "request", "containerHelp", "setup"]
+      "enum": ["check", "fix", "action", "work", "request", "containerHelp", "setup", "stepHelp"]
     },
     "agentRunResult": {
       "x-codegen": true,
@@ -21976,6 +21983,12 @@
           "type": "array",
           "maxItems": 4,
           "items": { "$ref": "#/$defs/playbookStepActionDto" }
+        },
+        "trials": {
+          "description": "The trials of its agents and what they taught. Absent where there is none, also for a step no agent answers.",
+          "type": "array",
+          "maxItems": 9,
+          "items": { "$ref": "#/$defs/playbookStepLearningDto" }
         }
       }
     },
@@ -22128,6 +22141,12 @@
           "type": "array",
           "maxItems": 4,
           "items": { "$ref": "#/$defs/playbookStepActionDto" }
+        },
+        "ways": {
+          "description": "Replaces how these agents do the step. Absent, or an agent not named: what is stored stays.",
+          "type": "array",
+          "maxItems": 9,
+          "items": { "$ref": "#/$defs/playbookStepWayDraftDto" }
         }
       }
     },
@@ -22304,6 +22323,7 @@
       "additionalProperties": false,
       "required": ["taskId", "milestoneId", "milestoneTitle", "kind", "answer", "headCommit", "state", "createdAtEpochMs"],
       "properties": {
+        "first": { "description": "true: the action's own first run, which counts like any other. Only in actionTrials.", "type": "boolean" },
         "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
         "milestoneId": { "type": "string", "minLength": 1, "maxLength": 256 },
         "milestoneTitle": { "description": "The step's title when it was answered.", "type": "string", "minLength": 1, "maxLength": 1000 },
@@ -22405,6 +22425,94 @@
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
+    "playbookStepWayDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepWayDto",
+      "description": "How a step is best done, as later runs of its agent are told. It never changes what the step asks. Untrusted text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["commands", "needs", "knownFailures", "hints"],
+      "properties": {
+        "commands": {
+          "description": "In order.",
+          "type": "array",
+          "maxItems": 8,
+          "items": { "$ref": "#/$defs/playbookStepWayCommandDto" }
+        },
+        "needs": { "description": "Tools and settings.", "type": "array", "maxItems": 6, "items": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 } },
+        "knownFailures": { "description": "What fails on the tracked branch already.", "type": "array", "maxItems": 6, "items": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 } },
+        "hints": { "type": "array", "maxItems": 6, "items": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 } }
+      }
+    },
+    "playbookStepWayCommandDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepWayCommandDto",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["command"],
+      "properties": {
+        "command": { "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 },
+        "downloads": { "type": "boolean" },
+        "asRoot": { "type": "boolean" }
+      }
+    },
+    "playbookStepWayDraftDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepWayDraftDto",
+      "description": "The way of the agent that answers the step, or with answer and kind of that action's agent.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["way"],
+      "properties": {
+        "answer": { "$ref": "#/$defs/playbookStepAnswer" },
+        "kind": { "$ref": "#/$defs/playbookStepActionKind" },
+        "way": { "description": "Null removes it.", "anyOf": [{ "$ref": "#/$defs/playbookStepWayDto" }, { "type": "null" }] }
+      }
+    },
+    "playbookStepLearningDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepLearningDto",
+      "description": "The trial of one of a step's agents: its first run, which is an ordinary one, and what a helper learned from it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["state"],
+      "properties": {
+        "answer": { "description": "With kind, the action it is about. Absent for the agent that answers the step.", "$ref": "#/$defs/playbookStepAnswer" },
+        "kind": { "$ref": "#/$defs/playbookStepActionKind" },
+        "state": { "description": "open: the next run is the trial. off: a person turned it off. running: its run is at work or runs again. helping: the helper works on it or waits for that. failed: missing says what is missing. More values may follow.", "type": "string", "enum": ["open", "off", "running", "helping", "done", "failed"] },
+        "missing": { "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "proposal": { "description": "What only a person can change, in the helper's words. Untrusted.", "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "way": { "$ref": "#/$defs/playbookStepWayDto" },
+        "usualSeconds": { "description": "What the last answered run took.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "usualMemoryMb": { "type": "integer", "minimum": 0, "x-rust-type": "u32" }
+      }
+    },
+    "playbookStepTrialSetParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepTrialSetParams",
+      "description": "Turns the trial of one of a step's agents off, or has it tried again: then what was learned is removed and its next run is the trial. Nothing is started by this. Refused while the trial is at work.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "milestoneId", "on"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "answer": { "description": "With kind, the action. Both absent: the agent that answers the step.", "$ref": "#/$defs/playbookStepAnswer" },
+        "kind": { "$ref": "#/$defs/playbookStepActionKind" },
+        "on": { "type": "boolean" },
+        "expectedRevision": { "description": "The state revision the caller last read.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookStepTrialSetResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepTrialSetResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stateRevision"],
+      "properties": {
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
     "playbookStepTrialDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookStepTrialDto",
@@ -22421,6 +22529,7 @@
         "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "finishedAtEpochMs": { "description": "Absent while it runs, like evidence.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "evidence": { "description": "What the agent said, or why it said nothing. Untrusted.", "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
+        "first": { "description": "true: the step's own first run, whose answer counts. Absent for one a person asked for.", "type": "boolean" },
         "hasRun": { "description": "Whether agentRun.get has it, as a check with this id. False before its agent starts and when that never happened.", "type": "boolean" }
       }
     },

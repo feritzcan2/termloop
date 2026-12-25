@@ -1219,6 +1219,7 @@ mod tests {
             "playbook.checkAgain",
             "playbook.tryStep",
             "playbook.tryAction",
+            "playbook.stepTrialSet",
             "playbook.actionRunAgain",
         ] {
             assert!(scope_allows_method(ClientScope::Full, method));

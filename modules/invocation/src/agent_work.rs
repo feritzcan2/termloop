@@ -71,6 +71,8 @@ pub struct AgentWorkContext {
     pub answered: Option<AgentWorkAnswer>,
     /// Only for an approved request: the definition to build.
     pub approved: Option<termloop_domain::AgentWorkRequest>,
+    /// What earlier runs of the same action taught.
+    pub way: Option<ToldStepWay>,
 }
 
 /// The names of the asset's values, in the order it uses them.
@@ -168,6 +170,7 @@ pub fn agent_work_headless(
             vec![("definition", definition)],
         ));
     }
+    sections.extend(step_helper::step_way_section(context.way.as_ref()));
     sections.extend(run_environment::unbuilt_section(&context.run_environment));
     playbook_fixer::unattended_change_launch(
         agent_id,

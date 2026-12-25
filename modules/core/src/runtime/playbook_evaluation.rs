@@ -1032,6 +1032,7 @@ impl CoreRuntime {
             || self.workflow_assistant.has_session(session_id)
             || self.requests.has_session(session_id)
             || self.outside_actions.has_session(session_id)
+            || self.step_helpers.has_session(session_id)
             || self
                 .terminal
                 .contains_session(session_id)
@@ -1191,6 +1192,7 @@ impl CoreRuntime {
                     && !self.requests.has_session(&s.id)
                     && !self.outside_actions.has_session(&s.id)
                     && !self.sets_up_with_session(&s.id)
+                    && !self.step_helpers.has_session(&s.id)
             })
             .map(|s| s.id.clone())
             .collect())

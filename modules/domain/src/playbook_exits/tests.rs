@@ -28,6 +28,7 @@ pub(crate) fn step(id: &str, on_yes: PlaybookYesExit, on_no: PlaybookNoExit) -> 
         on_no,
         on_yes_actions: Vec::new(),
         on_no_actions: Vec::new(),
+        trials: Vec::new(),
     }
 }
 
