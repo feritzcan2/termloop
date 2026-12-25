@@ -170,11 +170,13 @@ fn a_run_on_disk_is_built_in_order_and_removed_whole() {
             "run --rm",
             "run --detach",
             "exec --",
+            "exec --",
+            // What the processor is.
             "exec --"
         ]
     );
     assert_eq!(
-        *cli.calls.lock().unwrap().last().unwrap(),
+        *cli.calls.lock().unwrap().iter().nth_back(1).unwrap(),
         [
             "exec",
             "--",

@@ -200,6 +200,7 @@ fn a_run_starts_after_its_proxy_and_takes_all_of_it_along() {
             "exec --",
             "exec --",
             "run --detach",
+            "exec --",
             "exec --"
         ]
     );

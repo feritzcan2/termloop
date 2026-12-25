@@ -62,6 +62,35 @@ pub struct AgentEnvironmentSetup {
     pub known_failures: Option<String>,
 }
 
+/// The Project's own commands that ended well in its environment, after the
+/// setup commands, on a tracked branch.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ProvedCommands {
+    /// Where they ran: they say nothing about another image.
+    pub image: String,
+    pub build: String,
+    /// `None` when no test was tried.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test: Option<String>,
+}
+
+impl ProvedCommands {
+    fn is_valid(&self) -> bool {
+        crate::run_environment::valid_image_reference(&self.image)
+            && [Some(&self.build), self.test.as_ref()]
+                .into_iter()
+                .flatten()
+                .all(|command| {
+                    crate::run_environment::commands_problem(
+                        "command",
+                        std::slice::from_ref(command),
+                    )
+                    .is_none()
+                })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EnvironmentVariable {
@@ -192,6 +221,9 @@ pub struct EnvironmentAutomation {
     /// before another one is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_setup: Option<AgentEnvironmentSetup>,
+    /// What worked in the environment the server made last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proved: Option<ProvedCommands>,
     /// Whether its jobs get a Docker of their own.
     #[serde(default, skip_serializing_if = "crate::AgentDocker::is_default")]
     pub docker: crate::AgentDocker,
@@ -239,6 +271,7 @@ impl EnvironmentAutomation {
                 .agent_setup
                 .as_ref()
                 .is_none_or(|setup| setup.problem().is_none())
+            && self.proved.as_ref().is_none_or(ProvedCommands::is_valid)
             && self.docker.is_valid()
     }
 }

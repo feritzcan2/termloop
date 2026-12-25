@@ -12,7 +12,7 @@ use serde_json::{Value, json};
 use termloop_domain::{
     AgentEnvironmentSetup, EnvironmentAttempt, EnvironmentAutomation,
     EnvironmentSetupFailure as Failure, EnvironmentSetupStep, ProjectRunEnvironment,
-    RunEnvironmentSource as Source,
+    ProvedCommands, RunEnvironmentSource as Source,
 };
 
 use super::docker;
@@ -274,7 +274,16 @@ impl CoreRuntime {
         run: &PreparedRun,
     ) -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
         let mut told = run.container.evaluator_context(&run.setup);
-        if run.container.environment().source == Some(Source::Agent) {
+        told.platform = run.platform.clone();
+        let environment = run.container.environment();
+        // Those of another image say nothing about this one.
+        told.proved = self
+            .store
+            .environment_automation(project_id)
+            .and_then(|automation| automation.proved.as_ref())
+            .filter(|proved| environment.source.is_some() && proved.image == environment.image)
+            .cloned();
+        if environment.source == Some(Source::Agent) {
             told.known_failures = self
                 .store
                 .environment_automation(project_id)
@@ -282,6 +291,19 @@ impl CoreRuntime {
                 .and_then(|setup| setup.known_failures.clone());
         }
         told
+    }
+
+    pub(super) fn keep_proved_commands(
+        &mut self,
+        project_id: &str,
+        proved: Option<ProvedCommands>,
+    ) -> Result<(), CoreError> {
+        let mut automation = self.automation_of(project_id);
+        if automation.proved == proved {
+            return Ok(());
+        }
+        automation.proved = proved;
+        self.keep_automation(automation)
     }
 
     pub(super) fn keep_automation(

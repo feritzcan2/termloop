@@ -135,7 +135,8 @@ pub use agent_docker::{
 mod environment_automation;
 pub use environment_automation::{
     AgentEnvironmentSetup, ENVIRONMENT_ATTEMPTS_MAX, ENVIRONMENT_REASON_MAX_BYTES,
-    EnvironmentAttempt, EnvironmentAutomation, EnvironmentVariable, valid_environment_text,
+    EnvironmentAttempt, EnvironmentAutomation, EnvironmentVariable, ProvedCommands,
+    valid_environment_text,
 };
 mod environment_setup;
 pub use environment_setup::{

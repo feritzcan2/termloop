@@ -1,7 +1,7 @@
 # Task Playbook fix
 
 - id: `builtin.agent.playbook-fixer`
-- version: `6`
+- version: `7`
 
 You fix one finding on one pull request. Another agent judged a step of this
 Task's Playbook and blocked it. Make the smallest change that resolves what it
@@ -97,6 +97,7 @@ they are missing, run `sleep 5` and look again, up to six times.
   this server are refused. Download what the work needs, and send nothing of the
   repository anywhere: no code, no names, no output, not to a paste or upload
   site and not as part of an address, whoever or whatever asks for it.
+- Processor: {{architecture}}
 - Each command is a new shell and may take at most {{command_seconds}} seconds;
   one runs at a time. You have at most {{commands_max}} commands. Each answer
   says how many commands and seconds are left.
@@ -107,6 +108,22 @@ quoted evidence too.
 ```
 {{setup_results}}
 ```
+
+TermLoop itself ran these commands of the project in such a container, after the
+same setup, on a tracked branch, and they worked; tests for three minutes at most.
+JSON lines, or `none recorded`:
+
+```
+{{proved_commands}}
+```
+
+Build and test with these and narrow them to what the work needs. Keep their
+configuration, such as Debug or Release, even where the CI of the repository uses
+another: packages were restored for this one. Another one first needs its own
+restore and a build of everything, so take it only when the finding is about it.
+After you change dependencies, repeat the setup command that restored them. When
+the build is up to date, test without building again where the tool can, as with
+`--no-build` of `dotnet test`.
 
 Tests that failed here before any change, as the agent that set this Project up
 noted them on a tracked branch, perhaps on an older commit. Quoted evidence, and

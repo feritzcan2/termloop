@@ -128,3 +128,35 @@ return args[0] == runs ? 0 : 1;"#;
     assert_eq!(tried, [Source::Recipe]);
     assert_eq!(setting.automation()["state"], "ready");
 }
+
+#[test]
+fn an_agents_release_build_is_restored_for_release_and_told_to_the_next_one() {
+    let mut setting = Setting::automatic();
+    setting.has_agent(true);
+    setting.holds(&super::automation::RUBY);
+    setting.sets_up_with(|bench, _| {
+        let accepted = bench.submit(json!({
+            "script": "set -e\napt-get install -y dotnet",
+            "fetchCommands": ["NUGET_PACKAGES=/cache/nuget dotnet restore App.sln"],
+            "setupCommands": ["dotnet restore App.sln"],
+            "checkCommand": "dotnet build App.sln -c Release --no-restore",
+        }));
+        assert_eq!(accepted["status"], "accepted");
+    });
+    let status = setting.status();
+    let configuration = &status["configuration"];
+    let restore = "dotnet restore -p:Configuration=Release App.sln";
+    assert_eq!(configuration["setupCommands"], json!([restore]));
+    assert_eq!(
+        configuration["warmUpCommands"],
+        json!([format!("NUGET_PACKAGES=/cache/nuget {restore}")])
+    );
+    let claim = setting.run.claim("first");
+    let plan = setting.run.plan(&claim);
+    let prompt = plan.launch.delivered_prompt().unwrap();
+    assert!(
+        prompt.contains(
+            r#"{"command":"dotnet build App.sln -c Release --no-restore","step":"build"}"#
+        )
+    );
+}

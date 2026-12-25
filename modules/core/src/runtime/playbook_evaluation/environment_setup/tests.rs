@@ -168,7 +168,7 @@ fn each_language_is_recognised_by_its_own_files() {
             ],
             vec![(EnvironmentTool::Dotnet, "9.0.100", Some("global.json"))],
             "mcr.microsoft.com/dotnet/sdk:9.0.100-bookworm-slim",
-            "NUGET_PACKAGES=/cache/nuget dotnet restore App.sln -p:NuGetAudit=false",
+            "NUGET_PACKAGES=/cache/nuget dotnet restore App.sln -p:NuGetAudit=false -p:Configuration=Debug",
         ),
         (
             vec![(
@@ -177,7 +177,7 @@ fn each_language_is_recognised_by_its_own_files() {
             )],
             vec![(EnvironmentTool::Dotnet, "10.0", Some("src/App/App.csproj"))],
             "mcr.microsoft.com/dotnet/sdk:10.0-noble",
-            "NUGET_PACKAGES=/cache/nuget dotnet restore src/App/App.csproj -p:NuGetAudit=false",
+            "NUGET_PACKAGES=/cache/nuget dotnet restore src/App/App.csproj -p:NuGetAudit=false -p:Configuration=Debug",
         ),
         (
             vec![(

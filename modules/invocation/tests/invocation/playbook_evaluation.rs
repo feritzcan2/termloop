@@ -915,6 +915,8 @@ fn run_environment() -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
         commands_max: 60,
         unbuilt: None,
         known_failures: None,
+        platform: Default::default(),
+        proved: None,
         docker: Default::default(),
         setup: vec![
             command("npm ci", Outcome::Exited(0), "added 3 packages"),
@@ -1078,6 +1080,38 @@ fn a_run_is_told_its_limits_and_its_setup_as_untrusted_lines() {
             .unwrap()
             .contains("before you started: there are none.")
     );
+}
+
+#[test]
+fn a_run_is_told_what_worked_here_and_what_is_built_for_another_processor() {
+    let prompt = |environment| {
+        let launch = run_launch("claude", Some(environment));
+        launch.delivered_prompt().unwrap().to_owned()
+    };
+    let unknown = prompt(run_environment());
+    assert!(unknown.contains("- Processor: not known; `uname -m` says it."));
+    assert!(unknown.contains("```\nnone recorded\n```\n\nBuild and test with these"));
+
+    let mut environment = run_environment();
+    environment.platform.architecture = Some("arm64".into());
+    environment.proved = Some(termloop_domain::ProvedCommands {
+        image: "node:22".into(),
+        build: "dotnet build \"App.sln\" -c Debug --no-restore".into(),
+        test: None,
+    });
+    let told = prompt(environment.clone());
+    assert!(told.contains("- Processor: `arm64`.\n"));
+    assert!(told.contains(
+        r#"{"command":"dotnet build \"App.sln\" -c Debug --no-restore","step":"build"}"#
+    ));
+    assert!(!told.contains(r#""step":"test""#));
+
+    environment.platform.foreign_runtimes = vec!["linux-x64".into()];
+    environment.proved.as_mut().unwrap().test = Some("dotnet test -c Debug".into());
+    let told = prompt(environment);
+    assert!(told.contains("set `linux-x64` as their runtime identifier"));
+    assert!(told.contains("-p:RuntimeIdentifier=linux-arm64"));
+    assert!(told.contains(r#"{"command":"dotnet test -c Debug","step":"test"}"#));
 }
 
 #[test]

@@ -109,14 +109,17 @@ pub(super) fn add_dotnet(files: &Files, recipe: &mut Recipe) {
     }
     // Without a network it cannot ask for known vulnerabilities.
     const AUDIT: &str = "-p:NuGetAudit=false";
+    // Said aloud, so that agents build what was restored.
+    const DEBUG: &str = "-p:Configuration=Debug";
     for target in targets.into_iter().take(DOTNET_PROJECTS_MAX) {
+        let restore = format!("dotnet restore {target} {AUDIT} {DEBUG}");
         recipe.fetches(
             "dotnet",
             &["api.nuget.org"],
-            format!("NUGET_PACKAGES=/cache/nuget dotnet restore {target} {AUDIT}"),
+            format!("NUGET_PACKAGES=/cache/nuget {restore}"),
         );
-        recipe.lays_out(format!("dotnet restore {target} {AUDIT}"));
-        recipe.builds_with(format!("dotnet build {target} --no-restore"));
+        recipe.lays_out(restore);
+        recipe.builds_with(format!("dotnet build {target} -c Debug --no-restore"));
     }
 }
 

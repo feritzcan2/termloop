@@ -278,6 +278,9 @@ fn what_an_agent_found_out_counts_once_the_server_repeated_it() {
     let plan = setting.run.plan(&claim);
     let prompt = plan.launch.delivered_prompt().unwrap();
     assert!(prompt.contains(r#""tls_test: needs the real internet""#));
+    // And what worked, which is what the next one should run.
+    assert!(prompt.contains(r#"{"command":"bundle exec rake test","step":"build"}"#));
+    assert!(prompt.contains(r#"{"command":"rake runs forever","step":"test"}"#));
 }
 
 #[test]

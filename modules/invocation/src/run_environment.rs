@@ -6,7 +6,7 @@ use serde::Serialize;
 
 pub(super) const PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.playbook-evaluator-run-environment",
-    version: 5,
+    version: 6,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.agent.playbook-evaluator-run-environment.md"
     ),
@@ -47,7 +47,51 @@ pub struct PlaybookEvaluatorRunEnvironment {
     /// Tests that failed there on the tracked branch, as the setup's agent
     /// said: untrusted.
     pub known_failures: Option<String>,
+    pub platform: RunPlatform,
+    /// What the server saw work there.
+    pub proved: Option<termloop_domain::ProvedCommands>,
     pub docker: OwnDockerContext,
+}
+
+/// What the container's processor is, and what the repository builds for
+/// others.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RunPlatform {
+    /// As .NET calls it, such as `arm64`. `None` when nobody could say.
+    pub architecture: Option<String>,
+    /// Runtime identifiers that project files set and that do not match it:
+    /// short plain names, checked by whoever read them.
+    pub foreign_runtimes: Vec<String>,
+}
+
+fn platform_text(platform: &RunPlatform) -> String {
+    let Some(architecture) = &platform.architecture else {
+        return "not known; `uname -m` says it.".into();
+    };
+    if platform.foreign_runtimes.is_empty() {
+        return format!("`{architecture}`.");
+    }
+    format!(
+        "`{architecture}`. Project files of this repository set `{}` as their runtime identifier, at least for some configurations. What is built for that does not load here and its tests fail for that alone, which says nothing about the change. Build without it: in the configuration that worked here, or with `-p:RuntimeIdentifier=linux-{architecture}` on the restore, the build, and the test alike.",
+        platform.foreign_runtimes.join("`, `")
+    )
+}
+
+/// One JSON line for each command that worked.
+fn proved_text(proved: Option<&termloop_domain::ProvedCommands>) -> String {
+    let Some(proved) = proved else {
+        return "none recorded".into();
+    };
+    [
+        ("build", Some(&proved.build)),
+        ("test", proved.test.as_ref()),
+    ]
+    .into_iter()
+    .filter_map(|(step, command)| {
+        Some(serde_json::json!({ "step": step, "command": command? }).to_string())
+    })
+    .collect::<Vec<_>>()
+    .join("\n")
 }
 
 /// What an agent is told of a Docker of its own.
@@ -226,6 +270,7 @@ pub(super) fn bind_run_environment(
             },
         ),
         ("docker", own_docker_text(environment.docker).to_owned()),
+        ("architecture", platform_text(&environment.platform)),
         (
             "command_seconds",
             environment.command_timeout_seconds.to_string(),
@@ -240,6 +285,7 @@ pub(super) fn bind_run_environment(
             },
         ),
         ("setup_results", lines),
+        ("proved_commands", proved_text(environment.proved.as_ref())),
         (
             "known_failures",
             environment

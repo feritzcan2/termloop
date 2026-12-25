@@ -39,6 +39,8 @@ fn context() -> PlaybookFixerContext {
                 commands_max: 40,
                 unbuilt: None,
                 known_failures: None,
+                platform: Default::default(),
+                proved: None,
                 docker: Default::default(),
                 setup: vec![],
             }),

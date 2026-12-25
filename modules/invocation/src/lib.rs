@@ -84,7 +84,7 @@ pub use review_feedback::{
 };
 pub use run_environment::{
     OwnDockerContext, PlaybookEvaluatorRunCache, PlaybookEvaluatorRunEnvironment,
-    PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome, UnbuiltReason,
+    PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome, RunPlatform, UnbuiltReason,
 };
 pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 

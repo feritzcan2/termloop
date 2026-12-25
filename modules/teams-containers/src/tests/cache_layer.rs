@@ -97,6 +97,7 @@ fn a_run_gets_a_layer_with_exactly_these_calls() {
             "exec --",
             "exec --",
             "exec --",
+            "exec --",
         ]
     );
     assert_eq!(
@@ -310,7 +311,7 @@ fn a_refused_layer_is_replaced_by_a_copy_and_remembered() {
             )
         );
         // The run is measured and removed like any that copies.
-        assert!(has(calls.last().unwrap(), MEASURE), "{said}");
+        assert!(calls.iter().any(|call| has(call, MEASURE)), "{said}");
         cli.calls.lock().unwrap().clear();
         assert!(run.container.remove());
         assert_eq!(cli.calls_of("volume").len(), 2);

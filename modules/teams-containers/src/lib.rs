@@ -36,6 +36,7 @@ pub mod killed;
 pub mod measures;
 pub mod memory_gate;
 pub mod own_docker;
+mod platform;
 pub mod private_addresses;
 pub mod proxy;
 mod public_only;
@@ -473,7 +474,12 @@ impl ContainerRuntime {
             container.remove();
             return Err(RunContainerFailure::DiskLimit);
         }
-        Ok(PreparedRun { container, setup })
+        let platform = container.platform();
+        Ok(PreparedRun {
+            container,
+            setup,
+            platform,
+        })
     }
 
     /// A running container that holds the commit.
@@ -717,6 +723,7 @@ impl RunContainerRequest {
 pub struct PreparedRun {
     pub container: Arc<RunContainer>,
     pub setup: Vec<termloop_invocation::PlaybookEvaluatorSetupCommand>,
+    pub platform: termloop_invocation::RunPlatform,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -878,6 +885,8 @@ impl RunContainer {
             setup: setup.to_vec(),
             unbuilt: self.unbuilt(),
             known_failures: None,
+            platform: Default::default(),
+            proved: None,
             docker: self.docker_context(),
         }
     }

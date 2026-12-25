@@ -9,11 +9,13 @@ use termloop_domain::{
     AgentDockerRule, AgentEnvironmentSetup, EnvironmentBuild, EnvironmentBuildOutcome,
     EnvironmentSetup, EnvironmentSetupAgentRun, EnvironmentSetupFailure as Failure,
     EnvironmentSetupState, EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment,
-    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork,
+    ProvedCommands, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunEnvironmentSource,
+    RunNetwork,
 };
 use termloop_platform::Cancellation;
 
 use super::agent::{AGENT_TIME, Judged, Next, SetupAgent, Workbench, environment_of, plan_of};
+use super::configuration::restoring_what_is_built;
 use super::{DetectedEnvironment, Proposal, image_hash};
 use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
@@ -133,6 +135,24 @@ struct Made {
     agent_setup: Option<AgentEnvironmentSetup>,
     /// Whether the Docker it was tried with started. `None` without one.
     docker: Option<bool>,
+}
+
+impl Made {
+    /// What worked in it, for the agents that build and test there.
+    fn proved(&self) -> Option<ProvedCommands> {
+        let build = self
+            .build
+            .as_ref()
+            .filter(|build| build.outcome == EnvironmentBuildOutcome::Succeeded)?;
+        Some(ProvedCommands {
+            image: self.environment.image.clone(),
+            build: build.command.clone(),
+            test: self
+                .agent_setup
+                .as_ref()
+                .and_then(|setup| setup.test_command.clone()),
+        })
+    }
 }
 
 pub(super) enum Ended {
@@ -382,6 +402,7 @@ impl EnvironmentSetupPlan {
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
     ) -> Result<Made, Ended> {
+        let setup = &restoring_what_is_built(setup);
         let usual = &self.proposal;
         let plan = plan_of(setup, &usual.plan);
         let image_hash = image_hash(containers, &plan);
@@ -957,6 +978,9 @@ impl CoreRuntime {
             self.automatic_set_up_ended(&project_id, (record.step, agent_run_id), tries, ended)?;
         }
         self.keep_docker_of(&project_id, &result)?;
+        if let Ok(made) = &result {
+            self.keep_proved_commands(&project_id, made.proved())?;
+        }
         let mut made = None;
         match result {
             Ok(done) => {
