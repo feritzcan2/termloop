@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use serde_json::{Value, json};
 use termloop_observability::ContainerRunRecord;
 
+use super::limits::most_for_one_job;
 use super::sizing::{Basis, Need, higher_limit, sizing};
 use super::{ContainerEngineView, DAY_MS, EngineProject};
 use crate::runtime::playbook_evaluation::run_container::memory_gate::ENGINE_RESERVE_MB;
@@ -49,17 +50,29 @@ fn was_killed(run: &ContainerRunRecord) -> bool {
     run.killed_for_memory == Some(true)
 }
 
+/// Whether this much is as good as the limit.
+pub(crate) fn is_near(used_mb: u32, limit_mb: u32) -> bool {
+    u64::from(used_mb) * 100 >= u64::from(limit_mb) * AT_LIMIT_PERCENT
+}
+
 /// Whether the run came up against its own limit, killed there or not.
 pub(crate) fn hit_own_limit(run: &ContainerRunRecord) -> bool {
-    let is_near = run.memory_peak_mb.is_some_and(|peak| {
-        u64::from(peak) * 100 >= u64::from(run.memory_limit_mb) * AT_LIMIT_PERCENT
-    });
-    is_near || (was_killed(run) && !engine_was_full(run))
+    let limit_mb = run.memory_limit_mb;
+    run.memory_peak_mb
+        .is_some_and(|peak| is_near(peak, limit_mb))
+        || (was_killed(run) && !engine_was_full(run))
 }
 
 /// The same, and the Project's limit is no higher now.
 fn is_at_limit(project: &EngineProject, run: &ContainerRunRecord) -> bool {
     run.memory_limit_mb >= project.limit_mb && hit_own_limit(run)
+}
+
+/// Whether the limit is all the engine has for one job, so only a larger
+/// engine gives it more.
+fn has_all_there_is(project: &EngineProject, view: &ContainerEngineView) -> bool {
+    view.machine
+        .is_some_and(|machine| project.limit_mb >= most_for_one_job(machine).0)
 }
 
 /// Whether the engine had nothing left while the run was at work. Where that
@@ -78,8 +91,10 @@ pub(super) fn need_of(
     runs: &[ContainerRunRecord],
     now: u64,
 ) -> Need {
-    let reaches_limit = telling(view, runs, now)
-        .any(|(of, run)| of.project_id == project.project_id && is_at_limit(of, run));
+    let reaches_limit = telling(view, runs, now).any(|(of, run)| {
+        let needs_more = was_killed(run) && has_all_there_is(of, view);
+        of.project_id == project.project_id && (is_at_limit(of, run) || needs_more)
+    });
     project.need(reaches_limit)
 }
 
@@ -145,7 +160,10 @@ fn size_of(view: &ContainerEngineView, runs: &[ContainerRunRecord], now: u64) ->
             if killed > 0 {
                 reason["killedCount"] = json!(killed);
             }
-            limits.push(reason);
+            // No higher one can be set there: `runDoesNotFit` says it.
+            if !has_all_there_is(project, view) {
+                limits.push(reason);
+            }
         }
     }
 

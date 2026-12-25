@@ -87,6 +87,7 @@ fn volumes_are_made_readied_and_mounted_with_exactly_these_arguments() {
         "4096m",
         "--cpus",
         "2",
+        "--oom-score-adj=500",
         "--read-only",
         "--volume",
         "name-1-workspace:/workspace:rw,nocopy",

@@ -347,7 +347,6 @@ impl RunContainer {
                 script,
                 self.command_timeout(),
                 super::RUN_SETUP_OUTPUT_MAX_BYTES - 1_024,
-                false,
             )
             .map_err(|refusal| match refusal {
                 RunCommandRefusal::DiskLimit => ImageFailure::TooLarge,

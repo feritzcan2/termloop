@@ -78,8 +78,8 @@ fn a_run_is_measured_from_outside_and_only_while_it_has_a_container() {
             .is_ok()
     );
     assert!(container.remove() && container.remove());
-    // Once for the command that failed, and once before the container went.
-    assert_eq!(cli.calls_of("inspect").len(), 2);
+    // Known since the command that failed.
+    assert_eq!(cli.calls_of("inspect").len(), 1);
     assert!(measured(&runtime).commands[1].killed_for_memory);
     let points = runtime.sample_runs(Some(8_192), NOW + 70_000);
     assert_eq!(
@@ -130,6 +130,7 @@ fn waiting_for_memory_costs_a_run_neither_time_nor_a_command() {
     let other = environment();
     let enter = |command| {
         let wanted = Wanted {
+            alone: true,
             environment: &other,
             container: "another",
             command,

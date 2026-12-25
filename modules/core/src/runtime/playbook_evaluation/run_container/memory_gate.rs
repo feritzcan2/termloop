@@ -6,7 +6,7 @@
 //! before. What does not fit waits in line, and one that fits may pass it for
 //! a while. Nothing here is ever held under the core lock.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -31,6 +31,8 @@ const MEASURED_RUNS_RECENT: usize = 10;
 const MEASURED_COMMANDS_RECENT: usize = 5;
 const KNOWN_COMMANDS_MAX: usize = 2_000;
 const EXPECTED_MIN_MB: u32 = 128;
+/// What a command of a Project may need that nobody looked at yet.
+const UNKNOWN_MB: u32 = 2_048;
 /// One that was over before anybody looked is a light one.
 const TOO_SHORT_TO_SEE: Duration = Duration::from_secs(10);
 
@@ -48,12 +50,18 @@ type Peaks<K> = HashMap<K, VecDeque<Peak>>;
 struct Running {
     expected_mb: u32,
     seen_mb: Option<u32>,
+    /// Nothing may start beside it.
+    is_alone: bool,
+    /// Something ran beside it at any time.
+    had_company: bool,
 }
 
 struct Waiting {
     ticket: u64,
     container: String,
     needs_mb: u32,
+    /// Starts only when nothing runs.
+    wants_all: bool,
     since: Instant,
 }
 
@@ -72,6 +80,11 @@ struct State {
     commands: Peaks<(String, String)>,
     /// Of whole runs, by Project and image.
     runs: Peaks<(String, String)>,
+    /// The first guess of what a run of a Project needs at most.
+    guesses: HashMap<String, u32>,
+    /// By Project and command: killed for memory, and not run to its end
+    /// since. They run alone.
+    alone: HashSet<(String, String)>,
 }
 
 #[derive(Default)]
@@ -87,6 +100,23 @@ pub(super) struct Wanted<'a> {
     pub(super) container: &'a str,
     /// Bounded as its record is.
     pub(super) command: &'a str,
+    /// Nothing may run beside it.
+    pub(super) alone: bool,
+}
+
+/// What was seen of a command that is over.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct Seen {
+    pub(super) peak_mb: Option<u32>,
+    pub(super) was_alone: bool,
+    pub(super) was_kept_alone: bool,
+}
+
+impl Wanted<'_> {
+    fn key(&self) -> (String, String) {
+        let project_id = self.environment.project_id.clone();
+        (project_id, self.command.to_owned())
+    }
 }
 
 /// How long a command waits at most, and what then.
@@ -148,26 +178,40 @@ impl State {
         self.runs.get(&key)
     }
 
+    /// What a command needs of which nothing was seen: half of the guess for
+    /// the heaviest, as most never come near it, and never so much that no
+    /// two others fit beside it. The limit says nothing: it is all there is.
+    fn unknown(&self, environment: &ProjectRunEnvironment) -> u32 {
+        let guess = self.guesses.get(&environment.project_id);
+        let machine_mb = self.machine.map_or(u32::MAX, |machine| machine.memory_mb);
+        guess
+            .map_or(UNKNOWN_MB, |guess| guess / 2)
+            .min(machine_mb / 4)
+            .max(EXPECTED_MIN_MB)
+            .min(environment.memory_mb)
+    }
+
     /// What a heavy command of this Project needs.
     fn expected_of_project(&self, environment: &ProjectRunEnvironment) -> u32 {
         let limit_mb = environment.memory_mb;
         self.runs_of(environment)
             .filter(|peaks| peaks.len() >= MEASURED_RUNS_MIN || is_open(peaks))
-            // Limits leave room: most commands never come near.
-            .map_or(limit_mb.div_ceil(2), |peaks| with_margin(peaks, limit_mb))
+            .map_or_else(
+                || self.unknown(environment),
+                |peaks| with_margin(peaks, limit_mb),
+            )
     }
 
     fn expected(&self, wanted: &Wanted) -> u32 {
         let environment = wanted.environment;
-        let key = (environment.project_id.clone(), wanted.command.to_owned());
         let limit_mb = environment.memory_mb;
-        match self.commands.get(&key) {
+        match self.commands.get(&wanted.key()) {
             Some(peaks) => with_margin(peaks, limit_mb),
             None if light::only_reads(wanted.command) => EXPECTED_MIN_MB.min(limit_mb),
             // Runs that did little so far say nothing about a new command.
             None => self
                 .expected_of_project(environment)
-                .max(limit_mb.div_ceil(2)),
+                .max(self.unknown(environment)),
         }
     }
 
@@ -195,10 +239,18 @@ impl State {
         taken <= u64::from(machine.memory_mb)
     }
 
+    fn fits_now(&self, waiting: &Waiting) -> bool {
+        if waiting.wants_all {
+            return self.running.is_empty();
+        }
+        let is_shared = self.running.values().all(|running| !running.is_alone);
+        is_shared && self.fits(waiting.needs_mb, &waiting.container)
+    }
+
     fn may_start(&self, ticket: u64) -> bool {
         for waiting in &self.waiting {
             if waiting.ticket == ticket {
-                return self.fits(waiting.needs_mb, &waiting.container);
+                return self.fits_now(waiting);
             }
             // With nothing running the first in line starts right now.
             if self.running.is_empty() || waiting.since.elapsed() >= MAY_BE_PASSED_FOR {
@@ -236,10 +288,12 @@ impl MemoryGate {
         state.last_ticket += 1;
         let ticket = state.last_ticket;
         let expected_mb = state.expected(&wanted);
+        let is_alone = wanted.alone || state.alone.contains(&wanted.key());
         state.waiting.push_back(Waiting {
             ticket,
             container: wanted.container.to_owned(),
             needs_mb: expected_mb,
+            wants_all: is_alone,
             since,
         });
         let mut has_told = false;
@@ -267,7 +321,12 @@ impl MemoryGate {
             let running = Running {
                 expected_mb,
                 seen_mb: None,
+                is_alone,
+                had_company: !state.running.is_empty(),
             };
+            for others in state.running.values_mut() {
+                others.had_company = true;
+            }
             state.running.insert(wanted.container.to_owned(), running);
         }
         drop(state);
@@ -308,6 +367,15 @@ impl MemoryGate {
 
     pub(super) fn machine(&self) -> Option<EngineMachine> {
         self.state().machine
+    }
+
+    /// Takes the first guess of what a run of the Project needs at most.
+    pub(super) fn note_guess(&self, project_id: &str, mb: Option<u32>) {
+        let guesses = &mut self.state().guesses;
+        match mb {
+            Some(mb) => guesses.insert(project_id.to_owned(), mb),
+            None => guesses.remove(project_id),
+        };
     }
 
     /// Takes what an earlier server kept of commands, the oldest first.
@@ -364,14 +432,27 @@ pub(super) struct Pass<'a> {
 }
 
 impl Pass<'_> {
-    /// The command is over: learns from it, and says what it used at most.
-    pub(super) fn end(self, was_killed: bool) -> Option<u32> {
+    /// The command is over: learns from it, and says what was seen of it.
+    pub(super) fn end(self, was_killed: bool) -> Seen {
         let mut state = self.gate.state();
         let running = state.running.get(self.wanted.container);
-        let seen_mb = running.and_then(|running| running.seen_mb);
+        let seen = Seen {
+            peak_mb: running.and_then(|running| running.seen_mb),
+            was_alone: running.is_some_and(|running| !running.had_company),
+            was_kept_alone: running.is_some_and(|running| running.is_alone),
+        };
+        let key = self.wanted.key();
+        if !was_killed {
+            state.alone.remove(&key);
+        } else {
+            if state.alone.len() >= KNOWN_COMMANDS_MAX {
+                state.alone.clear();
+            }
+            state.alone.insert(key);
+        }
         let was_short = !was_killed && self.began.elapsed() < TOO_SHORT_TO_SEE;
         // One that was killed unseen wanted more than was expected of it.
-        let known = seen_mb.or(if was_killed {
+        let known = seen.peak_mb.or(if was_killed {
             Some(self.expected_mb)
         } else {
             was_short.then_some(0)
@@ -384,7 +465,7 @@ impl Pass<'_> {
             let project_id = &self.wanted.environment.project_id;
             state.learn_command(project_id, self.wanted.command, peak);
         }
-        seen_mb
+        seen
     }
 }
 
