@@ -118,10 +118,6 @@ impl ContainerRuntime {
     pub(super) fn balance_once(&self) {
         let _one_at_a_time = lock(&self.jobs.balancing);
         let jobs = self.jobs.live();
-        if let [only] = &jobs[..] {
-            only.allow_memory(only.environment.memory_mb);
-            return;
-        }
         let Some(machine) = self.gate.machine().filter(|_| !jobs.is_empty()) else {
             return;
         };
@@ -129,6 +125,14 @@ impl ContainerRuntime {
         let taken = self.gate.used_by_others(&names) + u64::from(ENGINE_RESERVE_MB);
         let available_mb = u64::from(machine.memory_mb).saturating_sub(taken);
         let available_mb = u32::try_from(available_mb).unwrap_or(u32::MAX);
+        // Even a single job shares the engine with unrelated containers.
+        // Skip the usage probe only when its whole limit fits.
+        if let [only] = &jobs[..]
+            && available_mb >= only.environment.memory_mb
+        {
+            only.allow_memory(only.environment.memory_mb);
+            return;
+        }
         let (background, runs) = jobs.iter().partition::<Vec<_>, _>(|job| job.is_background);
         let needs = runs
             .iter()

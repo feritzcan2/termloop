@@ -2,10 +2,9 @@
 //! most of the time, so a run holds nothing but what its container uses at
 //! rest; its commands are what needs memory.
 //!
-//! It rather starts one too many than lets an agent wait for nothing: a
-//! command counts with what it was itself seen to use before, one that nobody
-//! knows with little, and one that runs with what it uses now. When that goes
-//! wrong the engine kills one, which then runs again with nothing beside it.
+//! Prefer a command's own measurements. For unfamiliar commands, use recent
+//! peaks from the same Project and image. While commands run, account for
+//! their current usage as well.
 //! What does not fit waits in line, and after a while only for memory that is
 //! really in use. Nothing here is ever held under the core lock.
 
@@ -35,8 +34,7 @@ const MEASURED_RUNS_RECENT: usize = 10;
 const MEASURED_COMMANDS_RECENT: usize = 5;
 const KNOWN_COMMANDS_MAX: usize = 2_000;
 const EXPECTED_MIN_MB: u32 = 128;
-/// What a command nobody measured has to find free. Agents hardly ever send
-/// the same one twice, and most stay far below what their Project may need.
+/// Minimum estimate for an unfamiliar command unless it only reads.
 const START_MB: u32 = 512;
 /// What a command of a Project may need that nobody looked at yet.
 const UNKNOWN_MB: u32 = 2_048;
@@ -211,15 +209,16 @@ impl State {
             .min(environment.memory_mb)
     }
 
-    /// What a heavy command of this Project needs.
-    fn expected_of_project(&self, environment: &ProjectRunEnvironment) -> u32 {
-        let limit_mb = environment.memory_mb;
+    fn estimate_from_runs(&self, environment: &ProjectRunEnvironment) -> Option<u32> {
         self.runs_of(environment)
             .filter(|peaks| peaks.len() >= MEASURED_RUNS_MIN || is_open(peaks))
-            .map_or_else(
-                || self.unknown(environment),
-                |peaks| with_margin(peaks, limit_mb),
-            )
+            .map(|peaks| with_margin(peaks, environment.memory_mb))
+    }
+
+    /// What a heavy command of this Project needs.
+    fn expected_of_project(&self, environment: &ProjectRunEnvironment) -> u32 {
+        self.estimate_from_runs(environment)
+            .unwrap_or_else(|| self.unknown(environment))
     }
 
     fn expected(&self, wanted: &Wanted) -> u32 {
@@ -228,7 +227,11 @@ impl State {
         match self.commands.get(&wanted.key()) {
             Some(peaks) => with_margin(peaks, limit_mb),
             None if light::only_reads(wanted.command) => EXPECTED_MIN_MB.min(limit_mb),
-            None => START_MB.min(limit_mb),
+            None => self
+                .estimate_from_runs(environment)
+                .unwrap_or_default()
+                .max(START_MB)
+                .min(limit_mb),
         }
     }
 

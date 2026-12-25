@@ -82,7 +82,7 @@ fn a_command_is_expected_to_need_what_it_used_before() {
             .unwrap()
             .expected_mb
     };
-    // Nothing is known of it, whatever its Project needs.
+    // No measurements yet.
     assert_eq!(expected("make"), START_MB);
     assert_eq!(gate.expected_of_project(&acme), 2_048);
     for peak in [1_000, 2_000] {
@@ -97,7 +97,8 @@ fn a_command_is_expected_to_need_what_it_used_before() {
     assert_eq!(gate.measured(&acme), None);
     gate.learn_run(&run_record(&acme, 1_500, false));
     assert_eq!(gate.expected_of_project(&acme), 2_600);
-    assert_eq!(expected("make"), START_MB);
+    assert_eq!(expected("make"), 2_600);
+    assert_eq!(expected("cat a | head"), EXPECTED_MIN_MB);
     assert_eq!(gate.measured(&acme), Some((2_000, 3)));
 
     // The same command, in this Project only.
@@ -124,6 +125,34 @@ fn a_command_is_expected_to_need_what_it_used_before() {
         None
     );
     assert_eq!(expected("ls"), EXPECTED_MIN_MB);
+}
+
+#[test]
+fn new_builds_queue_by_project_and_image_while_reads_can_pass() {
+    let gate = gate(4_096);
+    let acme = limited("acme", 4_096);
+    for _ in 0..MEASURED_RUNS_MIN {
+        gate.learn_run(&run_record(&acme, 2_000, false));
+    }
+    let first = try_now(&gate, wanted(&acme, "a", "make test")).unwrap();
+    assert_eq!(first.expected_mb, 2_600);
+    assert_eq!(
+        try_now(&gate, wanted(&acme, "b", "make all")).err(),
+        Some(NoRoom::Busy)
+    );
+    assert!(try_now(&gate, wanted(&acme, "b", "cat README")).is_ok());
+    let other = ProjectRunEnvironment {
+        image: "other".into(),
+        ..acme.clone()
+    };
+    assert_eq!(
+        try_now(&gate, wanted(&other, "b", "make all"))
+            .unwrap()
+            .expected_mb,
+        START_MB
+    );
+    drop(first);
+    assert!(try_now(&gate, wanted(&acme, "b", "make all")).is_ok());
 }
 
 #[test]

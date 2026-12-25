@@ -30,6 +30,12 @@ fn two_jobs_share_the_engine_and_one_has_it_back_when_alone() {
     assert_eq!(second.allowed_mb(), first.allowed_mb());
 
     second.remove();
+    runtime
+        .gate
+        .note_use([(first.name.clone(), 1_024), ("other".into(), 3_000)].into());
+    runtime.balance_once();
+    assert_eq!(first.allowed_mb(), 8_192 - 512 - 3_000);
+    runtime.gate.note_use(Default::default());
     runtime.balance_once();
     assert_eq!(first.allowed_mb(), 6_000);
     let last = cli.calls_of("update").pop().unwrap();
