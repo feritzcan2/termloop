@@ -1,9 +1,11 @@
 //! Go and .NET.
 
+use std::collections::BTreeSet;
+
 use serde_json::Value;
 use termloop_domain::EnvironmentTool;
 
-use super::files::{Files, element, is_dotnet_project, is_solution, join};
+use super::files::{Files, is_dotnet_project, is_solution, join};
 use super::recipe::{DOCKER_HUB, MICROSOFT, MissingReason, Note, RUN_CACHE, Recipe, inside};
 use super::versions::Version;
 
@@ -11,6 +13,9 @@ use super::versions::Version;
 const GO_DEFAULT: [u32; 2] = [1, 24];
 const GO_OLDEST: u32 = 21;
 const DOTNET_PROJECTS_MAX: usize = 3;
+const DOTNET_PINNED: &str = "global.json";
+/// So many runtimes that are not there are named.
+const RUNTIMES_NAMED_MAX: usize = 4;
 
 pub(super) fn add_go(files: &Files, recipe: &mut Recipe) {
     let (folders, left_out) = files.folders(&["go.mod"]);
@@ -83,6 +88,7 @@ pub(super) fn add_dotnet(files: &Files, recipe: &mut Recipe) {
         MICROSOFT,
         280,
     );
+    add_runtimes(files, version.part(0), recipe);
     recipe.sets("DOTNET_ROOT", "/usr/share/dotnet");
     recipe.sets("DOTNET_CLI_TELEMETRY_OPTOUT", "1");
     recipe.sets("DOTNET_NOLOGO", "1");
@@ -113,10 +119,90 @@ pub(super) fn add_dotnet(files: &Files, recipe: &mut Recipe) {
     }
 }
 
+/// The runtimes the Project's tests need beside the one its SDK brings: a
+/// program for an older release does not start on a newer one by itself.
+/// Versions of .NET lie side by side in one folder.
+fn add_runtimes(files: &Files, sdk: u32, recipe: &mut Recipe) {
+    let mut wanted = files
+        .named(states_frameworks)
+        .into_iter()
+        .filter_map(|(_, text)| text)
+        .flat_map(frameworks)
+        .collect::<BTreeSet<_>>();
+    wanted.extend(pinned_runtimes(files));
+    wanted.retain(|version| version.part(0) != sdk);
+    let mut unknown = vec![];
+    for version in wanted {
+        let Some(line) = line(version.part(0)).filter(|_| version.part(1) == 0) else {
+            unknown.push(version.to_string());
+            continue;
+        };
+        // It has the runtime of ASP.NET Core and the one below that.
+        recipe.copy(
+            format!("{MICROSOFT}/dotnet/aspnet:{version}-{line}"),
+            "/usr/share/dotnet/shared",
+            MICROSOFT,
+            100,
+        );
+    }
+    if !unknown.is_empty() {
+        let mut names = unknown[..unknown.len().min(RUNTIMES_NAMED_MAX)].join(", ");
+        if unknown.len() > RUNTIMES_NAMED_MAX {
+            names.push_str(" and others");
+        }
+        // Every agent reads what the commands before its run printed.
+        recipe.lays_out(format!(
+            "echo 'No runtime is installed here for .NET {names}. Tests for it cannot run here; run those for the other target frameworks.'"
+        ));
+    }
+}
+
+fn states_frameworks(name: &str) -> bool {
+    is_dotnet_project(name) || name == "Directory.Build.props"
+}
+
+/// The releases of .NET that a project file names as its targets, under any
+/// condition. What is no plain version, like a variable, is left out.
+fn frameworks(text: &str) -> impl Iterator<Item = Version> + '_ {
+    text.split("<TargetFramework")
+        .skip(1)
+        .filter_map(|element| {
+            let element = element.strip_prefix('s').unwrap_or(element);
+            let (attributes, rest) = element.split_once('>')?;
+            (attributes.is_empty() || attributes.starts_with(char::is_whitespace))
+                .then(|| rest.split('<').next())?
+        })
+        .flat_map(|named| named.split(';'))
+        .filter_map(|framework| {
+            let framework = framework.trim().split('-').next()?;
+            let version = framework
+                .strip_prefix("netcoreapp")
+                .or_else(|| framework.strip_prefix("net"))?;
+            // `net48` is not one of these.
+            Version::parse(version).filter(|version| version.len() == 2)
+        })
+}
+
+/// The runtimes that `global.json` asks its own build scripts to install.
+fn pinned_runtimes(files: &Files) -> Vec<Version> {
+    let pinned = files.read("", DOTNET_PINNED).unwrap_or_default();
+    let pinned = serde_json::from_str::<Value>(pinned).unwrap_or_default();
+    let Some(runtimes) = pinned["tools"]["runtimes"].as_object() else {
+        return vec![];
+    };
+    runtimes
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|version| Version::parse(version.as_str()?))
+        .filter(|version| version.len() == 3)
+        .map(|version| version.cut(2))
+        .collect()
+}
+
 /// The image's tag, the version, and the file that said so.
 fn sdk(files: &Files, recipe: &mut Recipe) -> Option<(String, Version, Option<String>)> {
-    const PINNED: &str = "global.json";
-    if let Some(text) = files.read("", PINNED) {
+    if let Some(text) = files.read("", DOTNET_PINNED) {
         let pinned = serde_json::from_str::<Value>(text).unwrap_or_default();
         if let Some(said) = pinned["sdk"]["version"].as_str() {
             let version = Version::parse(said).filter(|version| version.len() == 3);
@@ -127,7 +213,7 @@ fn sdk(files: &Files, recipe: &mut Recipe) -> Option<(String, Version, Option<St
                     MissingReason::VersionUnsupported,
                     ".NET SDK",
                     Some(said),
-                    PINNED,
+                    DOTNET_PINNED,
                 );
                 return None;
             };
@@ -141,28 +227,15 @@ fn sdk(files: &Files, recipe: &mut Recipe) -> Option<(String, Version, Option<St
             return Some((
                 format!("{version}-{line}"),
                 version,
-                Some(PINNED.to_owned()),
+                Some(DOTNET_PINNED.to_owned()),
             ));
         }
     }
     // A newer SDK builds for older frameworks, too.
     let newest = files
-        .named(|name| is_dotnet_project(name) || name == "Directory.Build.props")
+        .named(states_frameworks)
         .into_iter()
-        .filter_map(|(path, text)| {
-            let text = text?;
-            let said =
-                element(text, "TargetFramework").or_else(|| element(text, "TargetFrameworks"))?;
-            let version = said
-                .split(';')
-                .filter_map(|framework| {
-                    let version = framework.trim().strip_prefix("net")?;
-                    Version::parse(version.split('-').next()?)
-                        .filter(|version| version.len() == 2 && version.part(0) >= 5)
-                })
-                .max()?;
-            Some((version, path))
-        })
+        .filter_map(|(path, text)| Some((frameworks(text?).max()?, path)))
         .max_by(|left, right| left.0.cmp(&right.0));
     let Some((version, path)) = newest else {
         let (path, _) = files.named(is_dotnet_project).into_iter().next()?;

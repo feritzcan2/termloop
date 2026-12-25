@@ -7,6 +7,8 @@ use super::automation::RUBY;
 use super::*;
 use crate::runtime::playbook_evaluation::environment_setup::agent::{SeenWorkbench, Workbench};
 use crate::runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
+use crate::runtime::playbook_evaluation::run_container::tests::git_copy::small_repository_of;
+use crate::runtime::playbook_evaluation::run_container::{ContainerProgram, ContainerRuntime};
 use crate::session_launch::{AgentMcpRole, PlannedEvaluator, planned_evaluator};
 
 pub(super) fn ruby(check: &str) -> Value {
@@ -30,7 +32,39 @@ impl Drop for CalledOff {
     }
 }
 
+/// Everything a real engine's own label is on goes with this.
+pub(super) struct Leaves(std::sync::Arc<ContainerRuntime>);
+
+impl Drop for Leaves {
+    fn drop(&mut self) {
+        for volume in self.0.cache_volumes().unwrap_or_default() {
+            self.0.remove_cache_volume(&volume);
+        }
+        for image in self.0.environment_images().unwrap_or_default() {
+            self.0.remove_environment_image(&image);
+        }
+    }
+}
+
 impl Setting {
+    /// Prepares a repository of these files with this machine's own engine.
+    pub(super) fn on_this_engine(&mut self, files: &[(&str, &str)]) -> Leaves {
+        self.holds(files);
+        let folder = &self.repository.folder;
+        std::fs::create_dir_all(folder).unwrap();
+        for (name, text) in files {
+            std::fs::write(folder.join(name), text).unwrap();
+        }
+        *self.repository.git.lock().unwrap() = Some(small_repository_of(folder));
+        let engine = std::sync::Arc::new(ContainerRuntime::new(
+            ContainerProgram::Docker,
+            &self.run.root,
+        ));
+        engine.note_machine(engine.machine());
+        self.run.runtime.configure_run_containers(engine.clone());
+        Leaves(engine)
+    }
+
     /// Does the setup that is due, with `agent` at its workbench once one is
     /// asked. It leaves when `agent` returns.
     pub(super) fn sets_up_with(
@@ -294,41 +328,13 @@ fn one_that_is_called_off_lets_its_agent_go() {
 #[test]
 #[ignore = "needs a Docker engine and the internet, and pulls buildpack-deps:bookworm"]
 fn a_real_engine_repeats_what_an_agent_found_out() {
-    use crate::runtime::playbook_evaluation::run_container::tests::git_copy::small_repository_of;
-    use crate::runtime::playbook_evaluation::run_container::{ContainerProgram, ContainerRuntime};
-
-    /// Everything this engine's own label is on.
-    struct Leaves(std::sync::Arc<ContainerRuntime>);
-    impl Drop for Leaves {
-        fn drop(&mut self) {
-            for volume in self.0.cache_volumes().unwrap_or_default() {
-                self.0.remove_cache_volume(&volume);
-            }
-            for image in self.0.environment_images().unwrap_or_default() {
-                self.0.remove_environment_image(&image);
-            }
-        }
-    }
-
     const FILES: [(&str, &str); 2] = [
         ("Gemfile", "source 'https://rubygems.org'\ngem 'rake'\n"),
         ("Rakefile", "task(:test) { puts 'tests ran' }\n"),
     ];
     let mut setting = Setting::automatic();
     setting.has_agent(true);
-    setting.holds(&FILES);
-    std::fs::create_dir_all(&setting.repository.folder).unwrap();
-    for (name, text) in FILES {
-        std::fs::write(setting.repository.folder.join(name), text).unwrap();
-    }
-    *setting.repository.git.lock().unwrap() = Some(small_repository_of(&setting.repository.folder));
-    let engine = std::sync::Arc::new(ContainerRuntime::new(
-        ContainerProgram::Docker,
-        &setting.run.root,
-    ));
-    let _leaves = Leaves(engine.clone());
-    engine.note_machine(engine.machine());
-    setting.run.runtime.configure_run_containers(engine);
+    let _leaves = setting.on_this_engine(&FILES);
 
     let submission = |script: &str| {
         json!({

@@ -319,6 +319,20 @@ fn hostile_text_never_reaches_the_image_or_a_command() {
                 "a.csproj",
                 text("<TargetFramework>net", "</TargetFramework>"),
             )],
+            vec![(
+                "a.csproj",
+                text("<TargetFrameworks>net9.0;net", "</TargetFrameworks>"),
+            )],
+            vec![
+                (
+                    "global.json",
+                    json(r#"{"tools":{"runtimes":{"dotnet":["8.0.1",""#, r#""]}}}"#),
+                ),
+                (
+                    "a.csproj",
+                    "<TargetFramework>net9.0</TargetFramework>".into(),
+                ),
+            ],
             vec![("pom.xml", text("<java.version>", "</java.version>"))],
             vec![
                 ("build.gradle", text("sourceCompatibility = '", "'")),
@@ -1167,5 +1181,6 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
 mod agent;
 mod agent_run;
 mod automation;
+mod dotnet;
 mod killed;
 mod registry_wait;
