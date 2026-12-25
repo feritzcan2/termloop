@@ -18,6 +18,8 @@ import { fixtureHeldRequest, fixtureRequestFlows, fixtureRequestsPort } from "..
 import { FIXTURE_RUNTIME, fixtureEnvironment, fixturePrepared, fixtureRunEnvironment } from "../src/renderer/transport/fixture/fixture-run-environment.js";
 import { createFixtureTransport, type FixtureTransportOptions } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { fixtureBuildProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
+import type { GitHubAppPort } from "../src/renderer/state/github-app.js";
+import { AgentRulesSection } from "../src/renderer/ui/AgentRules.js";
 import { App } from "../src/renderer/ui/App.js";
 import { RequestPage } from "../src/renderer/ui/Request.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
@@ -36,9 +38,9 @@ describe("the words of an environment", () => {
   it("say every state in one line, over the Project only while something is missing", () => {
     const lines = ["storefront", "ledger", "mobile", "catalog", "checkout", "orders", "payments", "billing", "search", "mailer"].map((id) => { const { line, open, working } = of(`proj-${id}`); return [line, open, working]; });
     expect(lines).toEqual([
-      ["Preparing: waiting for its turn", true, true],
-      ["Preparing: installing packages", true, true],
-      ["Setup agent is fixing this: the server does not know Java 25 (pom.xml)", true, true],
+      ["TermLoop prepares this Project when it is its turn.", true, true],
+      ["TermLoop is downloading the packages.", true, true],
+      ["The setup agent is working out how to build it.", true, true],
       ["Not prepared yet: the server cannot read the repository", true, false],
       ["Agents can write code here, but not test it.", true, false],
       ["Agents cannot write or test code here.", true, false],
@@ -52,16 +54,19 @@ describe("the words of an environment", () => {
 
   it("follow another try while agents already have a place to write", () => {
     const { automation } = fixturePrepared("proj-checkout", NOW);
-    expect(environmentState({ automation: { ...automation!, canRetry: false }, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: [], source: "recipe" } })).toMatchObject({ line: "Preparing: installing the tools", why: null, again: null });
+    expect(environmentState({ automation: { ...automation!, canRetry: false }, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: [], source: "recipe" } })).toMatchObject({ line: "TermLoop is installing the tools this Project needs.", why: null, again: null });
+    const tools = [{ name: "dotnet", version: "9" }, { name: "node", version: "22" }, { name: "pnpm", version: "10" }, { name: "java", version: "21" }] as const;
+    const doing = (count: number) => environmentState({ automation: automation!, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: tools.slice(0, count) } })!.doing;
+    expect([1, 3, 4].map(doing)).toEqual(["TermLoop is installing .NET 9", "TermLoop is installing .NET 9, Node.js 22, and pnpm 10", "TermLoop is installing .NET 9, Node.js 22, and more"]);
     expect(environmentState({ automation: automation!, setUp: { state: "failed", step: "image", startedAtEpochMs: NOW, tools: [] } })!.line).toContain("not test it");
   });
 
   it("name what was tried, but not an agent that was never there", () => {
-    expect(of("proj-orders").attempts.map(({ words }) => words)).toEqual(["The usual way: the packages could not be downloaded", "Basic tools only: the tools could not be installed"]);
+    expect(of("proj-orders").attempts.map(({ words }) => words)).toEqual(["The usual way: the packages could not be downloaded", "Basic tools only"]);
     const unknown: ProjectEnvironmentAutomationDto = { state: "general", explanation: "x", attempts: [{ source: "recipe", failure: "notRecognised", detail: "node 0.10 (package.json)" }, { source: "agent", failure: "agentUnavailable" }], canRetry: true };
-    expect(environmentState({ automation: unknown })!.attempts).toEqual([{ words: "The usual way: the server does not know node 0.10 (package.json)", output: null }]);
+    expect(environmentState({ automation: unknown })!).toMatchObject({ title: "Agents cannot test here", sentence: "The server does not know node 0.10 (package.json). Agents can still change code.", attempts: [] });
     // What failed on the way to the one that is on is over; what failed after it is not.
-    expect(environmentState({ automation: { ...unknown, state: "ready", level: "recipe" } })!.attempts).toHaveLength(1);
+    expect(environmentState({ automation: { ...unknown, state: "ready", level: "recipe", attempts: [{ source: "recipe", failure: "buildFailed", output: "no" }] } })!.attempts).toHaveLength(1);
     const made: ProjectEnvironmentAutomationDto = { state: "ready", level: "agent", explanation: "x", attempts: [{ source: "recipe", failure: "buildFailed" }], canRetry: true };
     expect(environmentState({ automation: made })!.attempts).toEqual([]);
   });
@@ -129,7 +134,7 @@ describe("the pages", () => {
 
   it("say over a Project what is missing, and nothing once it is ready", async () => {
     await open("#/projects/proj-ledger");
-    expect(line()!.textContent).toBe("Preparing: installing packages");
+    expect(line()!.textContent).toBe("TermLoop is downloading the packages.");
     await open("#/projects/proj-checkout/workflow");
     expect(line()!.querySelector("[role=status]")!.textContent).toBe("Agents can write code here, but not test it. Why?");
     for (const id of ["payments", "billing", "search", "mailer"]) { await open(`#/projects/proj-${id}`); expect(line(), id).toBeNull(); }
@@ -145,11 +150,11 @@ describe("the pages", () => {
     expect([why.getAttribute("aria-expanded"), told.hidden]).toEqual(["false", true]);
     await press(line()!, "Why?");
     expect([why.getAttribute("aria-expanded"), told.hidden]).toEqual(["true", false]);
-    expect(told.textContent).toContain("because the tools could not be installed.");
+    expect(told.textContent).toContain("The tools could not be installed.");
     expect(told.querySelectorAll("li details")).toHaveLength(2);
     expect(told.textContent).toContain("ERR_PNPM_FETCH_404");
     await press(line()!, "Try again");
-    expect(line()!.textContent).toBe("Preparing: installing the tools");
+    expect(line()!.textContent).toBe("TermLoop is installing Node.js 22 and pnpm 10.");
     await pass(20_000);
     expect(line()).toBeNull();
   });
@@ -162,8 +167,9 @@ describe("the pages", () => {
     expect(line()!.querySelectorAll("button")).toHaveLength(1);
     await open("#/projects/proj-orders/settings/run-environment");
     expect(document.activeElement).toBe(section());
-    expect(host.querySelectorAll(".settings-page :is(button, form, textarea)")).toHaveLength(0);
-    expect(host.querySelector("#agent-rules")!.textContent).toContain("**/CLAUDE.md");
+    expect(host.querySelectorAll(".project-settings :is(.button.primary, input, select, textarea)")).toHaveLength(0);
+    await act(async () => host.querySelector<HTMLElement>("[aria-label='Show the protected paths']")!.click());
+    expect(host.querySelector(".project-settings pre")!.textContent).toContain("**/CLAUDE.md");
   });
 
   it("say Docker is down only once to an admin", async () => {
@@ -182,9 +188,9 @@ describe("the pages", () => {
 
   it("say every state in the settings, with no form for the environment", async () => {
     for (const [id, said, again] of [
-      ["payments", "Agents build and test this Project on the server.", "Prepare again"], ["notify", "wrong or expired", "Replace password"],
-      ["billing", "only documents", undefined], ["search", "Set up by hand.", "Let TermLoop prepare it"], ["mailer", "Turned off.", "Let TermLoop prepare it"], ["catalog", "Not prepared yet", "Try again"],
-      ["infra", "Packages come from pkgs.acme.example.", "Add password"], ["checkout", "own build did not work", "Try again"], ["ledger", "Preparing: installing packages", undefined],
+      ["payments", "Agents build and test this Project on the server.", "Prepare again"], ["notify", "Needs a new password", "Replace password"],
+      ["billing", "only documents", undefined], ["search", "Set up by hand", "Let TermLoop prepare it"], ["mailer", "Turned off", "Let TermLoop prepare it"], ["catalog", "Not prepared yet", "Try again"],
+      ["infra", "until the server can read packages from pkgs.acme.example.", "Add password"], ["checkout", "The Project did not build.", "Try again"], ["ledger", "TermLoop is downloading the packages, step 2 of 3. Started", undefined],
     ] as const) {
       await open(`#/projects/proj-${id}/settings`);
       expect(section().textContent, id).toContain(said);
@@ -193,7 +199,7 @@ describe("the pages", () => {
     }
     await open("#/projects/proj-payments/settings");
     await press(section(), "Prepare again");
-    expect(section().textContent).toContain("Preparing: installing the tools");
+    expect(section().textContent).toContain("TermLoop is installing Node.js 22 and pnpm 10, step 1 of 3.");
   });
 
   it("say when the server does not begin anew", async () => {
@@ -207,27 +213,44 @@ describe("the pages", () => {
     expect(section().textContent).toContain("The server begins anew.");
   });
 
-  it("keep the protected paths and fix attempts", async () => {
+  it("keep the protected paths and fix attempts, with Save only for a change", async () => {
     await open("#/projects/proj-payments/settings");
-    const rules = host.querySelector<HTMLElement>("#agent-rules")!;
-    const save = () => button(rules, "Save")!;
-    expect(rules.querySelector("textarea")!.value).toBe(".github/**\n**/CLAUDE.md");
-    expect(save().disabled).toBe(true);
-    const type = (field: HTMLInputElement, value: string) => act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(field, value);
-      field.dispatchEvent(new Event("input", { bubbles: true }));
+    const page = () => host.querySelector<HTMLElement>(".project-settings")!;
+    const attempts = () => page().querySelector("select")!;
+    const set = (field: HTMLSelectElement | HTMLTextAreaElement, value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+      field.dispatchEvent(new Event(field.matches("select") ? "change" : "input", { bubbles: true }));
     });
-    await type(rules.querySelector("input")!, "9");
-    await press(rules, "Save");
-    expect(rules.querySelector("[role=alert]")!.textContent).toBe("Fix attempts: write a whole number from 0 to 5.");
-    await type(rules.querySelector("input")!, "0");
-    await press(rules, "Save");
-    expect(rules.textContent).toContain("Saved.");
-    expect(save().disabled).toBe(true);
+    expect(button(page(), "Save")).toBeUndefined();
+    expect([...attempts().options].map(({ text }) => text)).toEqual(["Off", "1", "2", "3", "4", "5"]);
+    await set(attempts(), "0");
+    await press(page(), "Cancel");
+    expect([attempts().value, button(page(), "Save")]).toEqual(["2", undefined]);
+    await press(page(), "Change");
+    expect(page().querySelector("textarea")!.value).toBe(".github/**\n**/CLAUDE.md");
+    await set(page().querySelector("textarea")!, ".github/**");
+    await set(attempts(), "0");
+    await press(page(), "Save");
+    expect(page().textContent).toContain("Saved.");
+    expect(page().textContent).toContain("1 pattern no agent may change.");
+    expect(page().textContent).toContain("Agents fix nothing");
+    expect([button(page(), "Save"), page().querySelector("textarea")]).toEqual([undefined, null]);
     // Saving would undo what is under way.
     await open("#/projects/proj-ledger/settings");
-    await type(host.querySelector<HTMLInputElement>("#agent-rules input")!, "1");
-    expect(button(host.querySelector<HTMLElement>("#agent-rules")!, "Save")!.disabled).toBe(true);
+    await set(attempts(), "1");
+    expect(button(page(), "Save")!.disabled).toBe(true);
+    expect(page().textContent).toContain("You can save once the Project is prepared.");
+  });
+
+  it("warn where a fix could not be pushed", async () => {
+    const waits = async (contentsPermission: "write" | "readOnly") => {
+      const playbook = { ...project("proj-payments").playbook!, milestones: project("proj-payments").playbook!.milestones.map((step, index) => index ? step : { ...step, fixerTeamAgentId: "agent-code-fixer" }) };
+      const port = { status: async () => ({ ok: true, value: { state: "connected", projects: [{ projectId: "proj-payments", projectName: "Payments", installation: "installed", contentsPermission }] } }) } as unknown as GitHubAppPort;
+      await render(createElement(AgentRulesSection, { key: contentsPermission, configuration: SAVED, port: null, ready: true, playbook, github: { admin: true, connected: true, port }, onSaved: async () => {} }));
+      return host.textContent;
+    };
+    expect(await waits("readOnly")).toContain("Raise Contents to \"Read and write\"");
+    expect(await waits("write")).not.toContain("Raise Contents");
   });
 
   const why = () => [...host.querySelectorAll("main a, .proposal a, a")].find((value) => value.textContent === "Why?")?.getAttribute("href");

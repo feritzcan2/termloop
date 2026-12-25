@@ -22,7 +22,7 @@ const NO_AGENT: ProjectEnvironmentAttemptDto = { source: "agent", failure: "agen
 const READY = automation("ready", "Agents build and test this Project on the server.", { level: "recipe" });
 
 function settingUp(step: ProjectRunEnvironmentSetUpDto["step"], startedAtEpochMs: number, source: ProjectRunEnvironmentSetUpDto["source"] = "recipe", attempts: ProjectEnvironmentAttemptDto[] = []): Prepared {
-  return { ...automation("settingUp", "The server is preparing the environment.", { canRetry: false, attempts }), setUp: { state: "running", step, startedAtEpochMs, tools: [], ...(source ? { source } : {}) } };
+  return { ...automation("settingUp", "The server is preparing the environment.", { canRetry: false, attempts }), setUp: { state: "running", step, startedAtEpochMs, tools: step === "agent" ? [] : [{ name: "node", version: "22" }, { name: "pnpm", version: "10" }], ...(source ? { source } : {}) } };
 }
 
 /** How far the server is with each demo Project: every state there is. */
@@ -30,7 +30,7 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
   switch (projectId) {
     case "proj-storefront": return automation("queued", "The server prepares the environment as soon as it is this Project's turn.");
     case "proj-ledger": return settingUp("cache", now - 6 * 60_000);
-    case "proj-mobile": return settingUp("trial", now - 9 * 60_000, "agent", [{ source: "recipe", failure: "notRecognised", detail: "Java 25 (pom.xml)" }]);
+    case "proj-mobile": return settingUp("agent", now - 9 * 60_000, "agent", [{ source: "recipe", failure: "notRecognised", detail: "Java 25 (pom.xml)" }]);
     case "proj-catalog": return automation("waiting", "The server cannot read the repository right now.", { waitingFor: "repository" });
     case "proj-checkout": return automation("general", "Agents can change code here but not build or test it, because the Project's own build did not work there.", {
       level: "general",

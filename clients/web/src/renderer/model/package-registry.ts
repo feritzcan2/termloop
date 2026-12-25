@@ -56,16 +56,16 @@ export function refusalWords(refusal: PackageRegistryRefusal | undefined, host: 
   return (refusal && REFUSALS[refusal]) || "The server did not do it.";
 }
 
-export type RegistryRow = Readonly<{ host: string; kind?: PackageRegistryKind | undefined; label: string; tone: "passed" | "blocked" | "waiting"; /** The server has a password for it. */ stored: boolean; rejected: boolean; projectIds: readonly string[] }>;
+export type RegistryRow = Readonly<{ host: string; kind?: PackageRegistryKind | undefined; label: string; tone: "passed" | "waiting" | "pending"; /** The server has a password for it. */ stored: boolean; rejected: boolean; projectIds: readonly string[] }>;
 
 /** Every registry in one list, first those that need somebody. */
 export function registryRows({ registries, needed }: PackageRegistryStatusDto): readonly RegistryRow[] {
   const stored = registries.map(({ host, kind, state, projectIds }): RegistryRow => ({
     host, kind, projectIds, stored: true, rejected: state === "rejected",
-    ...state === "accepted" ? { label: "Works", tone: "passed" } : state === "rejected" ? { label: "Wrong or expired", tone: "blocked" } : { label: "Not checked yet", tone: "waiting" },
+    ...state === "accepted" ? { label: "Works", tone: "passed" } : state === "rejected" ? { label: "Wrong or expired", tone: "waiting" } : { label: "Not checked yet", tone: "pending" },
   }));
   return [
-    ...needed.map(({ host, kind, projectIds }): RegistryRow => ({ host, kind, projectIds, stored: false, rejected: false, label: "Password missing", tone: "blocked" })),
+    ...needed.map(({ host, kind, projectIds }): RegistryRow => ({ host, kind, projectIds, stored: false, rejected: false, label: "Password missing", tone: "waiting" })),
     ...stored.filter(({ rejected }) => rejected), ...stored.filter(({ rejected }) => !rejected),
   ];
 }

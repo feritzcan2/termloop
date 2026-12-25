@@ -1,8 +1,33 @@
-import type { PackageRegistryKind, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectEnvironmentLevel, ProjectEnvironmentWait, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpFailure, ProjectRunEnvironmentSetUpStep } from "@termloop/contract/current";
+import type { PackageRegistryKind, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectEnvironmentLevel, ProjectEnvironmentWait, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpFailure, ProjectRunEnvironmentSetUpStep, ProjectRunEnvironmentToolDto, ProjectRunEnvironmentToolName } from "@termloop/contract/current";
 import type { RunEnvironmentStatus } from "../state/run-environment.js";
+import { dockerDown, downTitle } from "./docker-down.js";
 import { cleanLine } from "./untrusted.js";
+import { capitalized } from "./workflow-facts.js";
 
-const STEPS: Record<ProjectRunEnvironmentSetUpStep, string> = { image: "installing the tools", cache: "installing packages", trial: "building it once", agent: "an agent works it out" };
+const TOOLS: Record<ProjectRunEnvironmentToolName, string> = { node: "Node.js", npm: "npm", pnpm: "pnpm", yarn: "Yarn", rust: "Rust", python: "Python", pip: "pip", uv: "uv", go: "Go", dotnet: ".NET", java: "Java", maven: "Maven", gradle: "Gradle" };
+/** More are too long for a line. */
+const TOOLS_NAMED = 3;
+
+/** Who does what at each step, so that nobody wonders whether to do it. */
+function doingAt({ step, tools }: ProjectRunEnvironmentSetUpDto): string {
+  switch (step) {
+    case "image": return `TermLoop is installing ${toolNames(tools)}`;
+    case "cache": return "TermLoop is downloading the packages";
+    case "trial": return "TermLoop is building the Project once to check it";
+    case "agent": return "The setup agent is working out how to build it";
+    default: return PREPARES;
+  }
+}
+const PREPARES = "TermLoop is preparing this Project";
+
+function toolNames(tools: readonly ProjectRunEnvironmentToolDto[]): string {
+  const names = tools.slice(0, TOOLS_NAMED).map(({ name, version }) => cleanLine(`${TOOLS[name] ?? name} ${version}`, 40));
+  if (tools.length > TOOLS_NAMED) names.splice(-1, 1, "more");
+  return names.length ? new Intl.ListFormat("en").format(names) : "the tools this Project needs";
+}
+
+/** The way every setup takes; an agent comes before it when it has to. */
+const WAY: readonly ProjectRunEnvironmentSetUpStep[] = ["image", "cache", "trial"];
 
 const WAITS: Record<ProjectEnvironmentWait, string> = {
   docker: "Docker does not answer",
@@ -38,6 +63,23 @@ const FAILURES: Record<ProjectRunEnvironmentSetUpFailure, string> = {
   registryPasswordRejected: "the password for its packages was not accepted",
 };
 
+/** Where the words above do not stand alone. */
+const ALONE: Partial<Record<ProjectRunEnvironmentSetUpFailure, string>> = {
+  containerFailed: "The container could not be started",
+  diskLimit: "Preparing needed too much disk space",
+  timedOut: "Preparing took too long",
+  agentGaveUp: "The setup agent found no way",
+};
+
+/** What only an admin can end, in the words of a mark. The page about Docker
+    has its own, and the rest ends by itself. */
+const ADMIN_WAITS: Partial<Record<ProjectEnvironmentWait, string>> = {
+  dockerUnsupported: "Needs Docker",
+  trackedBranch: "Follows no branch",
+  repository: "The repository cannot be read",
+  registryPassword: "Needs a password",
+};
+
 const TRIED: Record<ProjectEnvironmentLevel, string> = { recipe: "The usual way", agent: "Setup agent", general: "Basic tools only", nothingToBuild: "Basic tools only" };
 
 function problemOf({ failure, detail }: ProjectEnvironmentAttemptDto): string {
@@ -54,6 +96,18 @@ export type EnvironmentAttemptView = Readonly<{ words: string; /** What it print
 export type EnvironmentRegistry = Readonly<{ host: string; kind?: PackageRegistryKind | undefined; reason: "missing" | "rejected" }>;
 
 export type EnvironmentState = Readonly<{
+  /** What it is, in two or three words, and one sentence that adds to it. */
+  title: string;
+  sentence: string;
+  tone: "passed" | "waiting" | "evaluating" | "off";
+  /** Who does what now, for a line of its own; null while nothing goes on. */
+  doing: string | null;
+  /** What else a reader wonders about it. */
+  note: string | null;
+  /** When what goes on now began. */
+  since: number | null;
+  /** What an admin has to do something about, or null. */
+  needs: string | null;
   /** The one line about it. */
   line: string;
   /** Said on the Project's pages too, not only in its settings. */
@@ -62,7 +116,7 @@ export type EnvironmentState = Readonly<{
   working: boolean;
   /** Behind "Why?"; null where the line says it all. */
   why: string | null;
-  /** What did not work, the newest last. */
+  /** What else did not work, the newest last. */
   attempts: readonly EnvironmentAttemptView[];
   /** The button that begins anew, or null. */
   again: "Try again" | "Prepare again" | "Let TermLoop prepare it" | null;
@@ -75,48 +129,96 @@ export type EnvironmentState = Readonly<{
 }>;
 
 /** An agent that was never there is not something that was tried. */
-function attemptViews(attempts: readonly ProjectEnvironmentAttemptDto[]): readonly EnvironmentAttemptView[] {
-  return attempts.filter(({ failure }) => failure !== "agentUnavailable").map((attempt) => ({ words: `${TRIED[attempt.source] ?? "Another way"}: ${problemOf(attempt)}`, output: attempt.output || null }));
+const real = ({ failure }: ProjectEnvironmentAttemptDto) => failure !== "agentUnavailable";
+
+/** `told` is what the sentence says already: only what it printed is left. */
+function attemptViews(attempts: readonly ProjectEnvironmentAttemptDto[], told?: ProjectEnvironmentAttemptDto | null): readonly EnvironmentAttemptView[] {
+  return attempts.filter(real).flatMap((attempt) => {
+    const who = TRIED[attempt.source] ?? "Another way";
+    const output = attempt.output || null;
+    if (attempt !== told) return [{ words: `${who}: ${problemOf(attempt)}`, output }];
+    return output ? [{ words: who, output }] : [];
+  });
 }
 
 const runs = (setUp: ProjectRunEnvironmentSetUpDto | undefined): setUp is ProjectRunEnvironmentSetUpDto => setUp?.state === "running";
 
-function preparing(setUp: ProjectRunEnvironmentSetUpDto | undefined, attempts: ProjectEnvironmentAutomationDto["attempts"]): string {
-  const last = attempts.at(-1);
-  if (setUp?.source === "agent") return last ? `Setup agent is fixing this: ${problemOf(last)}` : "Setup agent is preparing this Project";
-  return `Preparing: ${(setUp && STEPS[setUp.step]) ?? "getting ready"}`;
+function preparing(setUp: ProjectRunEnvironmentSetUpDto | undefined): Pick<EnvironmentState, "line" | "sentence" | "doing"> {
+  const doing = setUp ? doingAt(setUp) : PREPARES;
+  const at = setUp ? WAY.indexOf(setUp.step) + 1 : 0;
+  return { doing, line: `${doing}.`, sentence: at ? `${doing}, step ${at} of ${WAY.length}.` : `${doing}.` };
 }
 
+const PLAIN = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, docker: false, registry: null, since: null, needs: null, doing: null, note: null, tone: "waiting" } as const;
+const WORKS = { ...PLAIN, title: "Preparing…", open: true, working: true, tone: "evaluating", note: "It happens in Docker on the server. There is nothing for you to do." } as const;
+
 /** Null on a server that does not prepare environments. */
-export function environmentState({ automation, setUp }: Pick<RunEnvironmentStatus, "automation" | "setUp">): EnvironmentState | null {
+export function environmentState({ automation, setUp, runtime }: Pick<RunEnvironmentStatus, "automation" | "setUp"> & Partial<Pick<RunEnvironmentStatus, "runtime">>): EnvironmentState | null {
   if (!automation) return null;
-  const { state, level, waitingFor, canRetry, canTakeOver } = automation;
+  const { state, waitingFor, canRetry, canTakeOver, registry } = automation;
   const said = cleanLine(automation.explanation, 1_200);
-  const plain = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, docker: false, registry: null } as const;
-  const works = { ...plain, open: true, working: true } as const;
   const again = canRetry ? "Try again" : null;
-  const back = canTakeOver ? { again: "Let TermLoop prepare it", takeOver: true } as const : null;
   // Another try, while agents already have a place to write.
-  if (state === "settingUp" || state === "general" && runs(setUp)) return { ...works, line: preparing(runs(setUp) ? setUp : undefined, automation.attempts) };
-  const attempts = attemptViews(automation.attempts);
+  if (state === "settingUp" || state === "general" && runs(setUp)) {
+    const now = runs(setUp) ? setUp : undefined;
+    return { ...WORKS, ...preparing(now), since: now?.startedAtEpochMs ?? null, attempts: attemptViews(automation.attempts) };
+  }
+  if (state === "queued") return { ...WORKS, line: "TermLoop prepares this Project when it is its turn.", sentence: "TermLoop prepares this Project when it is its turn.", doing: "Waiting to be prepared" };
   // Also while agents build and test: only its packages are not renewed.
-  const { registry } = automation;
-  if (registry && state !== "queued") {
-    const host = cleanLine(registry.host, 260);
-    const rejected = registry.reason === "rejected";
-    // The server goes on by itself once it has the password.
-    return { ...plain, open: true, line: rejected ? `The password for ${host} is wrong or expired.` : `Packages come from ${host}.`, why: said, attempts, registry: { host: registry.host, kind: registry.kind, reason: rejected ? "rejected" : "missing" } };
-  }
+  if (registry) return passwordState(automation, registry);
   switch (state) {
-    case "queued": return { ...works, line: "Preparing: waiting for its turn" };
-    case "waiting": return { ...plain, open: true, line: `Not prepared yet: ${(waitingFor && WAITS[waitingFor]) ?? "the server cannot begin"}`, again, docker: waitingFor === "docker" || waitingFor === "dockerUnsupported" || waitingFor === "disk" };
-    case "general": return { ...plain, open: true, line: "Agents can write code here, but not test it.", why: said, attempts, again };
-    case "failed": return { ...plain, open: true, line: "Agents cannot write or test code here.", why: said, attempts, again };
-    // A try of the same kind failed after the one that is on: it is from before.
-    case "ready": return { ...plain, line: said, attempts: automation.attempts.some(({ source }) => source === level) ? attempts : [], again: canRetry ? "Prepare again" : null };
-    // Without the way back an admin took it already, and the reason says how far the server is.
-    case "manual": return back ? { ...plain, ...back, line: "Set up by hand. The server leaves it as it is." } : { ...plain, line: said, attempts, again };
-    case "off": return { ...plain, ...back, line: "Turned off. Agents only read code here." };
-    default: return { ...plain, line: said };
+    case "waiting": {
+      const wait = (waitingFor && WAITS[waitingFor]) ?? "the server cannot begin";
+      return { ...PLAIN, title: "Not prepared yet", sentence: `${capitalized(wait)}.`, needs: (waitingFor && ADMIN_WAITS[waitingFor]) ?? null, open: true, line: `Not prepared yet: ${wait}`, again, docker: waitingFor === "docker" || waitingFor === "dockerUnsupported" || waitingFor === "disk" };
+    }
+    case "general": case "failed": {
+      const last = automation.attempts.filter(real).at(-1) ?? null;
+      const problem = last && `${ALONE[last.failure] ?? capitalized(problemOf(last))}.`;
+      const writes = state === "general";
+      const title = writes ? "Agents cannot test here" : "Agents cannot work here";
+      return {
+        ...PLAIN, title, sentence: !problem ? said : writes ? `${problem} Agents can still change code.` : problem, needs: title, open: true,
+        line: writes ? "Agents can write code here, but not test it." : "Agents cannot write or test code here.", why: problem ?? said, attempts: attemptViews(automation.attempts, last), again,
+      };
+    }
+    case "ready": case "manual": {
+      const down = dockerDown(runtime?.state);
+      // Its environment is there, but nothing runs in it now.
+      if (down) return { ...PLAIN, title: downTitle(down), sentence: "Agents cannot build or test here until it is.", line: said, docker: true };
+      return state === "ready" ? readyState(automation, said) : manualState(automation, said);
+    }
+    case "nothingToBuild": return { ...PLAIN, title: "Ready", tone: "passed", sentence: said, line: said };
+    case "off": return { ...PLAIN, ...(canTakeOver ? TAKE_OVER : {}), title: "Turned off", tone: "off", sentence: "Agents only read code here.", line: "Turned off. Agents only read code here." };
+    default: return { ...PLAIN, title: "Not known", tone: "off", sentence: said, line: said };
   }
+}
+
+const TAKE_OVER = { again: "Let TermLoop prepare it", takeOver: true } as const;
+
+function readyState({ attempts, level, canRetry }: ProjectEnvironmentAutomationDto, said: string): EnvironmentState {
+  // A try of the same kind failed after the one that is on: it is from before.
+  const before = attempts.some(({ source }) => source === level);
+  return { ...PLAIN, title: "Ready", tone: "passed", sentence: said, line: said, attempts: before ? attemptViews(attempts, attempts.filter(real).at(-1)) : [], again: canRetry ? "Prepare again" : null };
+}
+
+function manualState({ attempts, canRetry, canTakeOver }: ProjectEnvironmentAutomationDto, said: string): EnvironmentState {
+  const by = { ...PLAIN, title: "Set up by hand", tone: "passed" } as const;
+  if (canTakeOver) return { ...by, ...TAKE_OVER, sentence: "The server leaves it as it is.", line: "Set up by hand. The server leaves it as it is." };
+  // Without the way back an admin took it already, and the reason says how far the server is.
+  return { ...by, sentence: said, line: said, attempts: attemptViews(attempts, attempts.filter(real).at(-1)), again: canRetry ? "Try again" : null };
+}
+
+function passwordState({ state, attempts }: ProjectEnvironmentAutomationDto, registry: NonNullable<ProjectEnvironmentAutomationDto["registry"]>): EnvironmentState {
+  const host = cleanLine(registry.host, 260);
+  const rejected = registry.reason === "rejected";
+  const title = rejected ? "Needs a new password" : "Needs a password";
+  const sentence = state === "ready" || state === "manual" ? `Agents work with the packages they have, because ${host} ${rejected ? "no longer accepts the password" : "needs a password"}.`
+    : rejected ? `Agents cannot test here, because ${host} does not accept the password.` : `Agents cannot test here until the server can read packages from ${host}.`;
+  // The server goes on by itself once it has the password.
+  return {
+    ...PLAIN, title, sentence, needs: title, open: true, why: sentence,
+    line: rejected ? `The password for ${host} is wrong or expired.` : `Packages come from ${host}.`,
+    attempts: attemptViews(attempts, attempts.find(({ failure }) => failure === "registryPasswordNeeded" || failure === "registryPasswordRejected")),
+    registry: { host: registry.host, kind: registry.kind, reason: rejected ? "rejected" : "missing" },
+  };
 }
