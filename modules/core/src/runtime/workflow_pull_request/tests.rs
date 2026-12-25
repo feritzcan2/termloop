@@ -7,6 +7,7 @@ use crate::companion_integrations::playbook_runtime::tests::{HEAD_A, HEAD_B, pul
 use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
 use crate::runtime::agent_run_activity::watch::tests::Watching;
 use crate::runtime::agent_work::tests::{COMMIT, TOKEN, Working, pushed};
+use crate::signed_in_accounts::PrivateAddresses;
 use crate::task_source::{OwnPullRequest, PullRequestLandingObservation};
 
 mod developers;
@@ -471,7 +472,10 @@ fn an_agent_that_changes_nothing_opens_nothing() {
     let run_id = flow.agent_starts();
     let mut watching = Watching::default();
     let why =
-        "The page works on the dev site.\n\nNothing is left to change. Ask dana@acme.example.";
+        "The page works on the dev site.\n\nNothing is left to change. Ask Dana@acme.example.";
+    watching.looks(flow.runtime());
+    let private = PrivateAddresses::new(["dana@acme.example".into()]);
+    flow.runtime().playbook_evaluation.journals().hide(private);
     watching.hears(flow.runtime(), &run_id, why);
     flow.working.exit(&run_id);
     assert!(flow.advance());
@@ -482,7 +486,7 @@ fn an_agent_that_changes_nothing_opens_nothing() {
     // Its last words say why, with the action and with the work.
     assert!(row.get("message").is_none());
     assert!(watching.looks(flow.runtime()));
-    let said = "The page works on the dev site. [a line that may hold a secret was left out]";
+    let said = "The page works on the dev site. Nothing is left to change. Ask <private address>.";
     assert_eq!(flow.row(TASK)["message"], said);
     let work = flow.working.list()[0].clone();
     assert_eq!(

@@ -15,11 +15,15 @@ use crate::CoreRuntime;
 
 pub const PRIVATE_ADDRESS_REFUSED: &str = "This holds the e-mail address of the account you run as. It belongs to a person and must stay private: leave it out everywhere and try again";
 
+/// What stands where one was.
+const PRIVATE_ADDRESS: &str = "<private address>";
+
 /// Whose addresses to look for. Made under the core lock, read outside it.
 #[derive(Clone, Debug, Default)]
 pub struct SignedInAccounts(Vec<AgentAccountContext>);
 
 /// Deliberately without `Debug`.
+#[derive(Default)]
 pub struct PrivateAddresses(Vec<String>);
 
 impl CoreRuntime {
@@ -92,6 +96,27 @@ impl PrivateAddresses {
             .sum()
     }
 
+    /// `text` without them, for people to read.
+    pub(crate) fn left_out_of<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        // Most text holds none.
+        if self.0.is_empty() || !text.contains('@') {
+            return Cow::Borrowed(text);
+        }
+        let mut kept = String::with_capacity(text.len());
+        let mut rest = text;
+        while let Some(first) = rest.chars().next() {
+            let ends = self.0.iter().filter_map(|address| end_of(address, rest));
+            if let Some(end) = ends.max() {
+                kept.push_str(PRIVATE_ADDRESS);
+                rest = &rest[end..];
+            } else {
+                kept.push(first);
+                rest = &rest[first.len_utf8()..];
+            }
+        }
+        Cow::Owned(kept)
+    }
+
     /// Whether any text or name in it holds one.
     pub fn are_in(&self, value: &Value) -> bool {
         match value {
@@ -103,6 +128,20 @@ impl PrivateAddresses {
             _ => false,
         }
     }
+}
+
+/// Where `address` ends in `text`, when `text` starts with it in any case.
+fn end_of(address: &str, text: &str) -> Option<usize> {
+    let mut wanted = address.chars().peekable();
+    for (at, character) in text.char_indices() {
+        if wanted.peek().is_none() {
+            return Some(at);
+        }
+        for lower in character.to_lowercase() {
+            wanted.next_if_eq(&lower)?;
+        }
+    }
+    wanted.peek().is_none().then_some(text.len())
 }
 
 #[cfg(test)]
@@ -123,6 +162,21 @@ mod tests {
             2
         );
         assert!(!PrivateAddresses::new([]).are_in(&json!("dana@example.com")));
+    }
+
+    #[test]
+    fn an_address_is_left_out_whatever_its_case_and_the_rest_stays() {
+        let private =
+            PrivateAddresses::new(["dana@example.com".into(), "dana@example.com.au".into()]);
+        assert_eq!(
+            private.left_out_of("İ <DANA@Example.com>, dana@example.com.au\nand bo@example.com"),
+            "İ <<private address>>, <private address>\nand bo@example.com"
+        );
+        assert_eq!(private.left_out_of("dana@example.co"), "dana@example.co");
+        assert_eq!(
+            private.left_out_of("@dana@example.com"),
+            "@<private address>"
+        );
     }
 
     #[test]

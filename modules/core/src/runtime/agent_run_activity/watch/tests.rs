@@ -87,6 +87,7 @@ impl Setting {
         let at_work = RunsAtWork {
             runs: at_work.then_some(run).into_iter().collect(),
             journals: self.journals.clone(),
+            signed_in: SignedInAccounts::with_claude_folder(self.root.clone()),
         };
         self.watch.look(at_work, &AtomicBool::new(false))
     }
@@ -136,6 +137,43 @@ fn what_an_agent_says_is_followed_until_its_run_is_over() {
     let known = setting.journals.listed_as(AgentRunKind::Work, "work");
     assert_eq!(known.as_deref(), Some("run"));
     assert!(setting.look(false).ended.is_empty());
+}
+
+#[test]
+fn the_signed_in_person_s_address_is_in_nothing_that_is_shown_or_kept() {
+    let mut setting = Setting::new();
+    std::fs::write(
+        setting.root.join(".claude.json"),
+        r#"{"oauthAccount":{"emailAddress":"dana@acme.example"}}"#,
+    )
+    .unwrap();
+    setting.look(true);
+    let number = setting
+        .journals
+        .command_begins("run", "git log --author=DANA@acme.example");
+    let command = "git log --author=<private address>";
+    assert_eq!(setting.journals.now("run").unwrap()["command"], command);
+    let ended = EndedCommand {
+        exit_code: Some(0),
+        output: "by Dana@Acme.example yesterday",
+    };
+    setting.journals.command_ends("run", number, Some(ended));
+    setting.says(12, "Nothing to do.\nAsk Dana@ACME.example about it.");
+    let looked = setting.look(false);
+    let activity = &looked.ended[0].activity;
+    let output = activity
+        .entries
+        .iter()
+        .find_map(|entry| entry.output.clone());
+    assert_eq!(output.as_deref(), Some("by <private address> yesterday"));
+    assert_eq!(
+        last_words(activity).as_deref(),
+        Some("Nothing to do. Ask <private address> about it.")
+    );
+    assert_eq!(
+        setting.texts(),
+        ["Nothing to do.\nAsk <private address> about it.", command]
+    );
 }
 
 #[test]

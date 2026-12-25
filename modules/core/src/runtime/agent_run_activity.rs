@@ -13,6 +13,7 @@ use termloop_domain::{
 
 use crate::companion_integrations::steward::bounded_excerpt;
 use crate::runtime::playbook_evaluation::run_output::{clean_text, without_secrets};
+use crate::signed_in_accounts::PrivateAddresses;
 
 pub(crate) mod watch;
 
@@ -37,6 +38,7 @@ struct Journals {
     /// By the run that a container is made for.
     runs: HashMap<String, Journal>,
     changes: u64,
+    private: Arc<PrivateAddresses>,
 }
 
 /// Shared by the tools of the agents, the container engine, and the core.
@@ -54,6 +56,18 @@ impl RunJournals {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// From here on nobody reads these addresses in what the agents say and
+    /// do. Until then a line with any address is left out as a whole.
+    pub(crate) fn hide(&self, private: PrivateAddresses) {
+        self.lock().private = Arc::new(private);
+    }
+
+    /// `text` for people to read.
+    fn readable(&self, text: &str) -> String {
+        let private = self.lock().private.clone();
+        private.left_out_of(&clean_text(text)).into_owned()
+    }
+
     fn change<T>(&self, run_id: &str, change: impl FnOnce(&mut Journal) -> T) -> T {
         let mut journals = self.lock();
         journals.changes += 1;
@@ -64,8 +78,9 @@ impl RunJournals {
 
     /// Something began. Its number ends it.
     fn begin(&self, run_id: &str, kind: AgentRunActivityKind, text: &str, max: usize) -> u64 {
-        let withheld = may_not_be_public(text);
-        let text = bounded_excerpt(clean_text(text).trim(), max);
+        let text = self.readable(text);
+        let withheld = may_not_be_public(&text);
+        let text = bounded_excerpt(text.trim(), max);
         let entry = AgentRunActivityEntry {
             withheld,
             text: (!withheld && !text.is_empty()).then_some(text),
@@ -102,12 +117,13 @@ impl RunJournals {
         if let Some(ended) = &ended {
             self.change(run_id, |journal| journal.commands.record(ended.exit_code));
         }
+        let ended = ended.map(|ended| (ended.exit_code, self.readable(ended.output)));
         // One that lost its container has an end and no code.
         self.end(run_id, number, |entry| {
-            if let Some(ended) = ended {
-                entry.exit_code = ended.exit_code;
-                entry.timed_out = ended.exit_code.is_none();
-                set_output(entry, ended.output);
+            if let Some((exit_code, output)) = ended {
+                entry.exit_code = exit_code;
+                entry.timed_out = exit_code.is_none();
+                set_output(entry, &output);
             }
         });
     }
@@ -125,18 +141,19 @@ impl RunJournals {
         reason: Option<&str>,
         output: Option<&str>,
     ) {
+        let reason = reason.map(|reason| self.readable(reason));
+        let output = self.readable(output.unwrap_or_default());
         self.end(run_id, number, |entry| {
             entry.answer = Some(answer);
             entry.reason = reason
-                .map(clean_text)
                 .filter(|reason| !reason.trim().is_empty() && !may_not_be_public(reason))
                 .map(|reason| bounded_excerpt(reason.trim(), REASON_MAX_BYTES));
-            set_output(entry, output.unwrap_or_default());
+            set_output(entry, &output);
         });
     }
 
     pub(crate) fn said(&self, run_id: &str, at_epoch_ms: u64, text: &str) {
-        let text = without_secrets(&clean_text(text));
+        let text = without_secrets(&self.readable(text));
         let entry = AgentRunActivityEntry {
             withheld: text.is_none(),
             text: text.map(|text| bounded_excerpt(text.trim(), AGENT_RUN_ACTIVITY_TEXT_MAX_BYTES)),
@@ -211,9 +228,9 @@ impl RunJournals {
     }
 }
 
-/// The end of it: there a build says why it failed.
+/// The end of what is `readable`: there a build says why it failed.
 fn set_output(entry: &mut AgentRunActivityEntry, output: &str) {
-    let Some(output) = without_secrets(&clean_text(output)) else {
+    let Some(output) = without_secrets(output) else {
         entry.withheld = true;
         return;
     };

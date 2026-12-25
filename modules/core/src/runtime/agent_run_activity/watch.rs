@@ -14,6 +14,7 @@ use termloop_domain::{
 use super::RunJournals;
 use crate::companion_integrations::steward::bounded_excerpt;
 use crate::runtime::playbook_fixer::submission::one_line;
+use crate::signed_in_accounts::SignedInAccounts;
 use crate::{CoreError, CoreRuntime, store_error};
 
 /// Finding a record walks the provider's whole folder.
@@ -44,6 +45,7 @@ struct ToldIn {
 pub struct RunsAtWork {
     runs: Vec<RunAtWork>,
     journals: RunJournals,
+    signed_in: SignedInAccounts,
 }
 
 struct Followed {
@@ -53,7 +55,13 @@ struct Followed {
 }
 
 impl Followed {
-    fn read(&mut self, journals: &RunJournals, is_last: bool, cancellation: &AtomicBool) {
+    fn read(
+        &mut self,
+        journals: &RunJournals,
+        signed_in: &SignedInAccounts,
+        is_last: bool,
+        cancellation: &AtomicBool,
+    ) {
         let Some(told_in) = &self.run.told_in else {
             return;
         };
@@ -78,7 +86,12 @@ impl Followed {
             return;
         };
         let mut last = self.run.since_epoch_ms;
-        for statement in transcript.read_on() {
+        let statements = transcript.read_on();
+        if !statements.is_empty() {
+            // Somebody may have signed in since the last time.
+            journals.hide(signed_in.addresses());
+        }
+        for statement in statements {
             if statement.at_epoch_ms >= self.run.since_epoch_ms {
                 journals.said(&self.run.run_id, statement.at_epoch_ms, &statement.text);
                 last = last.max(statement.at_epoch_ms + 1);
@@ -120,7 +133,17 @@ impl RunWatch {
 
     /// Blocking: it reads files.
     pub fn look(&mut self, at_work: RunsAtWork, cancellation: &AtomicBool) -> RunsLooked {
-        let RunsAtWork { runs, journals } = at_work;
+        let RunsAtWork {
+            runs,
+            journals,
+            signed_in,
+        } = at_work;
+        if runs
+            .iter()
+            .any(|run| !self.followed.contains_key(&run.run_id))
+        {
+            journals.hide(signed_in.addresses());
+        }
         let now = runs
             .iter()
             .map(|run| run.run_id.clone())
@@ -148,7 +171,7 @@ impl RunWatch {
         let mut ended = Vec::new();
         self.followed.retain(|run_id, followed| {
             let is_over = !now.contains(run_id);
-            followed.read(&journals, is_over, cancellation);
+            followed.read(&journals, &signed_in, is_over, cancellation);
             if is_over && let Some(activity) = journals.activity(run_id) {
                 ended.push(EndedRunActivity {
                     project_id: followed.run.project_id.clone(),
@@ -206,6 +229,7 @@ impl CoreRuntime {
         RunsAtWork {
             runs,
             journals: self.playbook_evaluation.journals().clone(),
+            signed_in: self.signed_in_accounts(),
         }
     }
 
