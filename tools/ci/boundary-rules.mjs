@@ -32,7 +32,7 @@ export const rules = [
   {
     id: "COMPANION_PRIVILEGE",
     applies: (file) => file.startsWith("apps/companion/") && /\.(rs|ts)$/.test(file),
-    pattern: /termloop_(?:core|store|gitio|platform|terminal|agents|invocation|domain|providers|teams_registry|teams_slack|llm|observability)|std::(?:fs|process)|reqwest|anthropic|openai/,
+    pattern: /termloop_(?:core|store|gitio|platform|terminal|agents|invocation|domain|providers|teams_containers|teams_registry|teams_slack|llm|observability)|std::(?:fs|process)|reqwest|anthropic|openai/,
     message: "Companion imports privileged implementation/provider surface"
   },
   {

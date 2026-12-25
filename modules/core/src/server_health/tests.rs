@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use super::*;
 use crate::ContainerRuntime;
-use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
-use crate::runtime::playbook_evaluation::run_container::{ContainerProgram, SERVER_IDENTITY_FILE};
+use termloop_teams_containers::test_support::{FakeCli, exited};
+use termloop_teams_containers::{ContainerProgram, SERVER_IDENTITY_FILE};
 
 const MINUTE: u64 = 60_000;
 

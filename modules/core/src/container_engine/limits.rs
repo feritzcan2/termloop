@@ -10,10 +10,10 @@ use termloop_domain::{
     RUN_MEMORY_DEFAULT_MB, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB, SharedRunLimits,
 };
 
-use crate::runtime::playbook_evaluation::run_container::images::EngineMachine;
-use crate::runtime::playbook_evaluation::run_container::memory_gate::ENGINE_RESERVE_MB;
-use crate::runtime::playbook_evaluation::run_container::proxy::PROXY_MEMORY_MB;
 use crate::{CoreError, CoreRuntime, store_error};
+use termloop_teams_containers::images::EngineMachine;
+use termloop_teams_containers::memory_gate::ENGINE_RESERVE_MB;
+use termloop_teams_containers::proxy::PROXY_MEMORY_MB;
 
 const USUAL_CPUS: u32 = 4;
 /// Compiled programs leave gigabytes of parts behind.
@@ -144,7 +144,7 @@ impl CoreRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::runtime::playbook_evaluation::run_container::images::EngineKind;
+    use termloop_teams_containers::images::EngineKind;
 
     fn machine(memory_mb: u32, cpus: u32) -> EngineMachine {
         EngineMachine {

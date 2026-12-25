@@ -11,14 +11,14 @@ use termloop_domain::{
     PlaybookEvaluationOutcome, PlaybookFixerOutcome, ProjectRunEnvironment, TeamAgentPermission,
 };
 
-use super::run_container::{
+use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
+use crate::session_launch::AgentMcpRole;
+use crate::{CoreError, CoreRuntime};
+use termloop_teams_containers::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RUN_CACHE_MISSING, RUN_CONTAINER_FAILED,
     RUN_DISK_LIMIT, RUN_IMAGE_MISSING, RUN_NETWORK_UNAVAILABLE, RUN_PROXY_FAILED,
     RUN_PROXY_IMAGE_MISSING, RUN_WAITS_MAX, RunCommandRefusal, RunContainer,
 };
-use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
-use crate::session_launch::AgentMcpRole;
-use crate::{CoreError, CoreRuntime};
 
 /// What a run may take from its claim until its commands can start: the
 /// checkout, CI, the container, and the copy, each with its own limit, and

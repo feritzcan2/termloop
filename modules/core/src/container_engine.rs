@@ -16,11 +16,11 @@ use termloop_observability::{
     ContainerRunRecord,
 };
 
-use crate::runtime::playbook_evaluation::run_container::images::EngineMachine;
-use crate::runtime::playbook_evaluation::run_container::measures::RunMeasure;
-use crate::runtime::playbook_evaluation::run_container::proxy::PROXY_MEMORY_MB;
 use crate::runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
 use crate::{ContainerRuntime, ContainerRuntimeState, CoreRuntime, ServerHealthSpan};
+use termloop_teams_containers::images::EngineMachine;
+use termloop_teams_containers::measures::RunMeasure;
+use termloop_teams_containers::proxy::PROXY_MEMORY_MB;
 
 pub(crate) mod capacity;
 pub(crate) mod for_agent;

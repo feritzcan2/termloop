@@ -4,8 +4,8 @@
 use serde::Serialize;
 
 use crate::runtime::playbook_evaluation::environment_setup::files::SourceSize;
-use crate::runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
-use crate::runtime::playbook_evaluation::run_container::memory_gate::ENGINE_RESERVE_MB;
+use termloop_teams_containers::images::{EngineKind, EngineMachine};
+use termloop_teams_containers::memory_gate::ENGINE_RESERVE_MB;
 
 /// Advice is given in steps a person sets easily.
 const STEP_MB: u32 = 2_048;

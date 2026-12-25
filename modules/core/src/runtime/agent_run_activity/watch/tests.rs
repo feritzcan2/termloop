@@ -4,7 +4,7 @@ use serde_json::json;
 use termloop_domain::{AgentRunActivityKind as Kind, ResumeProvider, SubmissionAnswer};
 
 use super::*;
-use crate::runtime::playbook_evaluation::run_container::journals::EndedCommand;
+use termloop_teams_containers::journals::EndedCommand;
 
 const CONVERSATION: &str = "019f1dae-3bf3-73d1-b3c7-08ddbbd1f035";
 

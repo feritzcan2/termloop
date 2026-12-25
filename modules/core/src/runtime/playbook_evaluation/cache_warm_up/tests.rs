@@ -4,12 +4,12 @@ use termloop_domain::RunNetwork;
 use super::*;
 use crate::runtime::playbook_evaluation::run_commands::RUN_ENVIRONMENT_MISSING;
 use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
-use crate::runtime::playbook_evaluation::run_container::ContainerProgram;
-use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
 use crate::runtime::playbook_evaluation::workspace::NO_FREE_WORKSPACE;
 use crate::runtime::playbook_evaluation::workspace::tests::{
     install_fake_for, occupy_with_containers,
 };
+use termloop_teams_containers::ContainerProgram;
+use termloop_teams_containers::test_support::{FakeCli, exited};
 
 fn warmed(project: &str) -> ProjectRunEnvironment {
     ProjectRunEnvironment {

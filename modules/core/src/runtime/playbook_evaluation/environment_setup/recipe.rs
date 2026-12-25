@@ -12,8 +12,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Serialize;
 use termloop_domain::{EnvironmentTool, InstalledTool, RUN_SETUP_COMMANDS_MAX};
 
-use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
-use crate::runtime::playbook_evaluation::run_container::trial::Probe;
+use termloop_teams_containers::image_build::ImagePlan;
+use termloop_teams_containers::trial::Probe;
 
 /// Compilers, Git, and the headers most native packages need.
 pub(crate) const BASE_IMAGE: &str = "buildpack-deps:bookworm";

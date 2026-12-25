@@ -30,6 +30,7 @@ termloop-invocation = { path = "../invocation" }
 termloop-terminal = { path = "../terminal" }
 termloop-observability = { path = "../observability" }
 termloop-llm = { path = "../llm" }
+termloop-teams-containers = { path = "../teams-containers" }
 termloop-teams-registry = { path = "../teams-registry" }
 termloop-teams-slack = { path = "../teams-slack" }
 termloop-platform = { path = "../platform" }
@@ -38,5 +39,6 @@ termloop-platform = { path = "../platform" }
 termloop-gitio = { path = "../gitio", features = ["test-support"] }
 termloop-platform = { path = "../platform", features = ["test-support"] }
 termloop-providers = { path = "../providers", features = ["test-support"] }
+termloop-teams-containers = { path = "../teams-containers", features = ["test-support"] }
 termloop-teams-registry = { path = "../teams-registry", features = ["test-support"] }
 termloop-teams-slack = { path = "../teams-slack", features = ["test-support"] }

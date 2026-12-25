@@ -12,8 +12,6 @@ use crate::companion_integrations::playbook_runtime::tests::{
 };
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE;
-use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
-use crate::runtime::playbook_evaluation::run_container::{ContainerProgram, RunContainerFailure};
 use crate::runtime::playbook_evaluation::workspace::tests::{claim, install_fake, prepare};
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationWorkspaceFailure, EvaluationWorkspaceStep,
@@ -21,6 +19,8 @@ use crate::runtime::playbook_evaluation::workspace::{
 use crate::session_launch::{
     AgentMcpRole, PlannedEvaluator, PlaybookEvaluationLaunch, planned_evaluator,
 };
+use termloop_teams_containers::test_support::{FakeCli, exited};
+use termloop_teams_containers::{ContainerProgram, RunContainerFailure};
 
 pub(crate) struct Run {
     pub(crate) runtime: CoreRuntime,

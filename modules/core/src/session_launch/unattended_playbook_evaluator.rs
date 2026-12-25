@@ -9,9 +9,9 @@ use termloop_domain::{AgentLaunchSelection, IssueLinkProvider, StewardAgentId};
 use super::AgentLaunchPlan;
 use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
 use crate::runtime::playbook_evaluation::change_comparison;
-use crate::runtime::playbook_evaluation::run_container::RUN_CONTAINER_FAILED;
 use crate::runtime::playbook_evaluation::workspace::PreparedEvaluation;
 use crate::{CoreError, CoreRuntime};
+use termloop_teams_containers::RUN_CONTAINER_FAILED;
 
 /// The typed wait reason when no configured agent can run the evaluator.
 pub(crate) const NO_EVALUATOR_AGENT: &str = "noEvaluatorAgent";

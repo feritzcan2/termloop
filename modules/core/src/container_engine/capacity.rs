@@ -10,9 +10,9 @@ use termloop_observability::ContainerRunRecord;
 use super::limits::most_for_one_job;
 use super::sizing::{Basis, Need, higher_limit, sizing};
 use super::{ContainerEngineView, DAY_MS, EngineProject};
-use crate::runtime::playbook_evaluation::run_container::killed::is_near;
-use crate::runtime::playbook_evaluation::run_container::memory_gate::ENGINE_RESERVE_MB;
 use crate::runtime::playbook_evaluation::workspace::run_record::ENGINE_MEMORY;
+use termloop_teams_containers::killed::is_near;
+use termloop_teams_containers::memory_gate::ENGINE_RESERVE_MB;
 
 const REASONS_LAST_MS: u64 = 7 * DAY_MS;
 /// Commands that waited for less are no news.

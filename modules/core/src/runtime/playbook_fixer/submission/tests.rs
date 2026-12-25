@@ -8,8 +8,8 @@ use termloop_gitio::test_support as git;
 use termloop_platform::{CommandRequest, CommandTermination};
 
 use super::*;
-use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
-use crate::runtime::playbook_evaluation::run_container::{
+use termloop_teams_containers::test_support::{FakeCli, exited};
+use termloop_teams_containers::{
     ContainerAnswer, ContainerProgram, ContainerRuntime, RunContainerRequest,
 };
 

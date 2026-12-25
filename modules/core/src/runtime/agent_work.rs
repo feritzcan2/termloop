@@ -29,7 +29,6 @@ use termloop_domain::{
 use termloop_providers::GitHubAppFailure;
 
 use crate::companion_integrations::repository_pull_requests::observe_project_github_repository;
-use crate::runtime::playbook_evaluation::run_container::RunContainer;
 use crate::runtime::playbook_evaluation::workspace::fixer_lease::FIXER_WORKSPACE_FAILED;
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationWorkspaceFailure, EvaluationWorkspacePlan, NO_FREE_WORKSPACE, PreparedEvaluation,
@@ -43,6 +42,7 @@ use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::task_source::OwnPullRequest;
 use crate::team_agents::{TEAM_AGENT_MISSING, TEAM_AGENT_UNAVAILABLE};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
+use termloop_teams_containers::RunContainer;
 
 #[cfg(any(test, feature = "local-work-host"))]
 mod local_host;

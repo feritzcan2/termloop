@@ -9,8 +9,8 @@ use termloop_domain::{
     EnvironmentAutomation,
 };
 
-use crate::runtime::playbook_evaluation::run_container::ContainerRuntime;
 use crate::{CoreError, CoreRuntime, required_string};
+use termloop_teams_containers::ContainerRuntime;
 
 /// An agent has to say whether one is needed, and none was asked yet.
 pub(super) fn may_ask_for_one(docker: &AgentDocker) -> bool {

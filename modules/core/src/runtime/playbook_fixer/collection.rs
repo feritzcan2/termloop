@@ -13,9 +13,7 @@ use sha2::{Digest as _, Sha256};
 use termloop_domain::{ChangePathProblem, change_path_problem, fold_case, is_protected_path};
 use termloop_gitio::{PreparedChange, PreparedFileMode, PreparedRepository};
 
-use crate::runtime::playbook_evaluation::run_container::changed_files::{
-    ChangeReadFailure, ChangeSource,
-};
+use termloop_teams_containers::changed_files::{ChangeReadFailure, ChangeSource};
 
 pub const CHANGE_FILES_MAX: usize = 100;
 pub const CHANGE_FILE_MAX_BYTES: usize = 1_024 * 1_024;

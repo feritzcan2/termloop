@@ -3,7 +3,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use super::*;
-use crate::runtime::playbook_evaluation::run_container::ContainerCli;
+use termloop_teams_containers::ContainerCli;
 
 /// An engine that kills the first `kills` tries of what holds `victim`.
 fn killing(setting: &mut Setting, victim: &'static str, kills: usize) -> Arc<AtomicUsize> {

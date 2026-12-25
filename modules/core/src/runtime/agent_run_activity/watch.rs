@@ -11,9 +11,9 @@ use termloop_domain::{
     EnvironmentSetupState, PlaybookRunCommands, ResumeRef, bounded_excerpt, one_line,
 };
 
-use crate::runtime::playbook_evaluation::run_container::journals::RunJournals;
 use crate::signed_in_accounts::SignedInAccounts;
 use crate::{CoreError, CoreRuntime, store_error};
+use termloop_teams_containers::journals::RunJournals;
 
 /// Finding a record walks the provider's whole folder.
 const LOOKS_BETWEEN_SEARCHES: u32 = 4;

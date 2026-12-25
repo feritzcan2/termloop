@@ -2740,6 +2740,7 @@ dependencies = [
  "termloop-platform",
  "termloop-providers",
  "termloop-store",
+ "termloop-teams-containers",
  "termloop-teams-registry",
  "termloop-teams-slack",
  "termloop-terminal",
@@ -2897,6 +2898,22 @@ dependencies = [
  "termloop-platform",
  "thiserror 2.0.19",
  "uuid",
+]
+
+[[package]]
+name = "termloop-teams-containers"
+version = "2.0.21"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "termloop-domain",
+ "termloop-gitio",
+ "termloop-invocation",
+ "termloop-observability",
+ "termloop-platform",
+ "termloop-teams-registry",
+ "thiserror 2.0.19",
 ]
 
 [[package]]

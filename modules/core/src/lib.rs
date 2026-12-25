@@ -93,12 +93,6 @@ pub use runtime::playbook_evaluation::environment_setup::{
     DetectedEnvironment, EnvironmentDetection,
 };
 pub use runtime::playbook_evaluation::run_commands::EndedRunContainer;
-pub use runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
-pub use runtime::playbook_evaluation::run_container::proxy::AllowListState;
-pub use runtime::playbook_evaluation::run_container::{
-    CommandUser, ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
-    RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
-};
 pub use runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
 pub use runtime::playbook_evaluation::workspace::{
     EVALUATION_WORKSPACES_PER_PROJECT, EvaluationCommit, EvaluationWorkspace,
@@ -194,6 +188,12 @@ pub use termloop_providers::{
     probe_azure_devops_cli, probe_github_cli, valid_azure_devops_personal_access_token,
 };
 pub use termloop_providers::{OpenAiVoiceService as VoiceService, VoiceProviderError};
+pub use termloop_teams_containers::images::{EngineKind, EngineMachine};
+pub use termloop_teams_containers::proxy::AllowListState;
+pub use termloop_teams_containers::{
+    CommandUser, ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
+    RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
+};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

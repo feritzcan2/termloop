@@ -15,12 +15,12 @@ use termloop_domain::{
     RunEnvironmentSource as Source,
 };
 
-use super::super::run_container::PreparedRun;
 use super::docker;
 use super::recipe::{Missing, MissingReason};
 use super::set_up::{Ended, EnvironmentSetupPlan, Tries};
 use super::{DetectedEnvironment, EnvironmentDetection, Survey};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
+use termloop_teams_containers::PreparedRun;
 
 const MINUTE_MS: u64 = 60 * 1_000;
 /// Between two looks at a repository whose environment is as it should be.

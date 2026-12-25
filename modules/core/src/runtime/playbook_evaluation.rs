@@ -55,9 +55,7 @@ pub(crate) struct PlaybookEvaluationRuntime {
 }
 
 impl PlaybookEvaluationRuntime {
-    pub(crate) fn journals(
-        &self,
-    ) -> &crate::runtime::playbook_evaluation::run_container::journals::RunJournals {
+    pub(crate) fn journals(&self) -> &termloop_teams_containers::journals::RunJournals {
         &self.workspaces.journals
     }
 
@@ -1207,7 +1205,6 @@ pub(crate) mod pull_request_facts;
 pub(crate) mod repository_rules;
 pub(crate) mod review_feedback;
 pub(crate) mod run_commands;
-pub mod run_container;
 pub(crate) mod unattended;
 pub(crate) mod unchanged;
 pub mod workspace;

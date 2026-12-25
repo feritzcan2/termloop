@@ -9,7 +9,7 @@
 use termloop_agents::AgentAccountContext;
 
 use crate::CoreRuntime;
-use crate::runtime::playbook_evaluation::run_container::private_addresses::PrivateAddresses;
+use termloop_teams_containers::private_addresses::PrivateAddresses;
 
 pub const PRIVATE_ADDRESS_REFUSED: &str = "This holds the e-mail address of the account you run as. It belongs to a person and must stay private: leave it out everywhere and try again";
 

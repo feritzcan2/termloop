@@ -28,13 +28,13 @@ use termloop_invocation::PlaybookFixerFinding;
 use termloop_providers::{GitHubAppContentsAccess, GitHubAppFailure, GitHubRepository};
 
 use crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE;
-use crate::runtime::playbook_evaluation::run_container::RunContainer;
 use crate::runtime::playbook_evaluation::workspace::fixer_lease::FIXER_WORKSPACE_FAILED;
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationWorkspaceFailure, EvaluationWorkspacePlan, PreparedEvaluation,
 };
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CoreError, CoreRuntime, store_error};
+use termloop_teams_containers::RunContainer;
 
 mod collection;
 mod pushed_head;

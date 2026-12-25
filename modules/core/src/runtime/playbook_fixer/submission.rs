@@ -22,9 +22,9 @@ use termloop_providers::{
 };
 
 use super::collection::{ChangeLimits, ChangeRefusal, collect_changes};
-use crate::runtime::playbook_evaluation::run_container::RunContainer;
-use crate::runtime::playbook_evaluation::run_container::private_addresses::PrivateAddresses;
 use crate::signed_in_accounts::{PRIVATE_ADDRESS_REFUSED, SignedInAccounts};
+use termloop_teams_containers::RunContainer;
+use termloop_teams_containers::private_addresses::PrivateAddresses;
 
 /// Each question to GitHub; one may take a token request before its own.
 pub(crate) const GITHUB_TIMEOUT: Duration = Duration::from_secs(15);
@@ -428,13 +428,13 @@ impl ChangeCommit<'_> {
             .prepare_repository(&private.0, &facts.common_dir, &base)
             .map_err(git_failure)?;
         let collected = {
-            let files = self.container.changed_files().map_err(|refusal| {
-                SubmissionFailure {
+            let files = self
+                .container
+                .changed_files()
+                .map_err(|refusal| SubmissionFailure {
                     reason: refusal.to_string(),
-                    last: refusal
-                        != crate::runtime::playbook_evaluation::run_container::RunCommandRefusal::Busy,
-                }
-            })?;
+                    last: refusal != termloop_teams_containers::RunCommandRefusal::Busy,
+                })?;
             collect_changes(
                 &files,
                 &repository,

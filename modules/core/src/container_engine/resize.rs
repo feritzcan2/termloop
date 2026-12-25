@@ -15,9 +15,9 @@ use serde_json::{Value, json};
 use termloop_domain::PlaybookDecisionActor;
 
 use super::{computer_memory_mb, sizing};
-use crate::runtime::playbook_evaluation::run_container::desktop_settings as settings;
-use crate::runtime::playbook_evaluation::run_container::images::{EngineKind, EngineMachine};
 use crate::{ContainerRuntime, ContainerRuntimeState};
+use termloop_teams_containers::desktop_settings as settings;
+use termloop_teams_containers::images::{EngineKind, EngineMachine};
 
 const FILE: &str = "container-engine-resize.v1.json";
 const FILE_MAX_BYTES: usize = 256 * 1024;

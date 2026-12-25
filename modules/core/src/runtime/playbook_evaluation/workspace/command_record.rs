@@ -7,7 +7,7 @@ use std::sync::Arc;
 use termloop_domain::PlaybookRunCommands;
 
 use crate::CoreRuntime;
-use crate::runtime::playbook_evaluation::run_container::{RunCommandOutput, RunContainer};
+use termloop_teams_containers::{RunCommandOutput, RunContainer};
 
 impl CoreRuntime {
     /// Notes how a command ended, before its agent hears of it. One that
