@@ -64,21 +64,60 @@ pub struct RunPlatform {
     pub foreign_runtimes: Vec<String>,
 }
 
-fn platform_text(platform: &RunPlatform) -> String {
-    let Some(architecture) = &platform.architecture else {
-        return "not known; `uname -m` says it.".into();
+type Proved = termloop_domain::ProvedCommands;
+
+/// What of the repository is built for another processor. What a build here
+/// was seen to make counts for more than what project files name.
+fn platform_text(platform: &RunPlatform, proved: Option<&Proved>) -> String {
+    let architecture = match &platform.architecture {
+        Some(architecture) => format!("`{architecture}`."),
+        None => "not known; `uname -m` says it.".into(),
     };
-    if platform.foreign_runtimes.is_empty() {
-        return format!("`{architecture}`.");
+    let names = |runtimes: &[String]| runtimes.join("`, `");
+    match proved {
+        Some(proved) if !proved.foreign_runtimes.is_empty() => format!(
+            "{architecture} {} makes parts of this repository for `{}`, as TermLoop saw when it tried the commands below. That builds here and does not load here: tests of those parts fail, or none of them run, for that alone, which says nothing about the change.",
+            match &proved.configuration {
+                Some(configuration) => format!("Building in `{configuration}`"),
+                None => "The build".into(),
+            },
+            names(&proved.foreign_runtimes)
+        ),
+        _ if platform.foreign_runtimes.is_empty() => architecture,
+        Some(_) => format!(
+            "{architecture} Project files of this repository also name `{}`. The commands below that worked here made nothing for that; another configuration may, and what it makes then does not load here and says nothing about the change.",
+            names(&platform.foreign_runtimes)
+        ),
+        None => format!(
+            "{architecture} Project files of this repository name `{}`, at least for some configurations. What is built for that does not load here and its tests fail for that alone, which says nothing about the change. Build without it: in a configuration that does not name it, or with `-p:RuntimeIdentifier={}` on the restore, the build, and the test alike.",
+            names(&platform.foreign_runtimes),
+            own_runtime(platform)
+        ),
     }
-    format!(
-        "`{architecture}`. Project files of this repository set `{}` as their runtime identifier, at least for some configurations. What is built for that does not load here and its tests fail for that alone, which says nothing about the change. Build without it: in the configuration that worked here, or with `-p:RuntimeIdentifier=linux-{architecture}` on the restore, the build, and the test alike.",
-        platform.foreign_runtimes.join("`, `")
-    )
+}
+
+/// How the commands that worked are to be used, in step with
+/// [`platform_text`].
+fn proved_advice(platform: &RunPlatform, proved: Option<&Proved>) -> String {
+    match proved {
+        None => "Take the build and test commands from the repository.".into(),
+        Some(proved) if !proved.foreign_runtimes.is_empty() => format!(
+            "Use the build to see whether the code compiles. Do not keep its configuration for tests of what it makes for `{}`, which does not load here. Test such a part with `-p:RuntimeIdentifier={}` on its own restore, build, and test. When that does not work either, say that it could not be tested here, never that its tests failed. Everything else is tested with the commands above.",
+            proved.foreign_runtimes.join("`, `"),
+            own_runtime(platform)
+        ),
+        Some(_) => "Build and test with these and narrow them to what the work needs. Keep their configuration, such as Debug or Release, even where the CI of the repository uses another: packages were restored for this one. Another one first needs its own restore and a build of everything, so take it only when the work is about it.".into(),
+    }
+}
+
+/// What .NET calls the container's own processor.
+fn own_runtime(platform: &RunPlatform) -> String {
+    let architecture = platform.architecture.as_deref();
+    format!("linux-{}", architecture.unwrap_or("<processor>"))
 }
 
 /// One JSON line for each command that worked.
-fn proved_text(proved: Option<&termloop_domain::ProvedCommands>) -> String {
+fn proved_text(proved: Option<&Proved>) -> String {
     let Some(proved) = proved else {
         return "none recorded".into();
     };
@@ -270,7 +309,10 @@ pub(super) fn bind_run_environment(
             },
         ),
         ("docker", own_docker_text(environment.docker).to_owned()),
-        ("architecture", platform_text(&environment.platform)),
+        (
+            "architecture",
+            platform_text(&environment.platform, environment.proved.as_ref()),
+        ),
         (
             "command_seconds",
             environment.command_timeout_seconds.to_string(),
@@ -286,6 +328,10 @@ pub(super) fn bind_run_environment(
         ),
         ("setup_results", lines),
         ("proved_commands", proved_text(environment.proved.as_ref())),
+        (
+            "proved_advice",
+            proved_advice(&environment.platform, environment.proved.as_ref()),
+        ),
         (
             "known_failures",
             environment

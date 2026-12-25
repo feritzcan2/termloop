@@ -459,6 +459,8 @@ struct Engine {
     says: &'static str,
     /// Of the image, once it was asked for.
     label: Option<&'static str>,
+    /// A build whose command has this makes something for another processor.
+    foreign: &'static str,
 }
 
 const ENGINE: Engine = Engine {
@@ -467,12 +469,14 @@ const ENGINE: Engine = Engine {
     fails: "nothing at all",
     says: "it broke",
     label: None,
+    foreign: "nothing at all",
 };
 
 fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) -> Arc<FakeCli> {
     let built = Mutex::new(std::collections::BTreeMap::new());
     let has_proxy = Mutex::new(engine.proxy);
     let pulled = Mutex::new(std::collections::BTreeSet::new());
+    let built_foreign = Mutex::new(false);
     let cli = FakeCli::new(move |call| {
         let all = call.join(" ");
         let absent = || {
@@ -498,7 +502,18 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 ..Default::default()
             });
         }
+        if call[0] == "exec" && call.last().unwrap().starts_with("dotnet build") {
+            *built_foreign.lock().unwrap() = all.contains(engine.foreign);
+        }
         match call[0].as_str() {
+            "exec" if all.contains("deps.json") => exited(
+                0,
+                if *built_foreign.lock().unwrap() {
+                    "aarch64\nlinux-x64\n"
+                } else {
+                    "aarch64\n"
+                },
+            ),
             "version" => exited(0, "28.1.0"),
             "info" => exited(0, engine.facts),
             "pull" => {

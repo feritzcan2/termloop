@@ -1090,7 +1090,7 @@ fn a_run_is_told_what_worked_here_and_what_is_built_for_another_processor() {
     };
     let unknown = prompt(run_environment());
     assert!(unknown.contains("- Processor: not known; `uname -m` says it."));
-    assert!(unknown.contains("```\nnone recorded\n```\n\nBuild and test with these"));
+    assert!(unknown.contains("```\nnone recorded\n```\n\nTake the build and test commands from"));
 
     let mut environment = run_environment();
     environment.platform.architecture = Some("arm64".into());
@@ -1098,6 +1098,8 @@ fn a_run_is_told_what_worked_here_and_what_is_built_for_another_processor() {
         image: "node:22".into(),
         build: "dotnet build \"App.sln\" -c Debug --no-restore".into(),
         test: None,
+        configuration: Some("Debug".into()),
+        foreign_runtimes: vec![],
     });
     let told = prompt(environment.clone());
     assert!(told.contains("- Processor: `arm64`.\n"));
@@ -1108,10 +1110,26 @@ fn a_run_is_told_what_worked_here_and_what_is_built_for_another_processor() {
 
     environment.platform.foreign_runtimes = vec!["linux-x64".into()];
     environment.proved.as_mut().unwrap().test = Some("dotnet test -c Debug".into());
-    let told = prompt(environment);
-    assert!(told.contains("set `linux-x64` as their runtime identifier"));
-    assert!(told.contains("-p:RuntimeIdentifier=linux-arm64"));
+    let told = prompt(environment.clone());
+    assert!(told.contains("made nothing for that; another configuration may"));
+    assert!(told.contains("Keep their configuration"));
     assert!(told.contains(r#"{"command":"dotnet test -c Debug","step":"test"}"#));
+
+    // What the build was seen to make: nobody is told to test in it.
+    let proved = environment.proved.as_mut().unwrap();
+    proved.configuration = Some("Release".into());
+    proved.foreign_runtimes = vec!["linux-x64".into()];
+    let told = prompt(environment.clone());
+    assert!(told.contains("Building in `Release` makes parts of this repository for `linux-x64`"));
+    assert!(told.contains("Do not keep its configuration for tests"));
+    assert!(told.contains("with `-p:RuntimeIdentifier=linux-arm64` on its own restore"));
+    assert!(!told.contains("Keep their configuration"));
+
+    // Only named by project files, and nothing tried.
+    environment.proved = None;
+    let told = prompt(environment);
+    assert!(told.contains("Build without it"));
+    assert!(!told.contains("Keep their configuration"));
 }
 
 #[test]

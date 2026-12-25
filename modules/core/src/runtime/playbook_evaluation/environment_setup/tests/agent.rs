@@ -74,7 +74,9 @@ impl Setting {
         let folder = &self.repository.folder;
         std::fs::create_dir_all(folder).unwrap();
         for (name, text) in files {
-            std::fs::write(folder.join(name), text).unwrap();
+            let file = folder.join(name);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
         }
         *self.repository.git.lock().unwrap() = Some(small_repository_of(folder));
         let engine = std::sync::Arc::new(ContainerRuntime::new(

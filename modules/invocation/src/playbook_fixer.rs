@@ -66,7 +66,7 @@ struct CriterionLine<'a> {
 }
 
 /// The names of the asset's values, in the order it uses them.
-const VALUES: [&str; 32] = [
+const VALUES: [&str; 33] = [
     "milestone_title",
     "complete_when",
     "checkout_commit",
@@ -95,6 +95,7 @@ const VALUES: [&str; 32] = [
     "setup_status",
     "setup_results",
     "proved_commands",
+    "proved_advice",
     "known_failures",
     "protected_paths",
     "files_max",

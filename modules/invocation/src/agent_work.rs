@@ -74,7 +74,7 @@ pub struct AgentWorkContext {
 }
 
 /// The names of the asset's values, in the order it uses them.
-const VALUES: [&str; 20] = [
+const VALUES: [&str; 21] = [
     "checkout_commit",
     "base_branch",
     "request",
@@ -91,6 +91,7 @@ const VALUES: [&str; 20] = [
     "setup_status",
     "setup_results",
     "proved_commands",
+    "proved_advice",
     "known_failures",
     "protected_paths",
     "files_max",

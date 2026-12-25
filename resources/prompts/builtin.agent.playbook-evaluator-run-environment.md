@@ -89,10 +89,7 @@ JSON lines, or `none recorded`:
 {{proved_commands}}
 ```
 
-Build and test with these and narrow them to what the work needs. Keep their
-configuration, such as Debug or Release, even where the CI of the repository uses
-another: packages were restored for this one. Another one first needs its own
-restore and a build of everything, so take it only when the rule is about it.
+{{proved_advice}}
 After you change dependencies, repeat the setup command that restored them. When
 the build is up to date, test without building again where the tool can, as with
 `--no-build` of `dotnet test`.

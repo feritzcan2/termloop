@@ -129,20 +129,59 @@ return args[0] == runs ? 0 : 1;"#;
     assert_eq!(setting.automation()["state"], "ready");
 }
 
+const RELEASE: &str =
+    "dotnet build App.sln -c Release --no-restore && dotnet test Unit -c Release --no-build";
+
+impl Setting {
+    /// Its agent hands in a build in Release, on an engine like `engine`.
+    fn builds_in_release(engine: Engine) -> Self {
+        let mut setting = Self::automatic();
+        setting.has_agent(true);
+        setting.holds(&super::automation::RUBY);
+        setting.engine(engine);
+        setting.sets_up_with(|bench, _| {
+            let accepted = bench.submit(json!({
+                "script": "set -e\napt-get install -y dotnet",
+                "fetchCommands": ["NUGET_PACKAGES=/cache/nuget dotnet restore App.sln"],
+                "setupCommands": ["dotnet restore App.sln"],
+                "checkCommand": RELEASE,
+            }));
+            assert_eq!(accepted["status"], "accepted");
+        });
+        setting
+    }
+
+    fn builds(&self) -> Vec<String> {
+        let ran = self.run.cli.calls_of("exec");
+        ran.iter()
+            .map(|call| call.last().unwrap().clone())
+            .filter(|command| command.starts_with("dotnet build"))
+            .collect()
+    }
+
+    fn told_to_the_next_one(&mut self) -> String {
+        let claim = self.run.claim("first");
+        let plan = self.run.plan(&claim);
+        plan.launch.delivered_prompt().unwrap().to_owned()
+    }
+
+    /// The volumes that were filled, and those of them that are gone.
+    fn caches(&self) -> (Vec<String>, Vec<String>) {
+        let calls = self.run.cli.calls_of("volume");
+        let of = |verb: &str| {
+            calls
+                .iter()
+                .filter(|call| call[1] == verb && call.last().unwrap().ends_with("-cache"))
+                .map(|call| call.last().unwrap().clone())
+                .collect::<Vec<_>>()
+        };
+        (of("create"), of("rm"))
+    }
+}
+
 #[test]
 fn an_agents_release_build_is_restored_for_release_and_told_to_the_next_one() {
-    let mut setting = Setting::automatic();
-    setting.has_agent(true);
-    setting.holds(&super::automation::RUBY);
-    setting.sets_up_with(|bench, _| {
-        let accepted = bench.submit(json!({
-            "script": "set -e\napt-get install -y dotnet",
-            "fetchCommands": ["NUGET_PACKAGES=/cache/nuget dotnet restore App.sln"],
-            "setupCommands": ["dotnet restore App.sln"],
-            "checkCommand": "dotnet build App.sln -c Release --no-restore",
-        }));
-        assert_eq!(accepted["status"], "accepted");
-    });
+    let mut setting = Setting::builds_in_release(ENGINE);
     let status = setting.status();
     let configuration = &status["configuration"];
     let restore = "dotnet restore -p:Configuration=Release App.sln";
@@ -151,12 +190,160 @@ fn an_agents_release_build_is_restored_for_release_and_told_to_the_next_one() {
         configuration["warmUpCommands"],
         json!([format!("NUGET_PACKAGES=/cache/nuget {restore}")])
     );
-    let claim = setting.run.claim("first");
-    let plan = setting.run.plan(&claim);
-    let prompt = plan.launch.delivered_prompt().unwrap();
-    assert!(
-        prompt.contains(
-            r#"{"command":"dotnet build App.sln -c Release --no-restore","step":"build"}"#
-        )
+    // It is for this processor, so nothing else is tried.
+    assert_eq!(setting.builds(), [RELEASE]);
+    let told = setting.told_to_the_next_one();
+    assert!(told.contains(&format!(r#"{{"command":"{RELEASE}","step":"build"}}"#)));
+    assert!(told.contains("Keep their configuration"));
+}
+
+#[test]
+fn a_build_for_another_processor_gives_way_to_debug() {
+    let mut setting = Setting::builds_in_release(ARM);
+    let debug = RELEASE.replace("Release", "Debug");
+    assert_eq!(setting.builds(), [RELEASE, &debug]);
+    assert_eq!(
+        setting.status()["configuration"]["setupCommands"],
+        json!(["dotnet restore -p:Configuration=Debug App.sln"])
     );
+    // The cache is the second one's, and the first is not left behind.
+    let (made, gone) = setting.caches();
+    let store = &setting.run.runtime.store;
+    let current = store.project_run_caches()[0].current.as_ref().unwrap();
+    assert_eq!(made.len(), 2);
+    assert_eq!((&current.volume, &gone), (&made[1], &vec![made[0].clone()]));
+    let told = setting.told_to_the_next_one();
+    assert!(told.contains(&debug) && !told.contains(RELEASE));
+    assert!(told.contains("Keep their configuration"));
+}
+
+#[test]
+fn where_debug_does_no_better_the_first_stays_and_agents_are_told() {
+    for (foreign, fails) in [
+        ("dotnet build", "nothing at all"),
+        ("-c Release", "-c Debug"),
+    ] {
+        let mut setting = Setting::builds_in_release(Engine {
+            foreign,
+            fails,
+            ..ENGINE
+        });
+        assert_eq!(setting.builds().len(), 2);
+        assert_eq!(setting.automation()["state"], "ready");
+        let (made, gone) = setting.caches();
+        assert_eq!(gone, [made[1].clone()], "{foreign}");
+        let told = setting.told_to_the_next_one();
+        assert!(told.contains(RELEASE));
+        assert!(
+            told.contains("Building in `Release` makes parts of this repository for `linux-x64`")
+        );
+        assert!(!told.contains("Keep their configuration"));
+    }
+}
+
+/// Release is for another processor there.
+const ARM: Engine = Engine {
+    foreign: "-c Release",
+    ..ENGINE
+};
+
+impl Setting {
+    /// As a server left it that did not look at what a build makes, and whose
+    /// recipes were others.
+    fn is_from_before(&mut self, check: &str) {
+        let runtime = &mut self.run.runtime;
+        let mut old = runtime.automation_of(&self.run.project);
+        old.proved = None;
+        old.fingerprint = Some("another".into());
+        old.agent_setup.as_mut().unwrap().check_command = check.into();
+        runtime.keep_automation(old).unwrap();
+    }
+}
+
+#[test]
+fn a_setup_from_before_is_repeated_without_a_person_or_an_agent() {
+    let mut setting = Setting::builds_in_release(ARM);
+    setting.is_from_before(RELEASE);
+    let before = setting.status()["configuration"].clone();
+    let AutomaticStep::SetUp(plan) = setting.look() else {
+        panic!("nothing began");
+    };
+    // The present one is used until the new one worked.
+    assert_eq!(setting.status()["configuration"], before);
+    assert_eq!(setting.automation()["state"], "ready");
+    let run_id = plan.run_id().to_owned();
+    let cancel = plan.cancellation();
+    let end = plan.run(|step| {
+        if step == EnvironmentSetupStep::Agent {
+            cancel.cancel();
+        }
+    });
+    assert!(setting.finish(&run_id, end), "an agent was asked");
+    let debug = RELEASE.replace("Release", "Debug");
+    assert_eq!(setting.builds(), [RELEASE, &debug, RELEASE, &debug]);
+    assert_eq!(setting.automation()["level"], "agent");
+    let automation = setting.run.runtime.automation_of(&setting.run.project);
+    assert_eq!(automation.proved.unwrap().build, debug);
+    assert_eq!(automation.agent_setup.unwrap().check_command, debug);
+    assert!(setting.does_nothing());
+}
+
+#[test]
+fn a_renewal_that_fails_keeps_the_present_one_and_is_not_begun_at_every_look() {
+    let mut setting = Setting::builds_in_release(ARM);
+    setting.has_agent(false);
+    setting.is_from_before("dotnet build App.sln && runs forever");
+    let before = setting.status()["configuration"].clone();
+    assert_eq!(setting.prepares(), [Source::Agent]);
+    assert_eq!(setting.status()["setUp"]["state"], "failed");
+    assert!(setting.does_nothing());
+    assert_eq!(setting.status()["configuration"], before);
+}
+
+const PROJECT: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier><SelfContained>false</SelfContained>
+  </PropertyGroup>
+</Project>
+"#;
+const PLAIN: &str = r#"<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>
+</Project>
+"#;
+
+/// `cargo test -p termloop-core --lib a_real_engine_leaves -- --ignored
+/// --nocapture`
+#[test]
+#[ignore = "needs a Docker engine on arm64 and the internet, and pulls the .NET SDK"]
+fn a_real_engine_leaves_a_configuration_for_another_processor() {
+    let solution =
+        "<Solution><Project Path=\"A/A.csproj\" /><Project Path=\"B/B.csproj\" /></Solution>\n";
+    let mut setting = Setting::automatic();
+    setting.has_agent(true);
+    let _leaves = setting.on_this_engine(&[
+        // No recipe knows it, so an agent is asked.
+        ("Gemfile", ""),
+        ("App.slnx", solution),
+        ("A/A.csproj", PROJECT),
+        ("A/A.cs", "public class A { }\n"),
+        ("B/B.csproj", PLAIN),
+        ("B/B.cs", "public class B { }\n"),
+    ]);
+    let ended = setting.sets_up_with(|bench, _| {
+        let accepted = bench.submit(json!({
+            "script": "set -e\ncurl -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel 10.0 --install-dir /opt/dotnet\nln -s /opt/dotnet/dotnet /usr/local/bin/dotnet",
+            "fetchCommands": ["NUGET_PACKAGES=/cache/nuget dotnet restore App.slnx"],
+            "setupCommands": ["dotnet restore App.slnx"],
+            "checkCommand": "dotnet build App.slnx -c Release --no-restore",
+        }));
+        println!("{accepted}");
+    });
+    println!("{ended}");
+    assert_eq!(ended["state"], "succeeded");
+    let project = setting.run.project.clone();
+    let proved = setting.run.runtime.automation_of(&project).proved.unwrap();
+    println!("{proved:?}");
+    assert_eq!(proved.configuration.as_deref(), Some("Debug"));
+    assert!(proved.foreign_runtimes.is_empty());
 }

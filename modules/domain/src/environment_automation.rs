@@ -73,10 +73,23 @@ pub struct ProvedCommands {
     /// `None` when no test was tried.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test: Option<String>,
+    /// The configuration of .NET that `build` builds, when it is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub configuration: Option<String>,
+    /// Runtime identifiers for another processor that `build` made something
+    /// for. That does not load there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub foreign_runtimes: Vec<String>,
 }
 
 impl ProvedCommands {
     fn is_valid(&self) -> bool {
+        let is_name = |name: &String| {
+            (1..=64).contains(&name.len())
+                && name
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+        };
         crate::run_environment::valid_image_reference(&self.image)
             && [Some(&self.build), self.test.as_ref()]
                 .into_iter()
@@ -88,6 +101,9 @@ impl ProvedCommands {
                     )
                     .is_none()
                 })
+            && self.configuration.iter().all(is_name)
+            && self.foreign_runtimes.len() <= 4
+            && self.foreign_runtimes.iter().all(is_name)
     }
 }
 

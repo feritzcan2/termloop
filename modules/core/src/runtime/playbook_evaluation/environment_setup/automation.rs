@@ -416,7 +416,20 @@ impl CoreRuntime {
                 .any(|attempt| attempt.failure == Failure::AgentUnavailable);
         // It is ready, but was made without the Docker its tests may need.
         let is_for_docker = automation.settled && docker::is_worth_a_setup(&automation, has_agent);
-        if is_new || is_older_failure || is_for_docker || (is_gone && automation.settled) {
+        // An agent's from before the server looked at what a build makes. It is
+        // repeated as it is; the present one stays until that worked.
+        let is_unproved = automation.settled
+            && !is_gone
+            && automation.proved.is_none()
+            && automation.agent_setup.is_some()
+            && saved.is_some_and(|saved| saved.source == Some(Source::Agent));
+        if is_unproved {
+            automation.fingerprint = Some(survey.fingerprint.clone());
+            automation.settled = false;
+            automation.begun = 0;
+            automation.attempts.clear();
+            automation.next = Some(Source::Agent);
+        } else if is_new || is_older_failure || is_for_docker || (is_gone && automation.settled) {
             begin_anew(&mut automation, &survey, &detected.missing);
         } else if gets_an_agent {
             automation
@@ -499,7 +512,9 @@ impl CoreRuntime {
                     .filter(|_| source == Source::Agent)
                     // What was found out without a Docker does not say
                     // whether one is needed. An agent looks again.
-                    .filter(|_| !(has_agent && docker::may_ask_for_one(&automation.docker))),
+                    .filter(|_| {
+                        is_unproved || !(has_agent && docker::may_ask_for_one(&automation.docker))
+                    }),
             };
             // Before it begins: a server that stops in it knows that it did.
             let mut begun = automation.clone();
