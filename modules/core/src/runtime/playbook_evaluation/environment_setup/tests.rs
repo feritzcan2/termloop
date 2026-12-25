@@ -848,13 +848,13 @@ fn a_press_makes_the_image_fills_the_cache_tries_it_and_turns_it_on() {
         runs.iter()
             .all(|call| call.iter().any(|part| part == "--pull=never"))
     );
-    // The trial is the last container: a proxy as its only way out, like every
-    // run's, and the cache read-only.
+    // The trial is the last container: in the network that was closed before,
+    // like every run's, and the cache read-only.
     let trial = runs.last().unwrap();
     assert!(
         trial
             .windows(2)
-            .any(|pair| pair[0] == "--network" && pair[1].ends_with("-network"))
+            .any(|pair| pair[0] == "--network" && pair[1].ends_with("-holder"))
     );
     assert!(trial.iter().any(|part| part.ends_with(":/cache:ro,nocopy")));
     for call in setting.run.cli.calls.lock().unwrap().iter() {

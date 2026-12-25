@@ -1,8 +1,8 @@
-//! Which commands are told of the proxy. It is a run's only way out, and only
-//! variables tell programs of it. The Project's own tests read those as well:
-//! a library that makes connections then sends the ones to its own test server
-//! to the proxy, and fails for no reason of the code. So only a command that
-//! says it downloads has them.
+//! Which commands are told of the proxy, where a run has one. It is then the
+//! only way out, and only variables tell programs of it. The Project's own
+//! tests read those as well: a library that makes connections then sends the
+//! ones to its own test server to the proxy, and fails for no reason of the
+//! code. So only a command that says it downloads has them.
 //!
 //! This is no rule of the network. That has no other way out for any command,
 //! and one that names the proxy itself may use it as before.
@@ -33,8 +33,13 @@ const NO_PROXY_WAS_NAMED: &str = "[TermLoop: this command ran without the proxy'
 
 /// `command` as the container's shell gets it. Only what the run itself set is
 /// taken away: other variables of these names are the image's.
-pub(super) fn as_sent(user: CommandUser, network: RunNetwork, command: &str) -> Cow<'_, str> {
-    if user != CommandUser::OwnWithoutProxy || !network.uses_proxy() {
+pub(super) fn as_sent(
+    user: CommandUser,
+    has_proxy: bool,
+    network: RunNetwork,
+    command: &str,
+) -> Cow<'_, str> {
+    if user != CommandUser::OwnWithoutProxy || !has_proxy {
         return Cow::Borrowed(command);
     }
     let own = OWN_PROXY_VARIABLES
@@ -46,9 +51,9 @@ pub(super) fn as_sent(user: CommandUser, network: RunNetwork, command: &str) -> 
 }
 
 /// Adds why, when a command failed because it could not find a host.
-pub(super) fn explained(user: CommandUser, network: RunNetwork, output: &mut RunCommandOutput) {
+pub(super) fn explained(user: CommandUser, has_proxy: bool, output: &mut RunCommandOutput) {
     if user == CommandUser::OwnWithoutProxy
-        && network.uses_proxy()
+        && has_proxy
         && output.exit_code != Some(0)
         && FOUND_NO_HOST
             .iter()

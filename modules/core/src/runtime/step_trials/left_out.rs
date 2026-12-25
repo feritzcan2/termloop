@@ -1,7 +1,7 @@
 //! Tests a step leaves out: they show nothing about a change, no answer passes
 //! over them in silence, and each is proved again before it gets old.
 
-use termloop_domain::{PlaybookStepLeftOut, ProjectRunEnvironment, one_line};
+use termloop_domain::{PlaybookStepLeftOut, ProjectRunEnvironment, RunNetwork, one_line};
 
 use super::*;
 use crate::runtime::playbook_evaluation::environment_setup::agent::proves_nothing;
@@ -25,6 +25,15 @@ pub(super) fn shows_nothing(way: &PlaybookStepWay) -> Option<String> {
     })
 }
 
+/// What `network` lets a test reach. The internet was only HTTP by a proxy at
+/// first, so what failed there may work now and is not the same environment.
+fn reach(network: RunNetwork) -> Value {
+    match network {
+        RunNetwork::Internet => json!("internetDirectly"),
+        other => json!(other),
+    }
+}
+
 impl CoreRuntime {
     /// Stands for what decides which tests can be answered there.
     pub(super) fn environment_identity(&self, environment: &ProjectRunEnvironment) -> String {
@@ -34,7 +43,7 @@ impl CoreRuntime {
             .map(|automation| &automation.docker);
         fingerprint(&json!([
             environment.image,
-            environment.network,
+            reach(environment.network),
             environment.allowed_hosts,
             environment.memory_mb,
             environment.setup_commands,
@@ -154,5 +163,18 @@ impl CoreRuntime {
         );
         let said = termloop_domain::bounded_excerpt(evidence.trim(), MAX - note.len() - 1);
         format!("{said} {note}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_internet_by_a_proxy_was_another_environment() {
+        assert_ne!(reach(RunNetwork::Internet), json!(RunNetwork::Internet));
+        for same in [RunNetwork::None, RunNetwork::Open, RunNetwork::AllowList] {
+            assert_eq!(reach(same), json!(same));
+        }
     }
 }

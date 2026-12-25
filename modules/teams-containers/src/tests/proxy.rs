@@ -110,7 +110,7 @@ fn the_network_the_proxy_and_the_run_have_exactly_these_arguments() {
         .concat()
     );
     // The run differs from one without a network in these alone.
-    let arguments = |environment| {
+    let arguments = |environment, way| {
         create_arguments(
             ContainerProgram::Docker,
             "server-1",
@@ -119,12 +119,13 @@ fn the_network_the_proxy_and_the_run_have_exactly_these_arguments() {
                 environment,
                 ..request.clone()
             },
+            way,
             false,
         )
         .unwrap()
     };
-    let without = arguments(environment());
-    let with = arguments(listed());
+    let without = arguments(environment(), WayOut::Engine);
+    let with = arguments(listed(), WayOut::Proxy("squid:1"));
     let added = with
         .iter()
         .filter(|part| !without.contains(part))

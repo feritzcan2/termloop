@@ -198,8 +198,8 @@ fn commands_of(warmed: &WarmedCache) -> String {
     format!("{:?}", warmed.commands)
 }
 
-/// Only the step that fills the cache, through the proxy, and there only to
-/// the host and port that are named.
+/// Only the step that fills the cache, and there only to the host and port
+/// that are named.
 #[test]
 fn only_a_warm_up_has_a_relay_and_only_to_what_is_named() {
     let folders = Folders::new();
@@ -226,8 +226,16 @@ fn only_a_warm_up_has_a_relay_and_only_to_what_is_named() {
     ] {
         assert!(runtime.registries_for(&other).is_none());
         assert_eq!(runtime.registry_routes(&other), "");
+        assert!(runtime.registry_hosts(&other).is_empty());
     }
-    let routes = runtime.registry_routes(&request_of(RunNetwork::Internet, fill(), false));
+    // In a network of the run's own the name leads to its loopback.
+    let filling = request_of(RunNetwork::Internet, fill(), false);
+    assert_eq!(
+        runtime.registry_hosts(&filling),
+        [("npm.acme.example".to_owned(), "127.77.0.1".to_owned())]
+    );
+    assert!(!runtime.has_numbered_registry(&filling));
+    let routes = runtime.registry_routes(&filling);
     let access = routes
         .lines()
         .filter(|line| !line.starts_with("cache_peer"))

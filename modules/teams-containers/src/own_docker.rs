@@ -4,8 +4,8 @@
 //! The engine runs without root. Its container gets the two rights that
 //! make a user namespace with more than one user, and the tunnel device for
 //! that namespace's network; everything it starts has rights inside that
-//! namespace only. It shares the network of the job, on which nothing but the
-//! run's proxy exists, and has no right to change it.
+//! namespace only. It shares the network of the job, which is closed to what
+//! is not public, and has no right to change it.
 //!
 //! The job itself gets nothing wider: three folders it can only read (the
 //! engine's socket and data, and the programs) and a few variables.
@@ -14,14 +14,13 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use serde_json::json;
-use termloop_domain::{RunNetwork, RunWorkspaceStorage};
+use termloop_domain::RunWorkspaceStorage;
 use termloop_invocation::OwnDockerContext;
 
-use super::arguments::{
-    CONTAINER_LIFETIME_GRACE, HOME, PROXY_VARIABLES, RUN_WAITS_MAX, labels, run_user,
-};
+use super::arguments::{HOME, PROXY_VARIABLES, labels, lifetime, run_user};
 use super::image_build::engine_words;
-use super::proxy::{NO_PROXY, PROXY_URL, engine_error};
+use super::proxy::engine_error;
+use super::public_only::WayOut;
 use super::{
     ANSWER_MAX_BYTES, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram, ContainerRuntime,
     INSPECT_TIMEOUT, RunContainer, RunContainerFailure, RunContainerRequest, lock,
@@ -43,8 +42,6 @@ const SOCKET: &str = "unix:///termloop-docker/run/docker.sock";
 const READY_TIMEOUT: Duration = Duration::from_secs(40);
 const READY_PAUSE: Duration = Duration::from_millis(200);
 const PIDS_MAX: &str = "4096";
-/// Containers people give a name to in one repository.
-const NAMES_MAX: usize = 100;
 
 /// Starts the engine as the job's user, `$1:$2`, for at most `$3` seconds: a
 /// folder of the workspace that a container mounts then has the job's owner.
@@ -60,17 +57,6 @@ mkdir -m 777 /tmp/agent /tmp/agent/run
 export XDG_RUNTIME_DIR=/tmp/agent/run NETWORKS=10.212
 case "$(ip -o -4 address)" in *" 10.212."*) NETWORKS=10.222;; esac
 exec timeout -s TERM "$3" su agent -s /bin/sh -c 'exec docker-init -- rootlesskit --net=slirp4netns --mtu=1500 --port-driver=builtin --copy-up=/etc --copy-up=/run --state-dir=/tmp/agent/kit dockerd --log-level=warn --host=unix:///termloop-docker/run/docker.sock --data-root=/termloop-docker/data/engine --exec-root=/tmp/agent/exec --pidfile=/tmp/agent/pid --bip="$NETWORKS.0.1/24" --default-address-pool="base=$NETWORKS.128.0/17,size=24" --host-gateway-ip=10.0.2.2'"#;
-/// The names containers of the repository's compose files call each other by.
-/// It reads what others wrote, so what it prints is checked.
-const NAMES: &str = r#"find /workspace -maxdepth 4 -name node_modules -prune -o -type f \( -name 'compose*.y*ml' -o -name 'docker-compose*.y*ml' \) -print 2>/dev/null | head -n 20 | while read -r file; do awk '
-/^services:/ { inside = 1; depth = 0; next }
-/^[^ \t#]/ { inside = 0 }
-inside && match($0, /^ +/) {
-  if (!depth) depth = RLENGTH
-  name = $1
-  if (RLENGTH == depth && sub(/:$/, "", name)) print name
-  if ($1 == "container_name:" || $1 == "hostname:") print $2
-}' "$file" 2>/dev/null; done; exit 0"#;
 /// Gives the job's user the command line's configuration and its programs,
 /// after those of its own image.
 const CONFIGURE: &str = r#"mkdir -p "$HOME/.docker" && printf '%s' "$1" > "$HOME/.docker/config.json" && printf '%s\n' 'PATH="$PATH:/termloop-docker/tools/bin"' 'export PATH' >> "$HOME/.profile""#;
@@ -156,9 +142,6 @@ pub(super) fn docker_arguments(
 ) -> Vec<String> {
     let environment = &request.environment;
     let memory = format!("{memory_mb}m");
-    let lifetime = Duration::from_secs(environment.total_seconds.into())
-        + CONTAINER_LIFETIME_GRACE
-        + RUN_WAITS_MAX;
     let (user, group) = user.split_once(':').unwrap_or((user, user));
     // Kept when it ends, so that it can still be asked why.
     let mut arguments = ["run", "--detach", "--pull=never", "--name"]
@@ -209,12 +192,7 @@ pub(super) fn docker_arguments(
         arguments.extend(["--volume".into(), format!("{volume}:{folder}:rw,nocopy")]);
     }
     for variable in PROXY_VARIABLES {
-        let value = match variable.to_ascii_uppercase().as_str() {
-            "HTTP_PROXY" | "HTTPS_PROXY" => PROXY_URL,
-            "NO_PROXY" => NO_PROXY,
-            _ => "",
-        };
-        arguments.extend(["--env".into(), format!("{variable}={value}")]);
+        arguments.extend(["--env".into(), format!("{variable}=")]);
     }
     arguments.extend(
         [
@@ -228,51 +206,17 @@ pub(super) fn docker_arguments(
             "termloop",
             user,
             group,
-            &lifetime.as_secs().to_string(),
+            &lifetime(request).as_secs().to_string(),
         ]
         .map(str::to_owned),
     );
     arguments
 }
 
-/// What the command line reads: where its plugins are, and the proxy that
-/// containers and builds are given. A name in `names` is never asked of it.
-fn configuration(names: &[String]) -> String {
-    let direct = ["host.docker.internal", ".internal"]
-        .into_iter()
-        .chain(names.iter().map(String::as_str));
-    let direct = [NO_PROXY]
-        .into_iter()
-        .chain(direct)
-        .collect::<Vec<_>>()
-        .join(",");
-    json!({
-        "cliPluginsExtraDirs": [format!("{FOLDER}/tools/libexec/docker/cli-plugins")],
-        "proxies": { "default": {
-            "httpProxy": PROXY_URL, "httpsProxy": PROXY_URL, "noProxy": direct,
-        }},
-    })
-    .to_string()
-}
-
-/// Those of the printed lines that are plain names, each once.
-fn names_in(printed: &[u8]) -> Vec<String> {
-    let mut names = Vec::new();
-    for line in String::from_utf8_lossy(printed).lines() {
-        let name = line.trim().trim_matches(['"', '\'']);
-        let is_plain = (1..=63).contains(&name.len())
-            && name.starts_with(|first: char| first.is_ascii_alphanumeric())
-            && name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte));
-        if is_plain && !names.iter().any(|known| known == name) {
-            names.push(name.to_owned());
-        }
-        if names.len() == NAMES_MAX {
-            break;
-        }
-    }
-    names
+/// What the command line reads: where its plugins are.
+fn configuration() -> String {
+    json!({ "cliPluginsExtraDirs": [format!("{FOLDER}/tools/libexec/docker/cli-plugins")] })
+        .to_string()
 }
 
 /// The one of a run that has a place for it.
@@ -302,6 +246,7 @@ impl ContainerRuntime {
     pub(super) fn plan_docker(
         &self,
         request: &mut RunContainerRequest,
+        way: WayOut<'_>,
         rootless: bool,
     ) -> Result<(), RunContainerFailure> {
         if !request.docker.has_place() {
@@ -309,8 +254,8 @@ impl ContainerRuntime {
         }
         let missing = if self.program != ContainerProgram::Docker || rootless {
             Some("this container engine cannot hold one")
-        } else if request.environment.network != RunNetwork::Internet {
-            Some("the Project's network is not the internet through the proxy")
+        } else if !matches!(way, WayOut::Direct(_)) {
+            Some("the run's own network is not one that reaches public addresses alone")
         } else if !self.has_image(OWN_DOCKER_IMAGE)? {
             Some("its image is not downloaded yet")
         } else {
@@ -432,21 +377,6 @@ impl RunContainer {
             }
             std::thread::sleep(READY_PAUSE);
         }
-        let names = [
-            "exec",
-            "--user",
-            &beside.user,
-            "--",
-            &beside.name,
-            "sh",
-            "-c",
-            NAMES,
-        ];
-        let names = self
-            .runtime
-            .call(&names, INSPECT_TIMEOUT)
-            .map(|answer| names_in(&answer.stdout))
-            .unwrap_or_default();
         let configure = [
             "exec",
             "--",
@@ -455,7 +385,7 @@ impl RunContainer {
             "-c",
             CONFIGURE,
             "termloop",
-            &configuration(&names),
+            &configuration(),
         ];
         self.runtime
             .call(&configure, INSPECT_TIMEOUT)

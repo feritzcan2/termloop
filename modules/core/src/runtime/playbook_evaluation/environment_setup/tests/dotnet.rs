@@ -289,6 +289,27 @@ fn a_setup_from_before_is_repeated_without_a_person_or_an_agent() {
 }
 
 #[test]
+fn a_setup_that_names_the_old_proxy_is_worked_out_anew_and_only_that_one() {
+    let mut setting = Setting::builds_in_release(ARM);
+    assert!(setting.does_nothing());
+    let runtime = &mut setting.run.runtime;
+    let mut old = runtime.automation_of(&setting.run.project);
+    old.agent_setup.as_mut().unwrap().fetch_commands =
+        vec!["tool fetch --proxy http://termloop-proxy:3128".into()];
+    runtime.keep_automation(old).unwrap();
+    setting.has_agent(false);
+    let before = setting.status()["configuration"].clone();
+    // Without an agent nothing better can be found, and the present one stays.
+    assert_eq!(setting.prepares(), []);
+    assert_eq!(setting.status()["configuration"], before);
+    let automation = setting.run.runtime.automation_of(&setting.run.project);
+    assert_eq!(automation.agent_setup, None);
+    // One that comes is asked.
+    setting.has_agent(true);
+    assert!(matches!(setting.look(), AutomaticStep::SetUp(_)));
+}
+
+#[test]
 fn a_renewal_that_fails_keeps_the_present_one_and_is_not_begun_at_every_look() {
     let mut setting = Setting::builds_in_release(ARM);
     setting.has_agent(false);

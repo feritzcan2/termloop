@@ -46,16 +46,17 @@ pub enum RunNetwork {
     /// HTTP and HTTPS to the named hosts alone, through a proxy of the run's
     /// own. Nothing else has a route.
     AllowList,
-    /// HTTP and HTTPS to every public address, through a proxy of the run's
-    /// own that refuses all others. Its commands may install programs in
-    /// their container. What a Project gets that nobody decided about.
+    /// Every public address, directly and with every protocol, from a network
+    /// of the run's own that refuses all others. Its commands may install
+    /// programs in their container. What a Project gets that nobody decided
+    /// about.
     Internet,
 }
 
 impl RunNetwork {
-    /// Whether a run gets a proxy, which is then its only way out.
+    /// Whether a run always gets a proxy, which is then its only way out.
     pub fn uses_proxy(self) -> bool {
-        matches!(self, Self::AllowList | Self::Internet)
+        self == Self::AllowList
     }
 }
 

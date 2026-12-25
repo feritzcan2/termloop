@@ -335,14 +335,12 @@ fn unusable(setup: &AgentEnvironmentSetup) -> Option<String> {
             return Some(format!("{name}: {problem}"));
         }
     }
-    let all = [&setup.script, &setup.check_command]
-        .into_iter()
-        .chain(&setup.test_command)
-        .chain(&setup.known_failures)
-        .chain(&setup.fetch_commands)
-        .chain(&setup.setup_commands)
-        .chain(setup.environment.iter().map(|variable| &variable.value));
-    for text in all {
+    if names_the_proxy(setup) {
+        return Some(format!(
+            "Leave {OLD_PROXY} out: containers reach the internet directly."
+        ));
+    }
+    for text in texts_of(setup) {
         if may_not_be_public(text) {
             return Some(
                 "It seems to hold a password, a token, or an e-mail address. Leave that out."
@@ -351,6 +349,24 @@ fn unusable(setup: &AgentEnvironmentSetup) -> Option<String> {
         }
     }
     None
+}
+
+fn texts_of(setup: &AgentEnvironmentSetup) -> impl Iterator<Item = &String> {
+    [&setup.script, &setup.check_command]
+        .into_iter()
+        .chain(&setup.test_command)
+        .chain(&setup.known_failures)
+        .chain(&setup.fetch_commands)
+        .chain(&setup.setup_commands)
+        .chain(setup.environment.iter().map(|variable| &variable.value))
+}
+
+/// The host that commands of earlier setups send their downloads to. It is
+/// not there where a container reaches the internet itself.
+const OLD_PROXY: &str = "termloop-proxy";
+
+pub(super) fn names_the_proxy(setup: &AgentEnvironmentSetup) -> bool {
+    texts_of(setup).any(|text| text.contains(OLD_PROXY))
 }
 
 pub(crate) fn proves_nothing(check: &str) -> Option<&'static str> {

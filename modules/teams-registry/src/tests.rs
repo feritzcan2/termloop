@@ -106,6 +106,7 @@ fn placed(
         &registry.client(NAME),
         from,
         to,
+        true,
     )
     .unwrap();
     let authority = reqwest::Certificate::from_pem(relay.authority_pem().as_bytes()).unwrap();
@@ -448,6 +449,7 @@ fn a_refused_password_and_a_silent_registry_are_noticed() {
         &placed.registry.client("other.acme.test"),
         from,
         to,
+        true,
     )
     .unwrap();
     let authority = reqwest::Certificate::from_pem(relay.authority_pem().as_bytes()).unwrap();

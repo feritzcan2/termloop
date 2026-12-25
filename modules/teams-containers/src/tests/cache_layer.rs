@@ -169,7 +169,15 @@ fn a_run_gets_a_layer_with_exactly_these_calls() {
     );
     assert_eq!(
         created,
-        create_arguments(ContainerProgram::Docker, &server, &name, &request, false).unwrap()
+        create_arguments(
+            ContainerProgram::Docker,
+            &server,
+            &name,
+            &request,
+            WayOut::Engine,
+            false
+        )
+        .unwrap()
     );
     assert!(has(&calls[13], TRY_LAYER) && has(&calls[14], COPY));
     assert_eq!(

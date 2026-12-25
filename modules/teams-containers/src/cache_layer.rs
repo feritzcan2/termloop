@@ -14,6 +14,7 @@ use termloop_domain::RunWorkspaceStorage;
 use super::arguments::{HOME, LABEL_CACHE_USER, labels, run_user, volume_arguments};
 use super::cache::RunCacheMount;
 use super::proxy::engine_error;
+use super::public_only::WayOut;
 use super::removal::RunParts;
 use super::{
     ANSWER_MAX_BYTES, CREATE_TIMEOUT, ContainerAnswer, ContainerProgram, ContainerRuntime,
@@ -195,19 +196,12 @@ impl ContainerRuntime {
         server_id: &str,
         name: &str,
         request: &RunContainerRequest,
-        proxy_image: Option<&str>,
+        way: WayOut<'_>,
         rootless: bool,
         parts: &mut RunParts,
     ) -> Result<(), RunContainerFailure> {
         let layer = parts.layer.clone();
-        let created = self.create_parts(
-            server_id,
-            name,
-            request,
-            proxy_image,
-            rootless,
-            layer.as_ref(),
-        );
+        let created = self.create_parts(server_id, name, request, way, rootless, layer.as_ref());
         let (said, repeats) = match created {
             Ok(()) => {
                 if layer.is_some() {
@@ -222,7 +216,7 @@ impl ContainerRuntime {
             return Err(RunContainerFailure::CreateFailed);
         }
         parts.layer = None;
-        match self.create_parts(server_id, name, request, proxy_image, rootless, None) {
+        match self.create_parts(server_id, name, request, way, rootless, None) {
             Ok(()) => {
                 self.note_unlayered(&said, repeats);
                 Ok(())

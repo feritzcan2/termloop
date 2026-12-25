@@ -10,7 +10,7 @@ use super::arguments::{LABEL_RUN, LABEL_SERVER, prepare_name, run_volumes, writa
 use super::cache_layer::{CacheLayer, is_layer};
 use super::own_docker::{docker_name, docker_volumes};
 use super::proxy::{network_name, proxy_name};
-use super::public_only::guard_name;
+use super::public_only::{WayOut, guard_name, holder_name};
 use super::registry_relay::relay_name;
 use super::{ContainerRuntime, INSPECT_TIMEOUT, RunContainerRequest, lock};
 
@@ -47,6 +47,7 @@ impl ContainerRuntime {
         &self,
         name: &str,
         request: &RunContainerRequest,
+        way: WayOut<'_>,
         layer: Option<CacheLayer>,
     ) -> RunParts {
         let mut volumes = run_volumes(name, request);
@@ -58,19 +59,24 @@ impl ContainerRuntime {
         if !writable_volumes(name, request).is_empty() {
             containers.push(prepare_name(name));
         }
-        let proxied = request.environment.network.uses_proxy();
-        if proxied {
-            containers.push(proxy_name(name));
+        let is_limited = way != WayOut::Engine;
+        let proxied = matches!(way, WayOut::Proxy(_));
+        if is_limited {
             if self.registries_for(request).is_some() {
                 containers.push(relay_name(name));
             }
-        }
-        if request.environment.network == RunNetwork::Internet {
-            containers.push(guard_name(name));
+            if request.environment.network == RunNetwork::Internet {
+                containers.push(guard_name(name));
+            }
+            containers.push(if proxied {
+                proxy_name(name)
+            } else {
+                holder_name(name)
+            });
         }
         RunParts {
             containers,
-            networks: proxied.then(|| network_name(name)).into_iter().collect(),
+            networks: is_limited.then(|| network_name(name)).into_iter().collect(),
             volumes: volumes.into_iter().map(|(volume, _)| volume).collect(),
             layer,
             configuration: proxied.then(|| self.configuration_path(name)),

@@ -9,7 +9,7 @@ use super::*;
 
 pub(super) const STEP_HELPER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.step-helper",
-    version: 1,
+    version: 2,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.step-helper.md"),
 };
 

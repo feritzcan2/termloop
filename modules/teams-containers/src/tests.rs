@@ -162,6 +162,7 @@ fn the_container_is_created_with_exactly_these_arguments() {
         "server-1",
         "name-1",
         &request,
+        WayOut::Engine,
         false,
     )
     .unwrap();
@@ -239,7 +240,9 @@ fn only_the_network_and_podman_change_the_arguments() {
     let closed = request(&folders, environment());
     let mut open = closed.clone();
     open.environment.network = RunNetwork::Open;
-    let arguments = |program, request| create_arguments(program, "s", "n", request, false).unwrap();
+    let arguments = |program, request| {
+        create_arguments(program, "s", "n", request, WayOut::Engine, false).unwrap()
+    };
     let docker = arguments(ContainerProgram::Docker, &closed);
     let differing = |other: &[String]| {
         other
@@ -268,7 +271,8 @@ fn nothing_that_widens_a_container_is_ever_passed() {
     let mut request = request(&folders, environment());
     request.environment.network = RunNetwork::Open;
     for program in [ContainerProgram::Docker, ContainerProgram::Podman] {
-        let arguments = create_arguments(program, "s", "n", &request, false).unwrap();
+        let arguments =
+            create_arguments(program, "s", "n", &request, WayOut::Engine, false).unwrap();
         for argument in &arguments {
             for forbidden in [
                 "--privileged",
@@ -322,7 +326,14 @@ fn a_checkout_path_that_could_add_a_mount_option_is_refused() {
         let mut request = request(&folders, environment());
         request.source = path.into();
         assert_eq!(
-            create_arguments(ContainerProgram::Docker, "s", "n", &request, false),
+            create_arguments(
+                ContainerProgram::Docker,
+                "s",
+                "n",
+                &request,
+                WayOut::Engine,
+                false
+            ),
             None,
             "{path}"
         );
@@ -608,6 +619,7 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
         asked_docker: OwnDocker::Off,
         docker: None,
         commands_max: RUN_COMMANDS_MAX,
+        has_proxy: false,
         installs_programs: false,
         run_id: "check-1".into(),
         runtime: container.runtime.clone(),

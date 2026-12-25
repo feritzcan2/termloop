@@ -11,14 +11,19 @@ fn internet() -> ProjectRunEnvironment {
     }
 }
 
-/// An engine whose command `fails` cannot find a host.
+/// An engine that cannot limit a run's own network, so that it gets a proxy,
+/// and whose command `fails` cannot find a host.
 fn engine() -> Arc<FakeCli> {
     FakeCli::new(|call| {
         if call[0] == "version" {
             return exited(0, "29.1.0");
         }
         if call.iter().any(|part| part == "--cap-add=NET_ADMIN") {
-            return exited(0, "closed\n");
+            return if call.iter().any(|part| part == "direct") {
+                failed("netfilter: Protocol not supported")
+            } else {
+                exited(0, "closed\n")
+            };
         }
         let fails = call
             .last()
@@ -92,7 +97,7 @@ server.listen(0, "0.0.0.0", () => {
 
 #[test]
 #[ignore = "needs a Docker engine with node:22-bookworm and the proxy image, and the internet"]
-fn a_real_test_is_not_changed_by_the_proxy_and_gets_out_no_further() {
+fn a_real_install_and_test_need_no_setting() {
     struct Removed(Arc<RunContainer>);
     impl Drop for Removed {
         fn drop(&mut self) {
@@ -127,15 +132,13 @@ fn a_real_test_is_not_changed_by_the_proxy_and_gets_out_no_further() {
     };
     let (own, test) = (CommandUser::Own, CommandUser::OwnWithoutProxy);
 
-    let (code, output) = run("npm install --fetch-retries=0 --no-package-lock", test);
-    assert_ne!(code, Some(0));
-    assert!(output.contains("downloads set to true"), "{output}");
-    let (code, output) = run("npm install --no-package-lock", own);
+    // Packages need no setting, and a test that reads the variables passes
+    // whether or not the command was said to download.
+    let (code, output) = run("npm install --no-package-lock", test);
     assert_eq!(code, Some(0), "{output}");
-
-    // The same test fails with the variables and passes without them.
-    assert!(run("node test.js", own).1.starts_with("403"));
-    assert_eq!(run("node test.js", test), (Some(0), "200 1\n".into()));
+    for user in [own, test] {
+        assert_eq!(run("node test.js", user), (Some(0), "200 1\n".into()));
+    }
 
     // What the prompt names to compare with keeps the change and what is
     // installed.
@@ -148,20 +151,21 @@ fn a_real_test_is_not_changed_by_the_proxy_and_gets_out_no_further() {
     assert_eq!(run(before, test), (Some(0), "200 1\n".into()));
     assert_eq!(run("cat value.js && ls new.js", test).0, Some(0));
 
-    // The network is the same for both: nothing but the proxy, which refuses
-    // what is not public.
-    for user in [own, test] {
-        let status = |options: &str, address: &str| {
-            let ask =
-                format!("curl {options} -sS -m 20 -o /dev/null -w '%{{http_code}}' {address} 2>&1");
-            run(&ask, user)
-        };
-        let direct = status("--noproxy '*'", "https://1.1.1.1/");
-        assert_ne!(direct.0, Some(0), "{}", direct.1);
-        let named = "--noproxy '' -x http://termloop-proxy:3128";
-        assert!(status(named, "http://10.0.0.1/").1.contains("403"));
-        assert_eq!(status(named, "http://169.254.169.254/").1, "403");
-        assert_eq!(status(named, "https://registry.npmjs.org/").1, "200");
-        assert_ne!(run("getent hosts registry.npmjs.org", user).0, Some(0));
-    }
+    let (code, output) = run("test -z \"$HTTP_PROXY$HTTPS_PROXY$JAVA_TOOL_OPTIONS\"", own);
+    assert_eq!(code, Some(0), "{output}");
+    // Neither does pip, nor a Yarn whose recipe hands on empty variables.
+    let (code, output) = run(
+        "python3 -m venv --without-pip /tmp/v 2>&1; curl -sS https://bootstrap.pypa.io/get-pip.py | /tmp/v/bin/python - -q && /tmp/v/bin/pip install -q six && /tmp/v/bin/python -c 'import six; print(six.__name__)'",
+        own,
+    );
+    assert_eq!(
+        (code, output.lines().last()),
+        (Some(0), Some("six")),
+        "{output}"
+    );
+    let (code, output) = run(
+        r#"mkdir /tmp/y && cd /tmp/y && echo '{"packageManager":"yarn@4.5.0","dependencies":{"is-odd":"3.0.1"}}' > package.json && touch yarn.lock && export COREPACK_HOME=/tmp/corepack && YARN_HTTP_PROXY="$HTTP_PROXY" YARN_HTTPS_PROXY="$HTTPS_PROXY" YARN_ENABLE_NETWORK=1 YARN_GLOBAL_FOLDER=/tmp/yarn YARN_ENABLE_IMMUTABLE_INSTALLS=false corepack yarn install"#,
+        own,
+    );
+    assert_eq!(code, Some(0), "{output}");
 }

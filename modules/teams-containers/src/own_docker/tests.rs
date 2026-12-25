@@ -4,7 +4,7 @@ use super::super::tests::{
 };
 use super::super::{CommandUser, PreparedRun};
 use super::*;
-use termloop_domain::ProjectRunEnvironment;
+use termloop_domain::{ProjectRunEnvironment, RunNetwork};
 
 fn asking(folders: &Folders, docker: OwnDocker) -> RunContainerRequest {
     RunContainerRequest {
@@ -107,9 +107,9 @@ fn the_engine_beside_a_job_has_exactly_these_rights() {
         .iter()
         .zip(&arguments[1..])
         .filter(|(option, _)| *option == "--env")
-        .map(|(_, variable)| variable.split('=').next().unwrap())
+        .map(|(_, variable)| variable.as_str())
         .collect::<Vec<_>>();
-    assert_eq!(variables, PROXY_VARIABLES);
+    assert_eq!(variables, PROXY_VARIABLES.map(|name| format!("{name}=")));
 }
 
 #[test]
@@ -203,12 +203,11 @@ fn a_run_goes_on_without_one_the_server_cannot_give() {
             .any(|call| call.contains(&OWN_DOCKER_IMAGE.into()))
     );
 
-    // Nor where the network is not the proxy's alone.
-    for network in [RunNetwork::None, RunNetwork::Open, RunNetwork::AllowList] {
+    // Nor where the run's own network is not the one that is closed.
+    for way in [WayOut::Engine, WayOut::Proxy("squid:1")] {
         let mut request = asking(&folders, OwnDocker::Started);
-        request.environment.network = network;
         runtime(&folders, engine("0 0 0", ""))
-            .plan_docker(&mut request, false)
+            .plan_docker(&mut request, way, false)
             .unwrap();
         assert_eq!(request.docker, OwnDocker::Unavailable);
     }
@@ -287,23 +286,12 @@ fn a_kill_inside_is_told_and_recorded() {
 }
 
 #[test]
-fn only_plain_names_go_around_the_proxy() {
+fn its_command_line_knows_no_proxy_and_no_login() {
+    let configuration: serde_json::Value = serde_json::from_str(&configuration()).unwrap();
     assert_eq!(
-        names_in(b"db\n\"web-1\"\n$(evil)\ndb\n,x\n\n"),
-        ["db", "web-1"]
+        configuration,
+        json!({ "cliPluginsExtraDirs": ["/termloop-docker/tools/libexec/docker/cli-plugins"] })
     );
-    let configuration: serde_json::Value =
-        serde_json::from_str(&configuration(&["db".into()])).unwrap();
-    assert_eq!(
-        configuration["proxies"]["default"],
-        json!({
-            "httpProxy": PROXY_URL,
-            "httpsProxy": PROXY_URL,
-            "noProxy": "localhost,127.0.0.1,::1,host.docker.internal,.internal,db",
-        })
-    );
-    // Nothing of a registry or a login.
-    assert_eq!(configuration.as_object().unwrap().len(), 2);
 }
 
 /// What each container of a compose project says, reachable by its port.
@@ -359,7 +347,7 @@ fn a_real_engine_gives_a_job_a_docker_that_reaches_nothing_private() {
     let (_, said) = run("wget -q -Y off -O - http://localhost:8080/");
     assert_eq!(said.trim(), "served inside");
     let (code, said) = run(
-        "docker run --rm -v /workspace:/there alpine sh -c 'apk add --no-cache tini && wget -q -O /dev/null http://example.com/ && echo made > /there/made' && cat made && rm made",
+        "docker run --rm -v /workspace:/there alpine sh -c 'apk add --no-cache tini && wget -q -O /dev/null https://example.com/ && nc -z -w 5 smtp.gmail.com 587 && echo made > /there/made' && cat made && rm made",
     );
     assert_eq!(
         (code, said.lines().last()),
@@ -367,15 +355,13 @@ fn a_real_engine_gives_a_job_a_docker_that_reaches_nothing_private() {
         "{said}"
     );
 
-    // From the widest container there is inside: nothing directly, and
-    // through the proxy only what is public.
+    // From the widest container there is inside only what is public.
     let private = [
         "10.0.0.1",
         "172.17.0.1",
         "192.168.65.254",
         "192.168.65.1",
         "169.254.169.254",
-        "1.1.1.1",
     ];
     let mut addresses = private.map(str::to_owned).to_vec();
     addresses.extend(
@@ -390,19 +376,8 @@ fn a_real_engine_gives_a_job_a_docker_that_reaches_nothing_private() {
     ));
     assert_eq!(said.lines().last(), Some("looked"));
     assert!(!said.contains("OPEN"), "{said}");
-    let (_, said) = run(&format!(
-        "docker run --rm --network host alpine sh -c 'for a in {}; do wget -T 5 -O - http://$a/ 2>&1 | grep -q 403 && echo refused || echo REACHED $a; done'",
-        addresses
-            .iter()
-            .filter(|address| *address != "1.1.1.1")
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" ")
-    ));
-    assert!(
-        said.contains("refused") && !said.contains("REACHED"),
-        "{said}"
-    );
+    let (code, said) = run("docker run --rm --network host alpine nc -z -w 5 1.1.1.1 443");
+    assert_eq!(code, Some(0), "{said}");
     // It sees nothing of the server, and none of its engine's containers.
     let (_, said) = run("docker run --rm -v /:/engine alpine ls -a /engine/source /engine/var/run");
     assert!(!said.contains("docker.sock"), "{said}");
