@@ -1,8 +1,8 @@
-import type { ContainerRuntimeDto, ProjectEnvironmentAutomationAnswer, ProjectEnvironmentAutomationDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
+import type { ContainerRuntimeDto, ProjectAgentDockerDto, ProjectEnvironmentAutomationAnswer, ProjectEnvironmentAutomationDto, ProjectRunEnvironmentDto, ProjectRunEnvironmentSetUpDto } from "@termloop/contract/current";
 
 /** Where one Project's agents build and test, and how far the server is with
     preparing it. `automation` is absent where it prepares nothing. */
-export type RunEnvironmentStatus = Readonly<{ configuration: ProjectRunEnvironmentDto; runtime: ContainerRuntimeDto; automation?: ProjectEnvironmentAutomationDto; /** The newest setup. */ setUp?: ProjectRunEnvironmentSetUpDto }>;
+export type RunEnvironmentStatus = Readonly<{ configuration: ProjectRunEnvironmentDto; runtime: ContainerRuntimeDto; automation?: ProjectEnvironmentAutomationDto; /** The newest setup. */ setUp?: ProjectRunEnvironmentSetUpDto; /** Whether its jobs get a Docker of their own; absent on an older server. */ agentDocker?: ProjectAgentDockerDto }>;
 
 export type RunEnvironmentResult<T> = Readonly<{ ok: true; value: T }> | Readonly<{ ok: false; message: string }>;
 
@@ -15,6 +15,8 @@ export interface RunEnvironmentPort {
   read(projectId: string): Promise<RunEnvironmentResult<RunEnvironmentStatus>>;
   /** Has the server prepare the Project anew. */
   retry(projectId: string, takeOver: boolean): Promise<RunEnvironmentResult<ProjectEnvironmentAutomationAnswer>>;
+  /** Whether its jobs get a Docker of their own; the choice stays. */
+  setAgentDocker(projectId: string, on: boolean): Promise<RunEnvironmentResult<ProjectAgentDockerDto>>;
   /** Saves `next`, unless the server no longer has `base`. */
   saveRules(projectId: string, base: AgentRules, next: AgentRules): Promise<RunEnvironmentResult<ProjectRunEnvironmentDto>>;
 }

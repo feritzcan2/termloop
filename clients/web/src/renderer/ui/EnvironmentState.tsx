@@ -5,6 +5,7 @@ import { cleanText } from "../model/untrusted.js";
 import type { RunEnvironmentPort, RunEnvironmentStatus } from "../state/run-environment.js";
 import type { PackageRegistryPort } from "../state/package-registries.js";
 import { routeHref } from "../state/route.js";
+import { AgentDockerSetting } from "./AgentDocker.js";
 import { StatusIcon } from "./icons.js";
 import type { Loaded } from "./parts.js";
 import { useRegistryPassword, type PasswordOffer } from "./RegistryPassword.js";
@@ -76,7 +77,7 @@ export function EnvironmentSection(props: { projectId: string; access: RunEnviro
     <h3>Building and testing</h3>
     {status.kind === "loading" ? <p className="setting quiet" aria-busy="true">Loading…</p>
       : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
-        : <Status state={state!} password={password} {...props} />}
+        : <><Status state={state!} password={password} {...props} />{status.value.agentDocker ? <AgentDockerSetting docker={status.value.agentDocker} projectId={props.projectId} access={access} onChanged={props.onChanged} /> : null}</>}
   </section>;
 }
 

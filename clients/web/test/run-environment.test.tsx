@@ -145,6 +145,36 @@ describe("the pages", () => {
     expect(line()).toBeNull();
   });
 
+  it("turn a Docker for agents on and off, and ask an admin where the server may not decide", async () => {
+    const row = () => [...section().querySelectorAll<HTMLElement>(".setting")].find((value) => value.textContent!.includes("Docker for agents"))!;
+    const change = () => row().querySelector<HTMLButtonElement>("[role=switch]");
+    await open("#/projects/proj-payments/settings");
+    expect(row().textContent).toContain("because the setup worked with it");
+    expect(change()!.getAttribute("aria-checked")).toBe("true");
+    await act(async () => change()!.click());
+    await settle();
+    expect(change()!.getAttribute("aria-checked")).toBe("false");
+    expect(row().textContent).toContain("it stays off");
+
+    await open("#/projects/proj-checkout/settings");
+    expect(row().textContent).toContain("Tests here may need Docker.");
+    expect(change()).toBeNull();
+    await press(row(), "Allow");
+    expect(change()!.getAttribute("aria-checked")).toBe("true");
+    expect(row().textContent).not.toContain("Tests here may need Docker.");
+  });
+
+  it("show a viewer whether agents have a Docker, without a way to change it", async () => {
+    await open("#/projects/proj-checkout/settings", "viewer");
+    const row = [...section().querySelectorAll<HTMLElement>(".setting")].find((value) => value.textContent!.includes("Docker for agents"))!;
+    expect(row.textContent).toMatch(/Off$/);
+    expect(row.querySelector("button")).toBeNull();
+    const call = vi.fn();
+    const viewer = daemonRunEnvironment(() => ({ connection: { scope: "readOnly", call } as unknown as ControlConnection, identity: VIEWER }));
+    expect(await viewer.setAgentDocker("p", true)).toMatchObject({ ok: false });
+    expect(call).not.toHaveBeenCalled();
+  });
+
   it("unfold the reason, and begin anew", async () => {
     await open("#/projects/proj-orders");
     const why = button(line()!, "Why?")!;
@@ -196,7 +226,7 @@ describe("the pages", () => {
     ] as const) {
       await open(`#/projects/proj-${id}/settings`);
       expect(section().textContent, id).toContain(said);
-      expect(section().querySelector("button")?.textContent, id).toBe(again);
+      expect(section().querySelector("button:not([role=switch])")?.textContent, id).toBe(again);
       expect(host.textContent).not.toMatch(/Container image|Setup commands|Memory \(MB\)|run environment/i);
     }
     await open("#/projects/proj-payments/settings");

@@ -9,7 +9,7 @@ export const RUN_ENVIRONMENT_READ_METHODS = ["project.runEnvironmentGet"] as con
 
 /** Kept apart from the dashboard's other lists so none widens another. Only
     a full-scope connection sends it, and the daemon refuses it for any other. */
-export const RUN_ENVIRONMENT_ADMIN_METHODS = ["project.runEnvironmentSet", "project.runEnvironmentRetry"] as const;
+export const RUN_ENVIRONMENT_ADMIN_METHODS = ["project.runEnvironmentSet", "project.runEnvironmentRetry", "project.agentDockerSet"] as const;
 
 export type RunEnvironmentMethod = (typeof RUN_ENVIRONMENT_READ_METHODS)[number] | (typeof RUN_ENVIRONMENT_ADMIN_METHODS)[number];
 
@@ -41,8 +41,8 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
       const live = current();
       if (!live) return NOT_CONNECTED;
       try {
-        const { configuration, runtime, automation, setUp } = await live.connection.call("project.runEnvironmentGet", { projectId });
-        return { ok: true, value: { configuration, runtime, ...(automation ? { automation } : {}), ...(setUp ? { setUp } : {}) } };
+        const { configuration, runtime, automation, setUp, agentDocker } = await live.connection.call("project.runEnvironmentGet", { projectId });
+        return { ok: true, value: { configuration, runtime, ...(automation ? { automation } : {}), ...(setUp ? { setUp } : {}), ...(agentDocker ? { agentDocker } : {}) } };
       } catch (error) {
         return failure(error, "Reading how far the Project is");
       }
@@ -55,6 +55,16 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
         return { ok: true, value: await live.connection.call("project.runEnvironmentRetry", { projectId, ...(takeOver ? { takeOver } : {}) }) };
       } catch (error) {
         return failure(error, "Trying again");
+      }
+    },
+    setAgentDocker: async (projectId, on) => {
+      const live = current();
+      if (!live) return NOT_CONNECTED;
+      if (!runEnvironmentAllowed("project.agentDockerSet", live.connection.scope, live.identity)) return VIEWER;
+      try {
+        return { ok: true, value: (await live.connection.call("project.agentDockerSet", { projectId, on })).agentDocker };
+      } catch (error) {
+        return failure(error, "Changing this");
       }
     },
     saveRules: async (projectId, base, next) => {
