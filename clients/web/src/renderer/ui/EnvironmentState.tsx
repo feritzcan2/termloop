@@ -17,6 +17,9 @@ export type RunEnvironmentAccess = Readonly<{ port: RunEnvironmentPort | null; /
 /** Where other parts of the settings page point to. */
 export const ENVIRONMENT_SECTION_ID = "run-environment";
 
+/** Before that nobody wonders whether to do something. */
+const LONG_MS = 60_000;
+
 const works = (status: RunEnvironmentStatus) => environmentState(status)?.working === true;
 
 /** Reads it, and again by itself; sooner while the server works on it. */
@@ -25,7 +28,8 @@ export function useRunEnvironment(projectId: string, { port, connected }: RunEnv
   return usePolled(port && connected ? read : null, works, changed);
 }
 
-/** Over a Project's pages while its agents cannot build and test there. */
+/** Over a Project's pages while its agents cannot build and test there. What
+    only goes on is said in the menu. */
 export function EnvironmentLine(props: { projectId: string; access: RunEnvironmentAccess; changed: unknown; /** The page says already that Docker is not there. */ dockerTold: boolean }) {
   const { projectId, access } = props;
   const { state: status, again } = useRunEnvironment(projectId, access, props.changed);
@@ -34,7 +38,14 @@ export function EnvironmentLine(props: { projectId: string; access: RunEnvironme
   const state = status.kind === "ready" ? environmentState(status.value) : null;
   const place = useRef<HTMLParagraphElement>(null);
   const password = useRegistryPassword(state?.registry ?? null, access, place, again);
-  if (!state?.open || state.docker && props.dockerTold) return null;
+  const shown = state?.open === true && !state.working && !(state.docker && props.dockerTold);
+  // The button that was pressed is gone with the line: the page has the focus.
+  const before = useRef(shown);
+  useEffect(() => {
+    if (before.current && !shown && document.activeElement === document.body) document.getElementById("content")?.focus({ preventScroll: true });
+    before.current = shown;
+  }, [shown]);
+  if (!state || !shown) return null;
   return <div className="environment-line">
     <p role="status" tabIndex={-1} ref={place}>{password.told ?? state.line}{password.others ? ` ${password.others}` : null}{password.button ? <> <button type="button" className="link-button" aria-expanded={password.button.open} aria-controls={password.button.controls} onClick={password.button.toggle}>{password.button.label}</button></> : null}{state.why && !password.told ? <> <button type="button" className="link-button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>Why?</button></> : null}<DockerLink state={state} /></p>
     {password.form}
@@ -77,7 +88,7 @@ function Status(props: { state: EnvironmentState; password: PasswordOffer; proje
     <div className="setting-words" role="status">
       <p className="setting-status"><StatusIcon tone={password.told ? "evaluating" : state.tone} />{password.told ? "Preparing…" : state.title}</p>
       <p>{password.told ?? state.sentence}{password.others ? ` ${password.others}` : null}{state.since === null ? null : ` Started ${formatAgo(state.since, props.now)}.`}</p>
-      {state.note && !password.told ? <p className="setting-note">{state.note}</p> : null}
+      {state.note && state.since !== null && props.now - state.since >= LONG_MS && !password.told ? <p className="setting-note">{state.note}</p> : null}
     </div>
     {button ? button.open ? null : <button type="button" className="button primary" aria-expanded={false} aria-controls={button.controls} onClick={button.toggle}>{button.label}</button>
       : state.docker && mayDocker ? <a className="button" href={routeHref({ view: "docker" })}>Open Docker</a>

@@ -20,8 +20,21 @@ function doingAt({ step, tools }: ProjectRunEnvironmentSetUpDto): string {
 }
 const PREPARES = "TermLoop is preparing this Project";
 
+/** The same in the few words the menu has room for. */
+function briefly({ step, tools }: ProjectRunEnvironmentSetUpDto): string {
+  switch (step) {
+    case "image": return `Installing ${tools[0] ? toolName(tools[0]) : "tools"}`;
+    case "cache": return "Downloading packages";
+    case "trial": return "Checking the build";
+    case "agent": return "Setup agent";
+    default: return "Preparing";
+  }
+}
+
+const toolName = ({ name, version }: ProjectRunEnvironmentToolDto) => cleanLine(`${TOOLS[name] ?? name} ${version}`, 40);
+
 function toolNames(tools: readonly ProjectRunEnvironmentToolDto[]): string {
-  const names = tools.slice(0, TOOLS_NAMED).map(({ name, version }) => cleanLine(`${TOOLS[name] ?? name} ${version}`, 40));
+  const names = tools.slice(0, TOOLS_NAMED).map(toolName);
   if (tools.length > TOOLS_NAMED) names.splice(-1, 1, "more");
   return names.length ? new Intl.ListFormat("en").format(names) : "the tools this Project needs";
 }
@@ -100,9 +113,9 @@ export type EnvironmentState = Readonly<{
   title: string;
   sentence: string;
   tone: "passed" | "waiting" | "evaluating" | "off";
-  /** Who does what now, for a line of its own; null while nothing goes on. */
-  doing: string | null;
-  /** What else a reader wonders about it. */
+  /** What goes on now, for the menu; null while nothing does. */
+  brief: string | null;
+  /** What a reader wonders about once it takes long. */
   note: string | null;
   /** When what goes on now began. */
   since: number | null;
@@ -143,13 +156,13 @@ function attemptViews(attempts: readonly ProjectEnvironmentAttemptDto[], told?: 
 
 const runs = (setUp: ProjectRunEnvironmentSetUpDto | undefined): setUp is ProjectRunEnvironmentSetUpDto => setUp?.state === "running";
 
-function preparing(setUp: ProjectRunEnvironmentSetUpDto | undefined): Pick<EnvironmentState, "line" | "sentence" | "doing"> {
+function preparing(setUp: ProjectRunEnvironmentSetUpDto | undefined): Pick<EnvironmentState, "line" | "sentence" | "brief"> {
   const doing = setUp ? doingAt(setUp) : PREPARES;
   const at = setUp ? WAY.indexOf(setUp.step) + 1 : 0;
-  return { doing, line: `${doing}.`, sentence: at ? `${doing}, step ${at} of ${WAY.length}.` : `${doing}.` };
+  return { brief: setUp ? briefly(setUp) : "Preparing", line: `${doing}.`, sentence: at ? `${doing}, step ${at} of ${WAY.length}.` : `${doing}.` };
 }
 
-const PLAIN = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, docker: false, registry: null, since: null, needs: null, doing: null, note: null, tone: "waiting" } as const;
+const PLAIN = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, docker: false, registry: null, since: null, needs: null, brief: null, note: null, tone: "waiting" } as const;
 const WORKS = { ...PLAIN, title: "Preparing…", open: true, working: true, tone: "evaluating", note: "It happens in Docker on the server. There is nothing for you to do." } as const;
 
 /** Null on a server that does not prepare environments. */
@@ -163,7 +176,7 @@ export function environmentState({ automation, setUp, runtime }: Pick<RunEnviron
     const now = runs(setUp) ? setUp : undefined;
     return { ...WORKS, ...preparing(now), since: now?.startedAtEpochMs ?? null, attempts: attemptViews(automation.attempts) };
   }
-  if (state === "queued") return { ...WORKS, line: "TermLoop prepares this Project when it is its turn.", sentence: "TermLoop prepares this Project when it is its turn.", doing: "Waiting to be prepared" };
+  if (state === "queued") return { ...WORKS, line: "TermLoop prepares this Project when it is its turn.", sentence: "TermLoop prepares this Project when it is its turn.", brief: "Waiting to be prepared" };
   // Also while agents build and test: only its packages are not renewed.
   if (registry) return passwordState(automation, registry);
   switch (state) {

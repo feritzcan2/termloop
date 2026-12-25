@@ -109,8 +109,11 @@ describe("the pages", () => {
     expect(password()!.value).toBe("");
     expect(button(line()!, "Checking…")).toBeDefined();
     await settle();
-    expect(line()!.textContent).toBe("TermLoop is installing Node.js 22 and pnpm 10.");
-    expect(line()!.contains(document.activeElement)).toBe(true);
+    // What goes on is said in the menu.
+    expect(line()).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("main"));
+    await pass(2_000);
+    expect(host.querySelector(".menu-status")!.textContent).toContain("Installing Node.js 22");
     expect(password()).toBeNull();
     await pass(20_000);
     expect(line()).toBeNull();

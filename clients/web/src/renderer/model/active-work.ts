@@ -6,7 +6,7 @@ import { cleanLine } from "./untrusted.js";
 /** What goes on in a Project now, one line of the menu each. */
 export type ActiveLine = Readonly<{
   key: string;
-  /** Who does what, or what an agent does to which change or request. */
+  /** What goes on, or what an agent does to which change or request. */
   words: string;
   /** All of it, on hover. */
   title: string;
@@ -49,7 +49,7 @@ export function activeWork(projectId: string, { environments, runs }: AttentionN
   const environment = environments.get(projectId);
   const waits = (run: AgentRunDto) => Number(run.outcome === "queued");
   return [
-    ...environment?.doing ? [{ key: "environment", words: environment.doing, title: environment.doing, href: routeHref({ view: "projectSettings", projectId, section: "runEnvironment" }), waits: environment.since === null, since: environment.since }] : [],
+    ...environment?.brief ? [{ key: "environment", words: environment.brief, title: environment.line, href: routeHref({ view: "projectSettings", projectId, section: "runEnvironment" }), waits: environment.since === null, since: environment.since }] : [],
     ...runs.filter((run) => run.projectId === projectId && isWork(run)).sort((left, right) => waits(left) - waits(right) || left.atEpochMs - right.atEpochMs || left.id.localeCompare(right.id)).map(runLine),
   ];
 }

@@ -36,7 +36,7 @@ export function MenuStatus(props: { active: readonly ActiveLine[]; /** Where the
   const more = active.length - LINES;
   return <div className="menu-status">
     {active.length ? <><h2 className="visually-hidden">Now</h2><ul>
-      {active.slice(0, LINES).map(({ key, words, title, href, waits, since }) => <li key={key}><a className={key === "environment" ? undefined : "menu-status-short"} href={href} title={title || words}>
+      {active.slice(0, LINES).map(({ key, words, title, href, waits, since }) => <li key={key}><a href={href} title={title || words}>
         <StatusIcon tone={waits ? "pending" : "evaluating"} /><span>{words}</span>
         {since === null || now - since < 60_000 ? null : <time>{formatElapsed(since, now)}</time>}
       </a></li>)}
