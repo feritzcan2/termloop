@@ -54,7 +54,9 @@ fn explanation(docker: &AgentDocker) -> String {
                 "The repository is public, or GitHub does not say, so an admin decides."
             }
             Rule::NotNeeded => "Nothing in the repository seems to need it.",
-            _ if !docker.is_tried => "The server tries it while it prepares the Project, and turns it on when that works.",
+            _ if !docker.is_tried => {
+                "The server tries it while it prepares the Project, and turns it on when that works."
+            }
             _ => "The setup worked without it.",
         },
     };

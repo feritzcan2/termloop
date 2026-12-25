@@ -255,13 +255,18 @@ fn write_git_for_a_copy(
     workspace: &EvaluationWorkspace,
 ) -> Option<PathBuf> {
     let place = slot.with_file_name(format!("{}{GIT_SUFFIX}", slot.file_name()?.to_str()?));
-    match place.symlink_metadata() {
-        // A real directory directly under the pool's own, as `slot` is.
-        Ok(found) if found.is_dir() => std::fs::remove_dir_all(&place).ok()?,
-        Ok(_) => return None,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(_) => return None,
+    termloop_platform::ensure_private_directory(&place).ok()?;
+    for earlier in std::fs::read_dir(&place).ok()? {
+        let earlier = earlier.ok()?;
+        if earlier.file_type().ok()?.is_dir() {
+            std::fs::remove_dir_all(earlier.path()).ok()?;
+        } else {
+            std::fs::remove_file(earlier.path()).ok()?;
+        }
     }
+    // Docker Desktop goes on missing what is in a folder that was removed and
+    // made again under the same name, so each run's has a name of its own.
+    let place = place.join(termloop_platform::current_epoch_ms().to_string());
     let folder = Path::new(&workspace.directory)
         .strip_prefix(slot)
         .ok()?

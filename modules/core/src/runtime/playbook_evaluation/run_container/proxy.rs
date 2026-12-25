@@ -280,7 +280,7 @@ impl ContainerRuntime {
         None
     }
 
-    fn answered_or_warned(&self, what: &str, arguments: &[String]) -> Option<()> {
+    pub(super) fn answered_or_warned(&self, what: &str, arguments: &[String]) -> Option<()> {
         let answer = self.cli.call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES);
         if answer.as_ref().is_some_and(ContainerAnswer::success) {
             return Some(());

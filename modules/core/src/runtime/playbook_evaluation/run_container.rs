@@ -629,16 +629,8 @@ impl ContainerRuntime {
     }
 
     fn created(&self, arguments: &[String]) -> Result<(), RunContainerFailure> {
-        self.answered(arguments)
+        self.answered_or_warned("a part of a run was not created", arguments)
             .ok_or(RunContainerFailure::CreateFailed)
-    }
-
-    /// Whether the engine did it.
-    fn answered(&self, arguments: &[String]) -> Option<()> {
-        self.cli
-            .call(arguments, CREATE_TIMEOUT, ANSWER_MAX_BYTES)
-            .filter(ContainerAnswer::success)
-            .map(|_| ())
     }
 
     /// Whether the engine runs as the server's own user, who is then root in

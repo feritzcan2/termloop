@@ -455,3 +455,26 @@ fn the_files_of_a_setup_are_read_at_the_remote_branch_without_a_checkout() {
         Failure::CommitMissing
     );
 }
+
+/// Docker Desktop goes on missing what is in a folder that was made again
+/// under the name of a removed one, and then refuses the run.
+#[test]
+fn the_git_data_of_each_run_is_in_a_folder_never_used_before() {
+    let fixture = Fixture::new();
+    let head = fixture.commit("app.txt", "one\n");
+    let request = fixture.request(landed(Some(&head)));
+    let pool = fixture.pool();
+    let mut seen = std::collections::HashSet::new();
+    for _ in 0..3 {
+        let workspace = pool.prepare(&request).unwrap();
+        let git = pool.git_for_a_copy(&request, &workspace).unwrap();
+        assert!(git.join("HEAD").is_file());
+        let own = git.parent().unwrap().to_path_buf();
+        let place = own.parent().unwrap().to_path_buf();
+        assert_eq!(place, fixture.slot(0).with_file_name(git_name(0)));
+        // The earlier ones are gone, whatever else is there.
+        assert_eq!(std::fs::read_dir(&place).unwrap().count(), 1);
+        std::fs::write(place.join("a file"), "").unwrap();
+        assert!(seen.insert(own));
+    }
+}
