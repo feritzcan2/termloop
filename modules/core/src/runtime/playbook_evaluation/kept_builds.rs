@@ -260,9 +260,11 @@ impl CoreRuntime {
         self.playbook_evaluation.workspaces.containers.as_ref()?;
         self.drop_unusable_builds(now);
         let is_due = |builds: &KeptBuilds| {
-            let tried = builds.last_try.as_ref().map(|last| last.at_epoch_ms);
             builds.wanted_at_epoch_ms.is_some_and(|wanted| {
-                tried.is_none_or(|at| wanted > at && now.saturating_sub(at) >= TRY_EVERY_MS)
+                builds.last_try.as_ref().is_none_or(|last| {
+                    let waited = now.saturating_sub(last.at_epoch_ms) >= TRY_EVERY_MS;
+                    wanted > last.at_epoch_ms && (waited || last.rules != Some(RULES))
+                })
             })
         };
         let due = self.store.project_run_caches().iter().find_map(|cache| {

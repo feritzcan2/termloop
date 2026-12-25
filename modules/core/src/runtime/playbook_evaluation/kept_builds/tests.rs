@@ -253,8 +253,10 @@ fn what_other_rules_refused_is_built_again() {
     last.rules = None;
     fixture.run.runtime.keep_run_cache(cache).unwrap();
     fixture.code.store(0, Ordering::Relaxed);
-    fixture.wants(now() + HOUR_MS);
-    assert!(fixture.build(now() + 2 * HOUR_MS));
+    // At once, as that try says nothing about these rules.
+    let soon = now() + 60_000;
+    fixture.wants(soon);
+    assert!(fixture.build(soon));
     assert!(fixture.builds().current.is_some());
 }
 
