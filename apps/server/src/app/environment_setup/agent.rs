@@ -46,11 +46,13 @@ pub(in crate::app) async fn command(
         return Err(CoreError::InvalidParams("command".into()));
     }
     let bench = state.core.lock().await.environment_workbench_of(token)?;
-    let output =
-        tokio::task::spawn_blocking(move || bench.run_command(&command, params.timeout_seconds))
-            .await
-            .unwrap_or(Err(RunCommandRefusal::ContainerGone))
-            .map_err(CoreError::RunCommandRefused)?;
+    let as_test = params.as_test == Some(true);
+    let output = tokio::task::spawn_blocking(move || {
+        bench.run_command(&command, params.timeout_seconds, as_test)
+    })
+    .await
+    .unwrap_or(Err(RunCommandRefusal::ContainerGone))
+    .map_err(CoreError::RunCommandRefused)?;
     Ok(crate::app::playbook_run_command::answered(&output))
 }
 

@@ -15,6 +15,7 @@ use termloop_domain::{
     RunEnvironmentSource as Source,
 };
 
+use super::super::run_container::PreparedRun;
 use super::recipe::{Missing, MissingReason};
 use super::set_up::{Ended, EnvironmentSetupPlan, Tries};
 use super::{DetectedEnvironment, EnvironmentDetection, Survey};
@@ -255,6 +256,24 @@ impl CoreRuntime {
             .environment_automation(project_id)
             .cloned()
             .unwrap_or_else(|| EnvironmentAutomation::new(project_id))
+    }
+
+    /// What an agent is told of its run's container, with the tests that the
+    /// setup's agent saw fail there.
+    pub(crate) fn told_run_environment(
+        &self,
+        project_id: &str,
+        run: &PreparedRun,
+    ) -> termloop_invocation::PlaybookEvaluatorRunEnvironment {
+        let mut told = run.container.evaluator_context(&run.setup);
+        if run.container.environment().source == Some(Source::Agent) {
+            told.known_failures = self
+                .store
+                .environment_automation(project_id)
+                .and_then(|automation| automation.agent_setup.as_ref())
+                .and_then(|setup| setup.known_failures.clone());
+        }
+        told
     }
 
     pub(super) fn keep_automation(

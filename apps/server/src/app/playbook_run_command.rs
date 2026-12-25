@@ -83,9 +83,12 @@ pub(super) async fn run(
     let container = state.core.lock().await.run_container_of(token)?;
     let timeout_seconds = params.timeout_seconds;
     let user = if params.as_root == Some(true) {
+        // Installing is all it is for.
         CommandUser::Root
-    } else {
+    } else if params.downloads == Some(true) {
         CommandUser::Own
+    } else {
+        CommandUser::OwnWithoutProxy
     };
     let running = container.clone();
     let output =

@@ -138,6 +138,7 @@ impl Workbench {
         &self,
         command: &str,
         timeout_seconds: Option<u32>,
+        as_test: bool,
     ) -> Result<RunCommandOutput, RunCommandRefusal> {
         let builder = self
             .lock()
@@ -145,7 +146,12 @@ impl Workbench {
             .clone()
             .ok_or(RunCommandRefusal::ContainerGone)?;
         // Its own user is root there.
-        builder.run_command(command, timeout_seconds, CommandUser::Own)
+        let user = if as_test {
+            CommandUser::OwnWithoutProxy
+        } else {
+            CommandUser::Own
+        };
+        builder.run_command(command, timeout_seconds, user)
     }
 
     /// Takes what the agent hands over. Blocking, until the server repeated
@@ -263,6 +269,10 @@ impl Workbench {
                 .get("testCommand")
                 .map(text)
                 .filter(|command| !command.is_empty()),
+            known_failures: value
+                .get("knownFailures")
+                .map(text)
+                .filter(|failures| !failures.is_empty()),
         };
         match setup.problem().or_else(|| unusable(&setup)) {
             Some(problem) => Err(problem),
@@ -285,6 +295,7 @@ fn unusable(setup: &AgentEnvironmentSetup) -> Option<String> {
     let all = [&setup.script, &setup.check_command]
         .into_iter()
         .chain(&setup.test_command)
+        .chain(&setup.known_failures)
         .chain(&setup.fetch_commands)
         .chain(&setup.setup_commands)
         .chain(setup.environment.iter().map(|variable| &variable.value));

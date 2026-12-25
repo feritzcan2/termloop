@@ -103,7 +103,7 @@ fn what_an_agent_found_out_counts_once_the_server_repeated_it() {
         assert!(planned.headless);
         let prompt = planned.launch.delivered_prompt().unwrap();
         assert!(prompt.contains(r#"{"failure":"notRecognised","detail":"Ruby (Gemfile)"}"#));
-        let answer = bench.run_command("gem --version", None).unwrap();
+        let answer = bench.run_command("gem --version", None, false).unwrap();
         assert_eq!(answer.commands_left, 299);
 
         // What can prove nothing is not even tried.
@@ -136,6 +136,7 @@ fn what_an_agent_found_out_counts_once_the_server_repeated_it() {
         let tested = |check: &str, test: &str| {
             let mut setup = ruby(check);
             setup["testCommand"] = test.into();
+            setup["knownFailures"] = "tls_test: needs the real internet".into();
             bench.submit(setup)
         };
         let refused = tested("bundle exec rake build", "true");
@@ -161,7 +162,7 @@ fn what_an_agent_found_out_counts_once_the_server_repeated_it() {
             bench.submit(ruby("bundle exec rake x"))["status"],
             "refused"
         );
-        assert!(bench.run_command("ls", None).is_err());
+        assert!(bench.run_command("ls", None, false).is_err());
     });
     assert_eq!(set_up["state"], "succeeded");
     assert_eq!(set_up["build"]["command"], "bundle exec rake test");
@@ -208,6 +209,12 @@ fn what_an_agent_found_out_counts_once_the_server_repeated_it() {
     // The same when the repository needs something else and it still works.
     setting.holds(&[&RUBY[..], &[("mix.exs", "")]].concat());
     assert_eq!(setting.sets_up_with(no_agent)["state"], "succeeded");
+
+    // Whoever works there later knows what failed before.
+    let claim = setting.run.claim("first");
+    let plan = setting.run.plan(&claim);
+    let prompt = plan.launch.delivered_prompt().unwrap();
+    assert!(prompt.contains(r#""tls_test: needs the real internet""#));
 }
 
 #[test]
@@ -334,7 +341,7 @@ fn a_real_engine_repeats_what_an_agent_found_out() {
     };
     let set_up = setting.sets_up_with(|bench, _| {
         let run = |command: &str| {
-            let answer = bench.run_command(command, None).unwrap();
+            let answer = bench.run_command(command, None, false).unwrap();
             println!("{command}: {:?}", answer.exit_code);
             (answer.exit_code, answer.output)
         };

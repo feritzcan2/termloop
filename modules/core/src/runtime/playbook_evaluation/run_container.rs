@@ -24,6 +24,7 @@ mod cache_layer;
 pub(crate) mod changed_files;
 mod desktop;
 mod disk;
+mod downloads;
 pub(crate) mod image_build;
 pub(crate) mod images;
 mod killed;
@@ -692,6 +693,8 @@ pub struct RunCommandOutput {
 pub enum CommandUser {
     /// The run's user, who owns its files and no program.
     Own,
+    /// The same one, without the variables that name the proxy.
+    OwnWithoutProxy,
     /// Root of the container, with what installing programs takes.
     Root,
 }
@@ -825,6 +828,7 @@ impl RunContainer {
             commands_max: RUN_COMMANDS_MAX,
             setup: setup.to_vec(),
             unbuilt: self.unbuilt(),
+            known_failures: None,
         }
     }
 
@@ -958,14 +962,16 @@ impl RunContainer {
             state.commands -= 1;
         }
         let (exit_code, output, output_bytes_left_out) = ran?;
-        Ok(RunCommandOutput {
+        let mut output = RunCommandOutput {
             exit_code,
             timed_out: exit_code.is_none(),
             output,
             output_bytes_left_out,
             commands_left: self.commands_max.saturating_sub(state.commands),
             seconds_left: self.time_left(&state).as_secs(),
-        })
+        };
+        downloads::explained(user, self.environment.network, &mut output);
+        Ok(output)
     }
 
     fn time_left(&self, state: &RunState) -> Duration {
@@ -983,9 +989,10 @@ impl RunContainer {
         alone: bool,
     ) -> Result<Tried, RunCommandRefusal> {
         let runs_as: &[&str] = match user {
-            CommandUser::Own => &[],
+            CommandUser::Own | CommandUser::OwnWithoutProxy => &[],
             CommandUser::Root => &["--user", "0:0"],
         };
+        let sent = downloads::as_sent(user, self.environment.network, command);
         let arguments = [
             &["exec"],
             runs_as,
@@ -999,7 +1006,7 @@ impl RunContainer {
                 EXECUTE,
                 "termloop",
                 note_of(user),
-                command,
+                &sent,
             ],
         ]
         .concat()

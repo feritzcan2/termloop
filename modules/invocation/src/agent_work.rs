@@ -7,7 +7,7 @@ use super::*;
 
 pub(super) const AGENT_WORK_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.agent-work",
-    version: 3,
+    version: 4,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.agent-work.md"),
 };
 
@@ -74,7 +74,7 @@ pub struct AgentWorkContext {
 }
 
 /// The names of the asset's values, in the order it uses them.
-const VALUES: [&str; 17] = [
+const VALUES: [&str; 18] = [
     "checkout_commit",
     "base_branch",
     "request",
@@ -89,6 +89,7 @@ const VALUES: [&str; 17] = [
     "commands_max",
     "setup_status",
     "setup_results",
+    "known_failures",
     "protected_paths",
     "files_max",
     "file_kb",

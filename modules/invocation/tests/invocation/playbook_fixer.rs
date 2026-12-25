@@ -38,6 +38,7 @@ fn context() -> PlaybookFixerContext {
                 command_timeout_seconds: 300,
                 commands_max: 40,
                 unbuilt: None,
+                known_failures: None,
                 setup: vec![],
             }),
         },

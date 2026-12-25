@@ -12,6 +12,8 @@ use crate::{
 pub const ENVIRONMENT_ATTEMPTS_MAX: usize = 12;
 pub const ENVIRONMENT_REASON_MAX_BYTES: usize = 400;
 pub const ENVIRONMENT_SCRIPT_MAX_BYTES: usize = 16 * 1_024;
+/// As in the contract.
+pub const ENVIRONMENT_KNOWN_FAILURES_MAX_BYTES: usize = 2_000;
 pub const ENVIRONMENT_VARIABLES_MAX: usize = 20;
 pub const ENVIRONMENT_PATHS_MAX: usize = 10;
 
@@ -51,6 +53,10 @@ pub struct AgentEnvironmentSetup {
     /// A quick part of the tests, when `check_command` only builds.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub test_command: Option<String>,
+    /// Which tests fail here on the untouched commit and why, in the agent's
+    /// words. Nothing the server checked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub known_failures: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -120,6 +126,13 @@ impl AgentEnvironmentSetup {
         {
             return Some(format!(
                 "paths: at most {ENVIRONMENT_PATHS_MAX} absolute folders with plain names"
+            ));
+        }
+        if self.known_failures.as_ref().is_some_and(|text| {
+            text.len() > ENVIRONMENT_KNOWN_FAILURES_MAX_BYTES || text.contains('\0')
+        }) {
+            return Some(format!(
+                "knownFailures: at most {ENVIRONMENT_KNOWN_FAILURES_MAX_BYTES} bytes of text"
             ));
         }
         crate::run_environment::commands_problem("fetchCommands", &self.fetch_commands)
@@ -235,6 +248,7 @@ mod tests {
             setup_commands: vec![],
             check_command: "bundle exec rake".into(),
             test_command: None,
+            known_failures: None,
         };
         assert_eq!(good.problem(), None);
         let changed = |change: &dyn Fn(&mut AgentEnvironmentSetup)| {
@@ -265,6 +279,10 @@ mod tests {
         }
         assert!(changed(&|setup| setup.script = "x".repeat(20_000)).starts_with("script: "));
         assert!(changed(&|setup| setup.check_command.clear()).starts_with("checkCommand: "));
+        assert!(
+            changed(&|setup| setup.known_failures = Some("x".repeat(2_001)))
+                .starts_with("knownFailures: ")
+        );
         assert!(
             changed(&|setup| setup.test_command = Some(" ".into())).starts_with("testCommand: ")
         );
