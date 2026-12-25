@@ -1389,6 +1389,9 @@ handleIpc(
   (_event, sessionId: string, observedAtEpochMs: number) =>
     controlCall("agent.attentionAcknowledge", { sessionId, observedAtEpochMs }),
 );
+handleIpc("termloop:agent-pending-wakes-mute", (_event, sessionId: string) =>
+  controlCall("agent.pendingWakesMute", { sessionId }),
+);
 handleIpc("termloop:session-rename", (_event, sessionId: string, name: string | null) =>
   controlCall("session.rename", { sessionId, name }),
 );

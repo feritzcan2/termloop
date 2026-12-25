@@ -2,9 +2,9 @@ import { readFile } from "node:fs/promises";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
-import type { Session } from "../src/renderer/model.js";
+import type { AgentStatus, Session } from "../src/renderer/model.js";
 import { SessionRail, type SessionRailProps } from "../src/renderer/ui/SessionRail.js";
-import { ForkingSessionsContext, SessionContextMenu, SessionRowButton, type SessionRunDevServer } from "../src/renderer/ui/SessionRow.js";
+import { ForkingSessionsContext, MuteWaitingContext, SessionContextMenu, SessionRowButton, type SessionRunDevServer } from "../src/renderer/ui/SessionRow.js";
 import { isProjectRelocationDragCandidate, isTaskRelocationDragCandidate, splitDropPositionFromPoint } from "../src/renderer/ui/SidebarSessionDnd.js";
 
 /// This rail holds the Project's own non-Agent Sessions. Agent rows, their
@@ -190,6 +190,26 @@ describe("Session rail structure", () => {
     expect(renderToStaticMarkup(row(agent))).not.toContain("Forking…");
   });
 
+
+  it("offers to hide the waiting state only on a row that shows it", () => {
+    const agent: Session = { ...terminalSession(), id: "waiting-agent", kind: "Agent" };
+    const markup = (pendingWakes: AgentStatus["pendingWakes"]) => renderToStaticMarkup(createElement(
+      MuteWaitingContext.Provider,
+      { value: () => {} },
+      createElement(SessionRowButton, {
+        session: agent,
+        agentStatus: { sessionId: agent.id, status: "idle", source: "hook", observedAtEpochMs: 1, pendingWakes } as AgentStatus,
+        subtitle: "project",
+        active: false,
+        visible: false,
+        menuOpen: false,
+        select: () => {},
+        openMenu: () => {},
+      }),
+    ));
+    expect(markup({ backgroundTasks: 1, scheduledWakes: 0 })).toContain("data-waiting-mute");
+    expect(markup(null)).not.toContain("data-waiting-mute");
+  });
 
   it("renders the Terminals section when a terminal exists", () => {
     const markup = renderRail([terminalSession()]);

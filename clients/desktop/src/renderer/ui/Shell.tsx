@@ -33,7 +33,7 @@ import { SidebarFooterHoverCard } from "./SidebarFooterHoverCard.js";
 import { ProjectCheckoutHeader } from "./ProjectCheckoutHeader.js";
 import { ProjectSourceRefreshButton } from "./ProjectSourceRefreshButton.js";
 import { SessionRail } from "./SessionRail.js";
-import { ForkingSessionsContext, SessionContextMenu, type SessionAgentActions, type SessionMenuState, type SessionRunDevServer } from "./SessionRow.js";
+import { ForkingSessionsContext, MuteWaitingContext, SessionContextMenu, type SessionAgentActions, type SessionMenuState, type SessionRunDevServer } from "./SessionRow.js";
 import { TaskRail, askToHelpersForSources, taskAgentToOpen, taskAttachedSessionIds, taskSessions, withoutPlaybookEvaluators } from "./TaskRail.js";
 import { TaskDetailPanel } from "./TaskDetailPanel.js";
 import { OverlayPortal } from "./OverlayPortal.js";
@@ -408,6 +408,7 @@ export type ShellProps = {
   forkSession(sessionId: string): Promise<boolean>;
   /// Source Sessions whose fork request has not returned yet.
   forkingSessionIds: ReadonlySet<string>;
+  muteWaiting(sessionId: string): void;
   repairProviderHistory(sessionId: string): Promise<string | undefined>;
   requestAgentAskTo(sessionId: string, targetAgentId: "claude" | "codex"): Promise<void>;
   requestAgentHandoverTo(sessionId: string, targetSessionId: string): Promise<void>;
@@ -1798,6 +1799,7 @@ export function Shell(props: ShellProps) {
         : "Server connection lost";
   return (
     <ForkingSessionsContext.Provider value={props.forkingSessionIds}>
+    <MuteWaitingContext.Provider value={props.muteWaiting}>
       {props.connection !== "connected" ? <div className="server-connection-alert" role="status">
         <div><strong>{connectionTitle}</strong><span>{props.connectionMessage ?? "TermLoop will keep retrying in the background."}</span></div>
         <button type="button" onClick={() => setSettingsPage("servers")}>Settings</button>
@@ -2878,6 +2880,7 @@ export function Shell(props: ShellProps) {
         repairProviderHistory={repairBackgroundRelocation}
       />
       </OverlayPortal>
+    </MuteWaitingContext.Provider>
     </ForkingSessionsContext.Provider>
   );
 }

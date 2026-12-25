@@ -347,6 +347,10 @@ kbd { padding: 2px 5px; border: 1px solid light-dark(rgba(15,23,42,.07), rgba(25
    it, so its name centres in the row the way the Task rail's does. */
 .session-state-line:empty { display: none; }
 .row-state { flex: none; font-style: normal; font-weight: 700; }
+/* Leads the word so a long label cannot push it past the clipped line. */
+.row-waiting-mute { display: none; margin-right: 3px; padding: 0 3px; border-radius: 3px; color: var(--sidebar-text); cursor: pointer; }
+.row-state:hover > .row-waiting-mute { display: inline-block; }
+.row-waiting-mute:hover { background: light-dark(rgba(15,23,42,.1), rgba(255,255,255,.14)); }
 .row-age { flex: none; color: var(--sidebar-dim); }
 .row-state.quiet { color: var(--sidebar-dim); }
 .row-state.working { color: var(--agent-status-working); }
