@@ -7,6 +7,3 @@ export interface ProjectSettingsPort {
       or off; everything else about the source stays as it is. */
   setPublishResults(projectId: string, sourceId: string, publish: boolean): Promise<SetupResult<null>>;
 }
-
-/** What "Publish results on the pull request" writes, wherever it is offered. */
-export const PUBLISH_RESULTS_HINT = "Writes a status check for each step and one comment on the pull request, as the server's GitHub account. Never a review or an approval.";

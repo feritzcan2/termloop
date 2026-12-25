@@ -12,6 +12,21 @@
 .nav-list { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 /* What all Projects share stands at the bottom, apart from the Project. */
 .nav-shared { margin-top: auto; padding-top: .7143rem; border-top: 1px solid var(--border); }
+/* What goes on and what is missing stands on top of that and grows upwards, so
+   that no row moves when a line comes or goes. */
+.menu-status { display: grid; gap: .5714rem; margin-top: auto; padding-top: .7143rem; }
+.menu-status ~ .nav-shared { margin-top: 0; }
+.menu-status ul { list-style: none; margin: 0; padding: 0; }
+.menu-status a { display: grid; grid-template-columns: 1.2143rem minmax(0, 1fr) auto; gap: .7143rem; padding: .2857rem .6429rem; border-radius: var(--radius-lg); color: var(--muted-foreground); font-size: var(--text-caption); line-height: 1.2857rem; }
+.menu-status a:hover { background: var(--surface-selected); color: var(--foreground); text-decoration: none; }
+.menu-status a:focus-visible { outline-offset: -2px; }
+.menu-status a > :first-child { justify-self: center; }
+.menu-status .status-icon { width: 1rem; height: 1rem; margin-top: .1429rem; }
+.menu-status .status-dot { margin-top: .4286rem; background: var(--status-waiting); }
+.menu-status span { overflow-wrap: anywhere; }
+.menu-status-short span { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.menu-status time { color: var(--faint-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.menu-status .menu-status-more { display: block; justify-self: start; padding-left: 2.5714rem; }
 .nav-empty { padding: .3571rem .5714rem; color: var(--faint-foreground); }
 .nav-item { display: flex; align-items: center; gap: .7143rem; height: var(--row-height); padding: 0 .5714rem; border: 1px solid transparent; border-radius: var(--radius-lg); color: var(--muted-foreground); font-size: var(--text-label); }
 .nav-item svg { flex: none; width: 1.2143rem; height: 1.2143rem; }

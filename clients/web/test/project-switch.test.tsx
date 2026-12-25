@@ -212,7 +212,7 @@ describe("the sign that a person is needed", () => {
     close();
     await open("#/projects/proj-catalog", only("proj-catalog", "proj-infra"));
     expect(button().querySelector(".status-dot")).toBeNull();
-    expect(host.querySelector(".side-nav .status-dot")!.textContent).toBe(", 1 needs a person");
+    expect(host.querySelector(".side-nav .status-dot")!.textContent).toBe(": 1 needs a person");
     await click(button());
     expect(choice("All projects").textContent).toContain("1 needs you");
     expect(choice("Catalog API").querySelector(".status-dot")).not.toBeNull();

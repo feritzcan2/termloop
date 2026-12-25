@@ -79,7 +79,7 @@ describe("the menu", () => {
     const html = shell({ view: "board", projectId: PROJECT, attentionOnly: false }, PROJECT);
     const project = overview(SNAPSHOT).projects.find((value) => value.projectId === PROJECT)!;
     expect(html).toContain(`, ${project.changeCount} open</span>`);
-    expect(html).toContain(`, ${project.attentionCount} needs a person</span>`);
+    expect(html).toContain(`: ${project.attentionCount} needs a person</span>`);
     expect(html).toContain(", 11 opened a pull request</span>");
     expect(shell({ view: "overview" }, null)).toContain(`, ${overview(SNAPSHOT).needsPerson.length} need a person</span>`);
     // Everyone's pull requests are worked on there, so nobody is listed.

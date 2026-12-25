@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { needWords, type Need } from "../model/attention.js";
 import type { Overview } from "../model/board-model.js";
 import { switchHref } from "../state/project-choice.js";
 import { routeHref, type Route } from "../state/route.js";
@@ -11,21 +12,27 @@ const SEARCHED = 8;
 
 export const ALL_PROJECTS = "All projects";
 
-/** "3 need a person" */
-export function needWords(count: number, who = "a person"): string {
-  return `${count} ${count === 1 ? "needs" : "need"} ${who}`;
+/** The amber dot: a person has to do something there. `words` say what. */
+export function NeedsDot({ words }: { words: string | null | undefined }) {
+  return words ? <span className="status-dot" title={words}><span className="visually-hidden">: {words}</span></span> : null;
 }
 
-/** A dot for changes that wait for a person, and in words how many. */
-export function NeedsDot(props: { count: number; where?: string }) {
-  if (!props.count) return null;
-  const words = `${needWords(props.count)}${props.where ?? ""}`;
-  return <span className="status-dot" title={words}><span className="visually-hidden">, {words}</span></span>;
+/** What waits in the Projects that are not chosen. The overview lists the
+    changes of all, so for it only the rest counts. */
+function elsewhereWords({ projects }: Overview, chosen: string | null, rest: ReadonlyMap<string, Need>): string | null {
+  const needs = projects.filter(({ projectId }) => projectId !== chosen).flatMap(({ projectId, name, attentionCount }) => {
+    const other = rest.get(projectId);
+    const count = (chosen === null ? 0 : attentionCount) + (other?.count ?? 0);
+    return count ? [{ name, count, words: other?.words }] : [];
+  });
+  if (chosen === null && needs.length === 1) return `${needs[0]!.name}: ${needs[0]!.words}`;
+  const count = needs.reduce((sum, need) => sum + need.count, 0);
+  return count ? `${needWords(count)} in ${chosen === null ? `${needs.length} Projects` : "other Projects"}` : null;
 }
 
 /** Chooses the Project everything above "Server" in the menu is about. Each
     choice is a link to the page it opens. */
-export function ProjectSwitch(props: { model: Overview; chosen: string | null; route: Route; canAdd: boolean; /** Without a keyboard, searching waits for a tap. */ touch: boolean }) {
+export function ProjectSwitch(props: { model: Overview; chosen: string | null; route: Route; canAdd: boolean; /** What waits in each besides its changes. */ rest: ReadonlyMap<string, Need>; /** How many agents work in each. */ running: ReadonlyMap<string, number>; /** Without a keyboard, searching waits for a tap. */ touch: boolean }) {
   const { model, chosen, route } = props;
   const { projects } = model;
   const [open, setOpen] = useState(false);
@@ -64,7 +71,6 @@ export function ProjectSwitch(props: { model: Overview; chosen: string | null; r
   };
 
   const name = projects.find((project) => project.projectId === chosen)?.name ?? ALL_PROJECTS;
-  const elsewhere = chosen === null ? 0 : projects.reduce((sum, project) => sum + (project.projectId === chosen ? 0 : project.attentionCount), 0);
   const words = search.trim().toLowerCase();
   const shown = projects.filter((project) => project.name.toLowerCase().includes(words));
   const needs = model.needsPerson.length;
@@ -72,7 +78,7 @@ export function ProjectSwitch(props: { model: Overview; chosen: string | null; r
     <button ref={buttonRef} type="button" className="switch-button" aria-expanded={open} aria-controls={open ? menuId : undefined} title={name} onClick={() => open ? close() : show()}>
       <ProjectMark name={chosen === null ? null : name} />
       <span className="visually-hidden">Project: </span><span className="nav-label">{name}</span>
-      <NeedsDot count={elsewhere} where=" in other Projects" />
+      <NeedsDot words={elsewhereWords(model, chosen, props.rest)} />
       <Glyph name="chevron" />
     </button>
     {open ? <div id={menuId} className="switch-menu" role="group" aria-label="Choose a Project">
@@ -82,7 +88,8 @@ export function ProjectSwitch(props: { model: Overview; chosen: string | null; r
           {needs ? <span className="hot-count">{needWords(needs, "you")}</span> : null}
         </Choice>}
         {shown.map((project) => <Choice key={project.projectId} href={switchHref(route, project.projectId)} name={project.name} current={project.projectId === chosen} onChoose={close}>
-          <NeedsDot count={project.attentionCount} />
+          {props.running.has(project.projectId) ? <span className="nav-count">{props.running.get(project.projectId)} running</span> : null}
+          <NeedsDot words={[project.attentionCount ? needWords(project.attentionCount) : null, props.rest.get(project.projectId)?.words].filter(Boolean).join(", ")} />
         </Choice>)}
       </ul>
       {shown.length || !words ? null : <p className="nav-empty" role="status">No Project matches</p>}

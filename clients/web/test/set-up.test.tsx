@@ -167,9 +167,9 @@ describe("what a server with Projects lost", () => {
     const signedOut = fixtureAgents([{ agentId: "claude", label: "Claude Code", installed: true, version: null, authState: "signedOut", installSupported: true, busy: false, operation: null, accountId: "default" }]);
     const troubles = serverTroubles(snapshot, readiness({ agents: signedOut, githubStatus: { state: "notConfigured", projects: [], tokens: [{ ...fixtureToken("acme/ledger", "x", NOW), state: "expired" }] } }), "engineNotAnswering");
     expect(troubles).toEqual([
-      { words: "Docker is not running, so agents that write code or run tests wait.", fix: "Open Docker", view: "docker" },
-      { words: "Claude Code is not signed in, so its agents wait.", fix: "Sign in", view: "teamRuntimes" },
-      { words: "GitHub no longer accepts the access token for acme.", fix: "Open GitHub", view: "github" },
+      { words: "Docker is not running, so agents that write code or run tests wait.", mark: "Docker is not running", todo: "Start Docker", fix: "Open Docker", view: "docker" },
+      { words: "Claude Code is not signed in, so its agents wait.", mark: "Claude Code is not signed in", todo: "Sign in Claude Code", fix: "Sign in", view: "teamRuntimes" },
+      { words: "GitHub no longer accepts the access token for acme.", mark: "GitHub does not work", todo: "Replace the GitHub token for acme", fix: "Open GitHub", view: "github" },
     ]);
   });
 

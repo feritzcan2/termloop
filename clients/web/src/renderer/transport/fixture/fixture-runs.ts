@@ -82,12 +82,12 @@ function matches(run: AgentRunDto, { projectId, agentId, taskId, result }: RunFi
 }
 
 /** The runs in memory, paged as the server pages them. */
-export function fixtureRunsPort(now: () => number, work: () => readonly AgentWorkDto[]): RunsPort {
+export function fixtureRunsPort(now: () => number, work: () => readonly AgentWorkDto[], none = false): RunsPort {
   const at = now();
   const settle = <T>(value: RunsResult<T>) => new Promise<RunsResult<T>>((resolve) => setTimeout(() => resolve(value), 200));
   return {
     list: (filter, { limit, cursor }) => {
-      const runs = fixtureRuns(at, work()).map(({ run }) => run).filter((run) => matches(run, filter));
+      const runs = (none ? [] : fixtureRuns(at, work())).map(({ run }) => run).filter((run) => matches(run, filter));
       const over = runs.filter((run) => run.finishedAtEpochMs !== undefined);
       const start = cursor === undefined ? 0 : Number(cursor);
       return settle({ ok: true, value: {

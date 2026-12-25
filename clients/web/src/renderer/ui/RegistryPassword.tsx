@@ -7,7 +7,7 @@ import { REGISTRY_PASSWORD_LIMIT, REGISTRY_USER_NAME_LIMIT, type PackageRegistry
 /** Sends the password of one registry. Its field is uncontrolled and emptied
     the moment it is read, so the password stays in no state, address or
     storage of this page. */
-export function RegistryPasswordForm(props: { host: string; kind: PackageRegistryKind | undefined; /** The server has one, which this replaces. */ stored: boolean; /** The registry refused the one there is. */ rejected: boolean; port: PackageRegistryPort; connected: boolean; onStored: (status: PackageRegistryStatusDto) => void }) {
+export function RegistryPasswordForm(props: { host: string; kind: PackageRegistryKind | undefined; /** The server has one, which this replaces. */ stored: boolean; /** The registry refused the one there is. */ rejected: boolean; port: PackageRegistryPort; connected: boolean; onStored: (status: PackageRegistryStatusDto) => void; onCancel?: () => void }) {
   const { host, port } = props;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -47,17 +47,28 @@ export function RegistryPasswordForm(props: { host: string; kind: PackageRegistr
       <input ref={user} id={`${id}-user`} type="text" maxLength={REGISTRY_USER_NAME_LIMIT} autoComplete="off" autoCapitalize="none" spellCheck={false} readOnly={busy} />
     </> : null}
     {error ? <p id={`${id}-error`} className="access-error" role="alert">{error}</p> : null}
-    <div className="access-actions"><button type="submit" className="button primary" disabled={!props.connected} aria-busy={busy || undefined}>{busy ? "Checking…" : "Save"}</button></div>
+    <div className="access-actions"><button type="submit" className="button primary" disabled={!props.connected} aria-busy={busy || undefined}>{busy ? "Checking…" : "Save"}</button>{props.onCancel ? <button type="button" className="button" disabled={busy} onClick={props.onCancel}>Cancel</button> : null}</div>
   </form>;
 }
 
 /** How long "stored" is said while the server has not said what comes next. */
 const STORED_MS = 30_000;
 
-/** What a Project's state line offers when a registry needs a password: the
-    end of the line and, below it, the form. `place` has the focus once the
-    form is gone. */
-export function useRegistryPassword(registry: EnvironmentRegistry | null, access: Readonly<{ registries?: PackageRegistryPort | null | undefined; admin: boolean; connected: boolean }>, place: RefObject<HTMLElement | null>, onChanged: () => Promise<void>): Readonly<{ /** Said instead of the line. */ told: string | null; act: ReactNode; form: ReactNode }> {
+export type PasswordOffer = Readonly<{
+  /** Said instead of what was asked for. */
+  told: string | null;
+  /** What a viewer reads, who cannot give one. */
+  others: string | null;
+  /** Opens the form, and closes it again; null for a viewer. */
+  button: Readonly<{ label: string; open: boolean; controls: string; toggle: () => void }> | null;
+  form: ReactNode;
+}>;
+
+const NO_OFFER: PasswordOffer = { told: null, others: null, button: null, form: null };
+
+/** What a Project offers where a registry needs a password. `place` has the
+    focus once the form is gone. */
+export function useRegistryPassword(registry: EnvironmentRegistry | null, access: Readonly<{ registries?: PackageRegistryPort | null | undefined; admin: boolean; connected: boolean }>, place: RefObject<HTMLElement | null>, onChanged: () => Promise<void>, /** The button is gone while the form is open. */ cancels = false): PasswordOffer {
   const need = registry && `${registry.reason} ${registry.host}`;
   // Both are about one need, and over with it.
   const [opened, setOpened] = useState<string | null>(null);
@@ -68,20 +79,20 @@ export function useRegistryPassword(registry: EnvironmentRegistry | null, access
     const timer = setTimeout(() => setStored(null), STORED_MS);
     return () => clearTimeout(timer);
   }, [stored]);
-  if (!registry || !need) return { told: null, act: null, form: null };
-  if (stored === need) return { told: "Password stored. The server goes on by itself.", act: null, form: null };
+  if (!registry || !need) return NO_OFFER;
+  if (stored === need) return { ...NO_OFFER, told: "Password stored. The server goes on by itself." };
   const rejected = registry.reason === "rejected";
-  if (!access.admin) return { told: null, act: rejected ? " An admin has to replace it." : " An admin has to add a password.", form: null };
+  if (!access.admin) return { ...NO_OFFER, others: rejected ? "An admin has to replace it." : "An admin has to add a password." };
   const { registries: port } = access;
-  if (!port) return { told: null, act: null, form: null };
+  if (!port) return NO_OFFER;
   const open = opened === need;
+  const close = () => { setOpened(null); place.current?.focus(); };
   return {
-    told: null,
-    act: <> <button type="button" className="link-button" aria-expanded={open} aria-controls={id} onClick={() => setOpened(open ? null : need)}>{rejected ? "Replace password" : "Add password"}</button></>,
-    form: <div id={id} hidden={!open}>{open ? <RegistryPasswordForm key={need} host={registry.host} kind={registry.kind} stored={rejected} rejected={rejected} port={port} connected={access.connected} onStored={() => {
-      setOpened(null);
+    told: null, others: null,
+    button: { label: rejected ? "Replace password" : "Add password", open, controls: id, toggle: () => setOpened(open ? null : need) },
+    form: <div id={id} hidden={!open}>{open ? <RegistryPasswordForm key={need} host={registry.host} kind={registry.kind} stored={rejected} rejected={rejected} port={port} connected={access.connected} {...(cancels ? { onCancel: close } : {})} onStored={() => {
+      close();
       setStored(need);
-      place.current?.focus();
       void onChanged();
     }} /> : null}</div>,
   };
