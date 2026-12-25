@@ -101,7 +101,7 @@ export function StepPanel(props: Readonly<{
       {props.onAsk ? <button type="button" className="button" onClick={props.onAsk}>Ask to change this</button> : null}
       {props.add ? <AddAfter {...props.add} step={step} /> : null}
     </div> : null}
-    {props.tryIt && trying ? <TryStepForm {...props.tryIt} first={props.followed?.taskId ?? null} running={props.trials.some((trial) => trial.running)} /> : null}
+    {props.tryIt && trying ? <TryStepForm {...props.tryIt} hint="The agent really looks at it. The change does not move, and none of the actions after the answer run." first={props.followed?.taskId ?? null} running={props.trials.some((trial) => trial.running)} /> : null}
   </div>;
 }
 

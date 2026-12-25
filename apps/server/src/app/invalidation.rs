@@ -630,6 +630,7 @@ mod tests {
             "outsideTool.update",
             "playbook.checkAgain",
             "playbook.tryStep",
+            "playbook.tryAction",
             "playbook.actionRunAgain",
             "developer.setEnabled",
             "developer.contactSet",

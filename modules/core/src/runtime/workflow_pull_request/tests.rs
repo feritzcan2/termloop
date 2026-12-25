@@ -780,6 +780,7 @@ fn a_project_gets_few_pull_requests_a_day_and_one_at_a_time() {
             sent_to: None,
             opened: Vec::new(),
             answered_by_agent: false,
+            trial: false,
             note: None,
         };
         (room, run)
@@ -960,4 +961,29 @@ fn saving_refuses_what_could_not_be_carried_out() {
         &leaving.on_no,
         &leaving.on_no_actions
     ));
+}
+
+#[test]
+fn a_tried_action_opens_its_pull_request_and_holds_nobody() {
+    let mut flow = Flow::new();
+    flow.act_on_no(true);
+    let project = flow.working.run.project.clone();
+    let playbook = flow.runtime().store.playbook_for_project(&project);
+    let step = playbook.unwrap().milestones[0].id.clone();
+    let params = json!({
+        "projectId": project, "taskId": TASK, "milestoneId": step,
+        "answer": "no", "kind": "pullRequest",
+    });
+    flow.runtime().handle("playbook.tryAction", params).unwrap();
+    assert!(flow.advance());
+    let origin = flow.work()[0].origin.clone().unwrap();
+    // Told what an answered one is told.
+    assert!(origin.finds_cause);
+    // The step is asked meanwhile, and its own no has its own fix.
+    flow.no(TASK);
+    assert_eq!(flow.row(TASK)["holds"], true);
+    let trial = flow.view()["actionTrials"][0].clone();
+    // Queued, so its agent has not started.
+    assert_eq!(trial["state"], "waiting");
+    assert!(trial.get("holds").is_none());
 }

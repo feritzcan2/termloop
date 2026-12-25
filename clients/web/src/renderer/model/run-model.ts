@@ -186,6 +186,7 @@ export type RunDetailView = RunView & Readonly<{
 function causeOf(detail: AgentRunGetResult): string {
   const { run, workflow } = detail;
   const step = cleanLine(workflow?.milestoneTitle ?? run.stepTitle, 200);
+  if (run.trial && run.kind !== "check") return `An admin tried this action of "${step}" with this change. The change did not move.`;
   if (run.trial) return `An admin tried "${step}" with this change. The change did not move, and nothing followed.`;
   if (workflow) return `The workflow asked for it, after "${step}" was answered ${workflow.answer} for #${workflow.pullRequestNumber}.`;
   if (detail.requestedBy) return `Asked by ${actorLabel(detail.requestedBy)}, through ${workSourceLabel(detail.source)}.`;

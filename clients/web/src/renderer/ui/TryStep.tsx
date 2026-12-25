@@ -1,5 +1,6 @@
 import { useId, useState } from "react";
 import { formatAgo, formatTimestamp } from "../model/duration.js";
+import type { ActRef } from "../model/action-details.js";
 import type { StepTrial, TriableChange } from "../model/step-trials.js";
 import { StatusIcon } from "./icons.js";
 
@@ -7,8 +8,11 @@ import { StatusIcon } from "./icons.js";
     Resolves to what went wrong, or null. */
 export type TryStep = (at: Readonly<{ projectId: string; taskId: string; milestoneId: string }>) => Promise<string | null>;
 
-/** Which change to try the step with. */
-export function TryStepForm(props: { changes: readonly TriableChange[]; /** The change that is followed. */ first: string | null; /** It is being tried. */ running: boolean; onTry: (taskId: string) => Promise<string | null> }) {
+/** Carries out one action of a step for one change, for real. */
+export type TryAction = (at: Readonly<{ projectId: string; taskId: string; milestoneId: string }> & ActRef) => Promise<string | null>;
+
+/** Which change to try the step or the action with. */
+export function TryStepForm(props: { changes: readonly TriableChange[]; /** The change that is followed. */ first: string | null; /** It is being tried. */ running: boolean; /** What really happens. */ hint: string; onTry: (taskId: string) => Promise<string | null> }) {
   const { changes, running } = props;
   const id = useId();
   const [chosen, setChosen] = useState(props.first);
@@ -28,7 +32,7 @@ export function TryStepForm(props: { changes: readonly TriableChange[]; /** The 
       {changes.map((change) => <option key={change.taskId} value={change.taskId}>{change.name}</option>)}
     </select>
     <button type="submit" className="button" disabled={busy || running}>{running ? "Trying…" : "Try"}</button>
-    <p className="field-hint">The agent really looks at it. The change does not move, and none of the actions after the answer run.</p>
+    <p className="field-hint">{props.hint}</p>
     {problem ? <p className="access-error" role="alert">{problem}</p> : null}
   </form>;
 }
@@ -56,6 +60,7 @@ function Trial({ trial, now }: { trial: StepTrial; now: number }) {
       <p className="step-change-links">
         {trial.changeHref ? <a href={trial.changeHref}>{trial.change}</a> : <span>{trial.change}</span>}
         {trial.runHref ? <a href={trial.runHref}>{trial.running ? "Watch the agent" : "See the run"}</a> : null}
+        {trial.made.map((made) => <a key={made.url} href={made.url} target="_blank" rel="noopener noreferrer nofollow">{made.label}</a>)}
       </p>
     </div>
   </li>;

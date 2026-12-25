@@ -15,6 +15,8 @@ export type ActionDetails = Readonly<{
   title: string;
   /** Who does it, and what comes of it. */
   byline: string;
+  /** What trying it does. */
+  really: string;
   facts: readonly Fact[];
   /** What its agent is told or the comment says; null when a device that only
       views is not sent it. */
@@ -30,7 +32,7 @@ export function actionDetails(ref: ActRef, steps: readonly PlaybookMilestoneDto[
     if (!step.fixerTeamAgentId) return null;
     const name = agentName(step.fixerTeamAgentId, agents);
     return {
-      title: fixerTitle(step), byline: name, facts: [{ label: "Then", text: "The step is asked again" }],
+      title: fixerTitle(step), byline: name, really: "", facts: [{ label: "Then", text: "The step is asked again" }],
       told: { label: `What ${name} is told`, text: step.fixerJob ? cleanText(step.fixerJob.instructions, TEXT_MAX) : "Resolve what the answering agent reported, and nothing else" },
     };
   }
@@ -41,6 +43,7 @@ export function actionDetails(ref: ActRef, steps: readonly PlaybookMilestoneDto[
   return {
     title: side.title,
     byline: `${side.who || "TermLoop"}${side.effect ? `, ${side.effect}` : ""}`,
+    really: action.kind === "comment" ? "The comment is really posted." : action.kind === "pullRequest" ? "The agent really opens a pull request." : side.recipientTitle ? `The message really goes to ${side.recipientTitle}.` : "The agent really does it.",
     facts: [
       ...side.recipientTitle ? [{ label: "Writes to", text: side.recipientTitle }] : [],
       ...side.continues ? [{ label: "Its agent", text: side.continues.text }] : [],

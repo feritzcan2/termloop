@@ -168,7 +168,7 @@ export function heldForPerson(taskId: string, snapshot: TeamsProjectSnapshot): R
 export type OpenedFor = Readonly<{ taskId: string; title: string; step: string; fix: boolean }>;
 
 export function openedFor(taskId: string, snapshot: TeamsProjectSnapshot): readonly OpenedFor[] {
-  return (snapshot.runtime?.actionRuns ?? []).filter((run) => run.pullRequest?.taskId === taskId).flatMap((run) => {
+  return [...snapshot.runtime?.actionRuns ?? [], ...snapshot.runtime?.actionTrials ?? []].filter((run) => run.pullRequest?.taskId === taskId).flatMap((run) => {
     const task = snapshot.tasks.find((value) => value.id === run.taskId);
     return task ? [{ taskId: task.id, title: cleanLine(task.title, 300) || "Untitled change", step: cleanLine(run.milestoneTitle, 120), fix: isFix(run) }] : [];
   });
@@ -179,9 +179,12 @@ export const BELONG_TOGETHER = "They belong together, and each needs its own pul
 
 /** What a step did about one change, the newest first. */
 export function stepActionRuns(milestoneId: string, taskId: string, snapshot: TeamsProjectSnapshot, pullRequestUrl: string | null): readonly ActionRunView[] {
-  return (snapshot.runtime?.actionRuns ?? [])
-    .filter((run) => run.taskId === taskId && run.milestoneId === milestoneId)
-    .map((run, index) => {
+  return actionRunViews((snapshot.runtime?.actionRuns ?? []).filter((run) => run.taskId === taskId && run.milestoneId === milestoneId), pullRequestUrl);
+}
+
+/** Runs of actions for one change, whose pull request is at that address. */
+export function actionRunViews(runs: readonly PlaybookActionRunDto[], pullRequestUrl: string | null): readonly ActionRunView[] {
+  return runs.map((run, index) => {
       const opens = run.kind === "pullRequest";
       const acts = run.kind === "agent" || opens;
       const waits = run.reason ? opens && OPENING_REASONS[run.reason] || (acts && run.reason === "actionRemoved" ? "The step no longer does this." : actionReasonLabel(run.reason))

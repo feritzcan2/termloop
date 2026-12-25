@@ -135,7 +135,7 @@ impl CoreRuntime {
         let action = subject
             .action
             .pull_request()
-            .filter(|action| action.waits == run.waits)
+            .filter(|action| run.trial || action.waits == run.waits)
             .ok_or(Obstacle::Final(PlaybookActionReason::ActionRemoved))?;
         if self.is_pull_request_of_a_workflow(&run.task_id) {
             return Err(Obstacle::Final(PlaybookActionReason::OpenedByWorkflow));
@@ -189,7 +189,9 @@ impl CoreRuntime {
                 .landed_with_its_fixes(&run.task_id, &base_branch)
                 .unwrap_or_else(|| run.head_commit.clone()),
             evidence,
-            finds_cause: run.is_fix(),
+            // A trial does what the action would.
+            finds_cause: run.is_fix()
+                || (run.trial && action.waits && run.answer == PlaybookStepAnswer::No),
         };
         Ok(Ok(Ready {
             repository,
@@ -585,7 +587,7 @@ impl CoreRuntime {
                 // What it was started with is what an admin applied, and no
                 // more than that.
                 let same = subject.action.pull_request().is_some_and(|action| {
-                    action.waits == run.waits
+                    (run.trial || action.waits == run.waits)
                         && action.instructions == work.instructions
                         && action.team_agent_id == work.team_agent_id
                 });

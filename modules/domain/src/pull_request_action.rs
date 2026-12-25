@@ -164,7 +164,9 @@ impl PlaybookActionRun {
     /// Whether both are the same answer about the same commit, however often
     /// the Task came to the step.
     pub fn is_about_the_same_answer(&self, other: &Self) -> bool {
-        self.kind == other.kind
+        !self.trial
+            && !other.trial
+            && self.kind == other.kind
             && self.task_id == other.task_id
             && self.milestone_id == other.milestone_id
             && self.answer == other.answer

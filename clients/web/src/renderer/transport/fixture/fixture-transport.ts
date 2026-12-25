@@ -1,4 +1,4 @@
-import type { PlaybookDto, PlaybookStepTrialDto } from "@termloop/contract/current";
+import type { PlaybookActionRunDto, PlaybookDto, PlaybookStepTrialDto } from "@termloop/contract/current";
 import type { DecisionOutcome, PositionDecision } from "../../state/decision.js";
 import type { TeamsSnapshot } from "../../state/teams-snapshot.js";
 import type { TeamsTransport, TeamsTransportListener } from "../teams-transport.js";
@@ -176,6 +176,19 @@ export function createFixtureTransport(options: FixtureTransportOptions = {}): T
       const trial = { id, milestoneId, taskId, taskTitle: task.title, outcome: "inProgress", startedAtEpochMs: now(), hasRun: false } as const;
       put(trial);
       setTimer(() => put({ ...trial, outcome: "blocked", finishedAtEpochMs: now(), evidence: "The change has no test for an expired session." }), latencyMs + 3_000);
+    },
+    tryAction: (projectId, taskId, milestoneId, answer, kind) => {
+      const step = playbookOf(projectId)?.milestones.find((value) => value.id === milestoneId);
+      const name = (answer === "yes" ? step?.onYesActions : step?.onNoActions)?.find((value) => value.kind === kind)?.name;
+      const id = `act-trial-${now()}`;
+      const put = (trial: PlaybookActionRunDto) => {
+        const project = current?.projects.find((value) => value.project.id === projectId);
+        if (project?.runtime) putProject({ ...project, runtime: { ...project.runtime, actionTrials: [trial, ...(project.runtime.actionTrials ?? []).filter((value) => value.id !== id)] } });
+      };
+      if (!step) return;
+      const trial: PlaybookActionRunDto = { id, taskId, milestoneId, milestoneTitle: step.title, kind, answer, headCommit: "a".repeat(40), state: "running", createdAtEpochMs: now(), ...(name ? { name } : {}) };
+      put(trial);
+      setTimer(() => put({ ...trial, state: "done", finishedAtEpochMs: now(), message: "Did what it was told." }), latencyMs + 3_000);
     },
     actAgain: (projectId, runId) => {
       const project = current?.projects.find((value) => value.project.id === projectId);

@@ -617,7 +617,13 @@ impl CoreRuntime {
             _ => None,
         };
         set("actionName", action.map(|name| json!(short(name))));
-        if matches!(run, AgentRun::Check(check) if check.trial) {
+        let trial = match run {
+            AgentRun::Check(run) => run.trial,
+            AgentRun::Action(run) => run.trial,
+            AgentRun::Work(run) => runs.asked_by(run).is_some_and(|action| action.trial),
+            _ => false,
+        };
+        if trial {
             set("trial", Some(json!(true)));
         }
         set("unbuilt", unbuilt.map(|level| json!(level)));

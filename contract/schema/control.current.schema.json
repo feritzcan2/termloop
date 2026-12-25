@@ -1857,6 +1857,10 @@
       "params": { "$ref": "#/$defs/playbookTryStepParams" },
       "result": { "$ref": "#/$defs/playbookTryStepResult" }
     },
+    "playbook.tryAction": {
+      "params": { "$ref": "#/$defs/playbookTryActionParams" },
+      "result": { "$ref": "#/$defs/playbookTryActionResult" }
+    },
     "playbook.actionRunAgain": {
       "params": { "$ref": "#/$defs/playbookActionRunAgainParams" },
       "result": { "$ref": "#/$defs/playbookActionRunAgainResult" }
@@ -3050,6 +3054,7 @@
         "outsideTool.update",
         "playbook.checkAgain",
         "playbook.tryStep",
+        "playbook.tryAction",
         "playbook.actionRunAgain",
         "developer.list",
         "developer.setEnabled",
@@ -6614,7 +6619,7 @@
         "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "stepTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "actionName": { "description": "What a step's action does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 400 },
-        "trial": { "description": "True for a check that only tried its step: nothing followed from it.", "type": "boolean" },
+        "trial": { "description": "True for a check that only tried its step, so that nothing followed from it, and for an action a person tried.", "type": "boolean" },
         "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
@@ -22225,6 +22230,32 @@
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
+    "playbookTryActionParams": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTryActionParams",
+      "description": "Carries out one action of a step for a pull request's Task now, wherever that Task stands. It is done for real, exactly as after an answer: the message is sent, the comment posted, the pull request opened. The Task does not move and does not wait for it. It is in playbook.runtime's actionTrials. Refused while the same action is being tried.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId", "taskId", "milestoneId", "answer", "kind"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "taskId": { "type": "string", "minLength": 1, "maxLength": 256 },
+        "milestoneId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "answer": { "$ref": "#/$defs/playbookStepAnswer" },
+        "kind": { "$ref": "#/$defs/playbookStepActionKind" },
+        "expectedRevision": { "description": "The state revision the caller last read.", "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
+    "playbookTryActionResult": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookTryActionResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stateRevision"],
+      "properties": {
+        "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
+      }
+    },
     "playbookStepTrialDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookStepTrialDto",
@@ -23340,6 +23371,12 @@
           "type": "array",
           "maxItems": 120,
           "items": { "$ref": "#/$defs/playbookStepTrialDto" }
+        },
+        "actionTrials": {
+          "description": "What actions did or wait for that a person tried, the newest first and at most five for one action. No answer asked for them, so they are not in actionRuns. Absent when there was none.",
+          "type": "array",
+          "maxItems": 200,
+          "items": { "$ref": "#/$defs/playbookActionRunDto" }
         },
         "pullRequestNeeds": {
           "description": "What the steps that open a pull request need and the Project lacks. Absent when no step opens one or nothing is known to be missing.",
