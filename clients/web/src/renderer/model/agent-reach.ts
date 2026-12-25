@@ -2,14 +2,13 @@ import type { PlaybookStepActionDto, TeamAgentPermission } from "@termloop/contr
 
 /** How far an agent gets with the code of a change: what its card says at the
     same place on every one. */
-export type Reach = Readonly<{ glyph: "read" | "run" | "write" | "none"; text: string; /** On hover. */ detail: string }>;
+export type Reach = Readonly<{ glyph: "read" | "run" | "write"; text: string; /** On hover. */ detail: string }>;
 
 /** Where the Project's agents build and test; null while that is not known. */
 export type ReachPlace = Readonly<{ enabled: boolean; /** Each job gets a Docker of its own. */ ownDocker: boolean }> | null;
 
 const READS: Reach = { glyph: "read", text: "Only reads code", detail: "Reads the code and the CI results. It runs nothing and changes nothing." };
 const UNREADY: Reach = { ...READS, detail: "It may run code, but this Project has nowhere prepared for that." };
-const NO_CODE: Reach = { glyph: "none", text: "Does not see the code", detail: "Works only with the outside services it may use." };
 const WITH_GIT: Reach = { glyph: "read", text: "Only reads code", detail: "Reads the code and may use GitHub. It runs none of the code." };
 
 const inDocker = (glyph: Reach["glyph"], text: string, does: string, place: ReachPlace): Reach => ({
@@ -27,7 +26,8 @@ export function answeringReach(permission: TeamAgentPermission | undefined, plac
     than work anywhere else. */
 export const writingReach = (place: ReachPlace): Reach => inDocker("write", "Changes code in Docker", "Changes, builds and tests the code", place);
 
-/** Of what is done after an answer; null for what TermLoop does itself. */
+/** Of what is done after an answer; null for what TermLoop does itself, and for
+    an agent that is given no code: it may still know it from the step it goes on from. */
 export function actionReach(action: Pick<PlaybookStepActionDto, "kind" | "repository">, place: ReachPlace): Reach | null {
-  return action.kind === "pullRequest" ? writingReach(place) : action.kind === "agent" ? action.repository ? WITH_GIT : NO_CODE : null;
+  return action.kind === "pullRequest" ? writingReach(place) : action.kind === "agent" && action.repository ? WITH_GIT : null;
 }
