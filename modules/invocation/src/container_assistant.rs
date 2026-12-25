@@ -77,6 +77,12 @@ pub fn container_assistant_headless(
     )
 }
 
+/// How long such a run waits for one answer. A command runs for longer than
+/// the five minutes Claude waits by itself, and a submission until the server
+/// has repeated all of its commands, which the total time of a run bounds.
+const ANSWER_SECONDS: u32 =
+    playbook_evaluation::command_answer_seconds(termloop_domain::RUN_TOTAL_MAX_SECONDS);
+
 /// A run whose only tools are the ones of TermLoop that are named here.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn without_a_shell(
@@ -108,7 +114,7 @@ pub(super) fn without_a_shell(
         mcp,
         false,
         tools,
-        None,
+        Some(ANSWER_SECONDS),
         &[],
     )?;
     resolved.positional_message(

@@ -518,7 +518,7 @@ pub fn playbook_evaluator_headless(
 pub const RUN_COMMAND_WAIT_SECONDS: u32 = 15 * 60;
 
 /// How long an agent waits for one answer of a tool that runs commands.
-pub(super) fn command_answer_seconds(command_timeout_seconds: u32) -> u32 {
+pub(super) const fn command_answer_seconds(command_timeout_seconds: u32) -> u32 {
     command_timeout_seconds
         .saturating_add(RUN_COMMAND_WAIT_SECONDS)
         .saturating_add(RUN_COMMAND_ANSWER_GRACE_SECONDS)
