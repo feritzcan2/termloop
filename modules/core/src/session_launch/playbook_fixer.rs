@@ -99,6 +99,7 @@ impl AgentLaunchPlan {
                     | AgentMcpRole::ProductOwner { .. }
                     | AgentMcpRole::OutsideAction { .. }
                     | AgentMcpRole::ContainerAssistant { .. }
+                    | AgentMcpRole::EnvironmentSetup { .. }
             )
             || self.runs_headless_playbook_evaluator()
     }

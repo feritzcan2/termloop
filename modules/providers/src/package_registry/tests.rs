@@ -363,7 +363,7 @@ fn the_relay_reads_what_is_named_and_adds_the_password() {
     let pair = base64::engine::general_purpose::STANDARD.encode(format!("dana:{SECRET}"));
     assert_eq!(asked[0].authorization, Some(format!("Basic {pair}")));
     let names = asked[0].headers.iter().map(|(name, _)| name.as_str());
-    assert!(names.clone().any(|name| name == "range"));
+    assert!(!names.clone().any(|name| name == "range"));
     assert!(
         !names
             .clone()
@@ -500,4 +500,68 @@ fn a_password_can_be_tried_without_a_relay() {
     };
     assert_eq!(tried(&credential(None)), Some(true));
     assert_eq!(tried(&credential(Some("dana"))), Some(false));
+}
+
+#[test]
+fn an_answer_that_repeats_the_password_is_kept_back() {
+    use base64::Engine as _;
+    let encoded = base64::engine::general_purpose::STANDARD.encode(format!("dana:{SECRET}"));
+    let echoed = encoded.clone();
+    let placed = placed(
+        &[(RegistryKind::Npm, "/")],
+        Some("dana"),
+        move |asked, _| {
+            let long = |end: &str| format!("{}{end}", "x".repeat(300_000));
+            let answer = |body: String| StandInAnswer::new(200, "application/octet-stream", body);
+            let mut plain = answer("nothing".into());
+            match asked.path.as_str() {
+                "/sent" => answer(long(&echoed)),
+                "/plain" => answer(long(SECRET)),
+                "/index.json" => {
+                    StandInAnswer::new(200, "application/json", format!("{{\"a\":\"{SECRET}\"}}"))
+                }
+                "/error" => StandInAnswer::new(500, "text/html", format!("<b>{echoed}</b>")),
+                "/header" => {
+                    plain.headers.push(("x-asked", format!("Basic {echoed}")));
+                    plain
+                }
+                "/redirect" => {
+                    plain.status = 302;
+                    let to = format!("https://storage.acme.test/?token={SECRET}");
+                    plain.headers.push(("location", to));
+                    plain
+                }
+                "/packed" => {
+                    let mut packed = StandInAnswer::new(200, "text/plain", "packed");
+                    packed.headers.push(("content-encoding", "gzip".into()));
+                    packed
+                }
+                _ => answer(long(&SECRET[..SECRET.len() - 1])),
+            }
+        },
+    );
+    for path in [
+        "/sent",
+        "/plain",
+        "/index.json",
+        "/error",
+        "/header",
+        "/redirect",
+        "/packed",
+    ] {
+        let mut answer = placed.get(path);
+        let head = format!("{:?}", answer.headers());
+        let mut body = vec![];
+        // One that is long breaks off.
+        let whole = answer.read_to_end(&mut body);
+        assert!(answer.status() == 502 || whole.is_err(), "{path}");
+        let body = String::from_utf8_lossy(&body).into_owned();
+        for text in [head, body] {
+            assert!(!text.contains(SECRET) && !text.contains(&encoded), "{path}");
+        }
+    }
+    // Almost the password is somebody else's text, and arrives whole.
+    let whole = placed.get("/almost").bytes().unwrap();
+    assert_eq!(whole.len(), 300_000 + SECRET.len() - 1);
+    assert!(whole.ends_with(&SECRET.as_bytes()[..SECRET.len() - 1]));
 }

@@ -2841,6 +2841,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "memchr",
  "rcgen",
  "reqwest",
  "serde",

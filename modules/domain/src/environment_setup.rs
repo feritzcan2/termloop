@@ -53,6 +53,8 @@ pub enum EnvironmentSetupState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EnvironmentSetupStep {
+    /// An agent works out how the Project is built.
+    Agent,
     Image,
     Cache,
     Trial,
@@ -92,6 +94,16 @@ pub enum EnvironmentSetupFailure {
     AgentGaveUp,
     /// The server stopped in the middle of it too often.
     Interrupted,
+}
+
+impl EnvironmentSetupFailure {
+    /// Only an admin can help: nobody else has the password.
+    pub fn is_of_a_registry(self) -> bool {
+        matches!(
+            self,
+            Self::RegistryPasswordNeeded | Self::RegistryPasswordRejected
+        )
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

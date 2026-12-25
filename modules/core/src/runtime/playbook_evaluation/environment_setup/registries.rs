@@ -12,6 +12,8 @@ use super::files::is_dotnet_file;
 
 const REGISTRIES_MAX: usize = 16;
 const FEEDS_MAX: usize = 100;
+/// How many lines a tool puts between the address and the answer.
+const LINES_APART: usize = 3;
 const FILES_MAX: usize = 100_000;
 const SETTINGS_MAX: usize = 50;
 /// What a tool reads where the repository wants a password from the
@@ -541,25 +543,47 @@ impl NamedRegistries {
             .iter()
             .filter(|registry| asks(registry))
             .collect::<Vec<_>>();
-        // A tool names the address and the answer in one line, or in two that
-        // follow each other.
-        let near = |registry: &&&NamedRegistry| {
-            lines.iter().enumerate().any(|(at, line)| {
-                line.contains(registry.host.name())
-                    && lines[at.saturating_sub(1)..lines.len().min(at + 2)]
+        // The answer is mostly in the line of its address, else near it.
+        let refusals = (0..lines.len())
+            .filter(|at| is_refusal(lines[*at]))
+            .collect::<Vec<_>>();
+        let around = |at: usize| {
+            (0..=LINES_APART)
+                .flat_map(move |apart| [at.checked_sub(apart), Some(at + apart)])
+                .flatten()
+                .filter_map(|at| lines.get(at))
+        };
+        let named = refusals.iter().find_map(|at| {
+            // One that names an address is about that one alone.
+            let own = lines[*at].contains("://").then_some(&lines[*at]);
+            let near = own.is_none().then(|| around(*at));
+            own.into_iter()
+                .chain(near.into_iter().flatten())
+                .find_map(|line| {
+                    possible
                         .iter()
-                        .any(|line| {
-                            is_refusal(line) || registry.states_password && has_number(line, "404")
-                        })
+                        .find(|registry| names_host(line, &registry.host))
+                })
+        });
+        // Some hide a package they give to nobody unknown.
+        let hidden = || {
+            possible.iter().find(|registry| {
+                registry.states_password
+                    && lines
+                        .iter()
+                        .any(|line| names_host(line, &registry.host) && has_number(line, "404"))
             })
         };
-        if let Some(registry) = possible.iter().find(near) {
+        if let Some(registry) = named.or_else(hidden) {
             return Some(registry);
         }
-        if !lines.iter().any(|line| is_refusal(line)) {
+        // Some say only that somebody refused, and nobody else is named.
+        let is_nameless = refusals
+            .iter()
+            .any(|at| !around(*at).any(|line| line.contains("://")));
+        if !is_nameless {
             return None;
         }
-        // Some say only that somebody refused.
         possible
             .iter()
             .filter(|registry| !registry.is_guess)
@@ -571,6 +595,22 @@ impl NamedRegistries {
             })
             .copied()
     }
+}
+
+/// The host itself, not one that only begins or ends like it.
+fn names_host(line: &str, host: &RegistryHost) -> bool {
+    let is_part = |byte: Option<&u8>| {
+        byte.is_some_and(|byte| byte.is_ascii_alphanumeric() || b"-_.".contains(byte))
+    };
+    line.match_indices(host.name()).any(|(at, name)| {
+        let bytes = line.as_bytes();
+        !is_part(at.checked_sub(1).and_then(|before| bytes.get(before)))
+            && match bytes.get(at + name.len()..).unwrap_or_default() {
+                // The end of a sentence.
+                [b'.', rest @ ..] => !rest.first().is_some_and(u8::is_ascii_alphanumeric),
+                rest => !is_part(rest.first()),
+            }
+    })
 }
 
 /// `number` as a word of its own, or after a tool's own letters as in `E401`.
@@ -599,7 +639,16 @@ fn is_refusal(line: &str) -> bool {
         "no token found",
     ];
     // The proxy says 403 of an address that is not public, too.
-    const ABOUT_NUMBERS: [&str; 6] = ["http", "status", "forbidden", "e40", "fetch_40", "got 40"];
+    const ABOUT_NUMBERS: [&str; 8] = [
+        "response",
+        "code",
+        "http",
+        "status",
+        "forbidden",
+        "e40",
+        "fetch_40",
+        "got 40",
+    ];
     SAID.iter().any(|said| line.contains(said))
         || (["401", "403"].iter().any(|number| has_number(line, number))
             && ABOUT_NUMBERS.iter().any(|word| line.contains(word)))

@@ -18,7 +18,9 @@ use termloop_providers::package_registry::{
     registries_from_private_document, registries_to_private_document,
 };
 
-use crate::runtime::playbook_evaluation::environment_setup::registries::NamedRegistries;
+use crate::runtime::playbook_evaluation::environment_setup::registries::{
+    NamedRegistries, NamedRegistry,
+};
 use crate::runtime::playbook_evaluation::run_container::registry_relay::RegistryAccess;
 use crate::{CoreError, CoreRuntime, required_string};
 
@@ -71,6 +73,16 @@ pub(crate) struct RegistryNeed {
     pub(crate) kind: Option<RegistryKind>,
     /// There is a password, and the registry does not take it.
     pub(crate) is_rejected: bool,
+}
+
+impl RegistryNeed {
+    fn missing(registry: &NamedRegistry) -> Self {
+        Self {
+            host: registry.host.clone(),
+            kind: Some(registry.kind),
+            is_rejected: false,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -219,11 +231,7 @@ impl PackageRegistries {
                             && registry.host.is_on_private_address()
                     })
                 })
-                .map(|registry| RegistryNeed {
-                    host: registry.host.clone(),
-                    kind: Some(registry.kind),
-                    is_rejected: false,
-                })
+                .map(RegistryNeed::missing)
         });
         let mut live = lock(&self.live);
         match &need {
@@ -231,6 +239,60 @@ impl PackageRegistries {
             None => live.needs.remove(project_id),
         };
         need
+    }
+
+    /// The registry without a password that `output` of a step says refused.
+    /// Only the download step has the relay, so elsewhere one whose password
+    /// is there stays closed, and asking for it again would not help.
+    pub(crate) fn refused_elsewhere(&self, project_id: &str, output: &str) -> Option<RegistryNeed> {
+        let live = lock(&self.live);
+        live.named
+            .get(project_id)?
+            .refused_by(output, |registry| !live.stored.contains_key(&registry.host))
+            .map(RegistryNeed::missing)
+    }
+
+    /// What a setup agent says it needs. It read untrusted text, so an admin
+    /// is asked only for a host that the tracked branch itself names. `Err`
+    /// is for the agent.
+    pub(crate) fn wanted_by_agent(
+        &self,
+        project_id: &str,
+        host: &str,
+    ) -> Result<RegistryNeed, &'static str> {
+        let live = lock(&self.live);
+        let named = live
+            .named
+            .get(project_id)
+            .into_iter()
+            .flat_map(|named| &named.registries)
+            .find(|registry| registry.host.name() == host || registry.host.to_string() == host)
+            .ok_or(
+                "needs: no package configuration or lockfile of the repository names this host, so a password for it would not be used. Do without it.",
+            )?;
+        if live.stored.contains_key(&named.host) {
+            return Err(
+                "needs: the server has the password for it. Your container does not get in with it, and fetchCommands do: submit those.",
+            );
+        }
+        Ok(RegistryNeed::missing(named))
+    }
+
+    /// The addresses to look at before an agent is asked: of registries that
+    /// have no password yet.
+    pub(crate) fn unopened(&self, project_id: &str) -> Vec<(RegistryNeed, String)> {
+        let live = lock(&self.live);
+        live.named
+            .get(project_id)
+            .into_iter()
+            .flat_map(NamedRegistries::certain)
+            .filter(|registry| !live.stored.contains_key(&registry.host))
+            .filter_map(|registry| {
+                let (_, path) = registry.feeds.first()?;
+                let address = format!("https://{}{path}", registry.host);
+                Some((RegistryNeed::missing(registry), address))
+            })
+            .collect()
     }
 
     /// The registry whose password keeps this Project's packages from being

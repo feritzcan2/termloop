@@ -126,7 +126,7 @@ impl CacheWarmUpPlan {
                         ..CacheWarmUpEnd::lost()
                     };
                 };
-                limited.reach_registries(access.clone());
+                limited.reach_registries(Some(access.clone()));
                 limited
             }
             None => self.containers.clone(),

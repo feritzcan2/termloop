@@ -22,6 +22,16 @@ pub(super) fn reason(attempt: &EnvironmentAttempt) -> String {
     }
 }
 
+impl RegistryNeed {
+    pub(super) fn failure(&self) -> Failure {
+        if self.is_rejected {
+            Failure::RegistryPasswordRejected
+        } else {
+            Failure::RegistryPasswordNeeded
+        }
+    }
+}
+
 impl CoreRuntime {
     pub(super) fn note_named_registries(&self, project_id: &str, named: Option<NamedRegistries>) {
         if let Some(named) = named {
@@ -34,12 +44,11 @@ impl CoreRuntime {
         let automation = self.automation_of(project_id);
         let of_setup = (!automation.settled && automation.fingerprint.is_some())
             .then(|| {
-                automation.attempts.iter().rev().find(|attempt| {
-                    matches!(
-                        attempt.failure,
-                        Failure::RegistryPasswordNeeded | Failure::RegistryPasswordRejected
-                    )
-                })
+                automation
+                    .attempts
+                    .iter()
+                    .rev()
+                    .find(|attempt| attempt.failure.is_of_a_registry())
             })
             .flatten()
             .and_then(|attempt| {

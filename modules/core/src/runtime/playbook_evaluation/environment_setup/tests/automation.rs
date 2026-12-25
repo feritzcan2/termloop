@@ -8,20 +8,27 @@ use crate::runtime::playbook_evaluation::environment_setup::automation::Automati
 /// After every pause there is.
 const LATER: u64 = u64::MAX / 2;
 const NEWER: &str = "2222222222222222222222222222222222222222";
-const RUBY: [(&str, &str); 2] = [("Gemfile", ""), ("app.rb", "")];
+pub(super) const RUBY: [(&str, &str); 2] = [("Gemfile", ""), ("app.rb", "")];
 
 impl Setting {
     pub(super) fn automatic() -> Self {
         let mut setting = Self::new();
+        setting.has_agent(false);
         setting.run.runtime.prepare_environments_automatically();
         setting
+    }
+
+    /// Whether an agent is there that needs no shell on the server.
+    pub(super) fn has_agent(&mut self, has: bool) {
+        self.run.runtime.observation_transport =
+            has.then(|| crate::test_agent_observation_transport(self.run.root.clone()));
     }
 
     pub(super) fn holds(&self, files: &[(&str, &str)]) {
         *self.repository.files.lock().unwrap() = tree(files);
     }
 
-    fn look(&mut self) -> AutomaticStep {
+    pub(super) fn look(&mut self) -> AutomaticStep {
         let runtime = &mut self.run.runtime;
         let Some((project, look)) = runtime.due_environment_look(LATER) else {
             return AutomaticStep::Nothing;
@@ -298,5 +305,111 @@ fn one_that_is_called_off_is_not_begun_again() {
     let end = plan.run(|_| ());
     setting.finish(&run_id, end);
     assert_eq!(setting.prepares(), [RunEnvironmentSource::General]);
+    assert!(setting.does_nothing());
+}
+
+#[test]
+fn an_admin_gives_an_environment_back_to_the_server() {
+    use RunEnvironmentSource::{General, Recipe};
+
+    let mut setting = Setting::automatic();
+    let project = setting.run.project.clone();
+    let ask = |setting: &mut Setting, params: Value| {
+        setting.run.runtime.retry_environment(&params).unwrap()
+    };
+    let plain = json!({"projectId": project});
+    let take_over = json!({"projectId": project, "takeOver": true});
+    assert!(setting.automation().get("canTakeOver").is_none());
+    setting.run.save(configuration(&project));
+    assert_eq!(setting.automation()["canTakeOver"], true);
+    assert_eq!(ask(&mut setting, plain.clone())["refusal"], "notManaged");
+    assert!(setting.does_nothing());
+
+    // The person's one stays until there is a better one.
+    setting.engine(Engine {
+        fails: "npm install --global",
+        ..ENGINE
+    });
+    assert_eq!(ask(&mut setting, take_over.clone())["accepted"], true);
+    assert_eq!(setting.prepares(), [Recipe]);
+    let status = setting.automation();
+    assert_eq!(status["state"], "manual");
+    assert!(
+        status["explanation"]
+            .as_str()
+            .unwrap()
+            .ends_with("stays in use.")
+    );
+    assert_eq!(setting.status()["configuration"]["image"], "node:22");
+    setting.engine(ENGINE);
+    assert_eq!(ask(&mut setting, plain.clone())["accepted"], true);
+    assert_eq!(setting.prepares(), [Recipe]);
+    assert_eq!(setting.automation()["state"], "ready");
+
+    // One that is off turns on, also with the usual tools only.
+    let off = ProjectRunEnvironment {
+        enabled: false,
+        ..configuration(&project)
+    };
+    setting.run.save(off);
+    assert_eq!(setting.automation()["state"], "off");
+    assert_eq!(setting.automation()["canTakeOver"], true);
+    setting.holds(&RUBY);
+    assert_eq!(ask(&mut setting, take_over.clone())["accepted"], true);
+    assert_eq!(setting.prepares(), [General]);
+    assert_eq!(setting.status()["configuration"]["enabled"], true);
+
+    // A person who decides again has it again.
+    setting.run.save(configuration(&project));
+    ask(&mut setting, take_over);
+    let mut other = configuration(&project);
+    other.image = "node:24".into();
+    setting.run.save(other);
+    assert_eq!(setting.automation()["canTakeOver"], true);
+    assert!(setting.does_nothing());
+}
+
+#[test]
+fn rules_for_changes_never_make_an_environment_a_persons() {
+    let mut setting = Setting::automatic();
+    let project = setting.run.project.clone();
+    // What a client does: it sends back all it was shown.
+    let decide = |setting: &mut Setting, attempts: u32| {
+        let shown = setting.status()["configuration"].clone();
+        let mut shown: ProjectRunEnvironment = serde_json::from_value(shown).unwrap();
+        shown.fixer_attempts_max = Some(attempts);
+        shown.protected_paths = Some(vec!["deploy/**".into()]);
+        setting.run.save(shown);
+    };
+    decide(&mut setting, 0);
+    assert_eq!(setting.automation()["state"], "queued");
+    // Also while one is made, which then keeps what was decided.
+    let AutomaticStep::SetUp(plan) = setting.look() else {
+        panic!("nothing began");
+    };
+    let run_id = plan.run_id().to_owned();
+    decide(&mut setting, 1);
+    let end = plan.run(|_| ());
+    assert!(setting.finish(&run_id, end));
+    let saved = |setting: &Setting| {
+        let saved = setting.run.runtime.saved_run_environment(&project).unwrap();
+        (saved.fixer_attempts_max, saved.protected_paths.clone())
+    };
+    let paths = Some(vec!["deploy/**".to_owned()]);
+    assert_eq!(saved(&setting), (Some(1), paths.clone()));
+    // And with other limits than those it was made with.
+    let limits = termloop_domain::SharedRunLimits {
+        memory_mb: 1_024,
+        ..setting.run.runtime.run_limits()
+    };
+    setting
+        .run
+        .runtime
+        .store
+        .set_shared_run_limits(&setting.run.runtime.write_authority, limits)
+        .unwrap();
+    decide(&mut setting, 2);
+    assert_eq!(saved(&setting), (Some(2), paths));
+    assert_eq!(setting.automation()["state"], "ready");
     assert!(setting.does_nothing());
 }

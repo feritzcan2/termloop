@@ -186,3 +186,38 @@ fn a_refusal_names_its_registry() {
     assert!(one.refused_by("npm error code E401", |_| true).is_some());
     assert!(one.refused_by("npm error code E401", |_| false).is_none());
 }
+
+#[test]
+fn an_answer_some_lines_from_its_address_is_understood() {
+    let host = "pkgs.acme.example";
+    let npmrc = format!("@acme:registry=https://{host}/feed/");
+    let one = of(&[("package.json", "{}"), (".npmrc", &npmrc)]);
+    let refused = |output: &str| one.refused_by(output, |_| true).is_some();
+    for output in [
+        "error NU1301: Unable to load the service index for source https://HOST/index.json.\n\
+         error NU1301:   Response status code does not indicate success: 401 (Unauthorized).",
+        "npm error code E401\nnpm error 401 Unauthorized - GET https://HOST/@acme%2fui",
+        "Could not transfer artifact from acme (https://HOST:8443/x): status code: 403, reason phrase: Forbidden (403)",
+        "ERROR: HTTP error 401 while getting https://HOST/simple/core/",
+        "failed to query https://HOST/index/config.json\n  got 401",
+        "Authentication required by \"https://HOST/\" (Gem::...)",
+        "curl: (56) CONNECT tunnel failed, response 403 for https://HOST/repository",
+    ] {
+        assert!(refused(&output.replace("HOST", host)), "{output}");
+        // It names somebody else, whom the repository does not.
+        assert!(
+            !refused(&output.replace("HOST", "x.other.example")),
+            "{output}"
+        );
+        assert!(!refused(
+            &output.replace("HOST", &format!("{host}.other.example"))
+        ));
+    }
+    for other in [
+        "npm error 403 Forbidden - GET https://registry.npmjs.org/left-pad\nfetch https://HOST/ok",
+        "added 401 packages\nfetch https://HOST/ took 14013 ms",
+        "error 401 at http://termloop-proxy:3128",
+    ] {
+        assert!(!refused(&other.replace("HOST", host)), "{other}");
+    }
+}

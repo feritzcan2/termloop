@@ -6,32 +6,37 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use termloop_domain::{
-    ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES, EnvironmentBuild, EnvironmentBuildOutcome,
-    EnvironmentSetup, EnvironmentSetupFailure as Failure, EnvironmentSetupState,
-    EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp,
-    RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork, may_not_be_public,
+    AgentEnvironmentSetup, EnvironmentBuild, EnvironmentBuildOutcome, EnvironmentSetup,
+    EnvironmentSetupFailure as Failure, EnvironmentSetupState, EnvironmentSetupStep,
+    ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
+    RunEnvironmentSource, RunNetwork, may_not_be_public,
 };
 use termloop_platform::Cancellation;
 
-use super::{DetectedEnvironment, Proposal};
+use super::agent::{AGENT_TIME, Judged, Next, SetupAgent, Workbench, environment_of, plan_of};
+use super::{DetectedEnvironment, Proposal, image_hash};
 use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
 use crate::runtime::playbook_evaluation::run_container::cache::RunCacheMount;
+use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
 use crate::runtime::playbook_evaluation::run_container::images::ImageFailure;
-use crate::runtime::playbook_evaluation::run_container::trial::{TrialFailure, Tried};
+use crate::runtime::playbook_evaluation::run_container::trial::{Probe, TrialFailure, Tried};
 use crate::runtime::playbook_evaluation::run_container::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
 };
+use crate::runtime::playbook_evaluation::run_output::condensed;
 use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
-    EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
+    EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
     EvaluationWorkspaceRequest, Lease,
 };
 use crate::{CoreError, CoreRuntime, store_error};
 
 const TOTAL_TIME: Duration = Duration::from_secs(60 * 60);
-const BUILDER_COMMAND_SECONDS: u32 = 30 * 60;
+pub(crate) const BUILDER_COMMAND_SECONDS: u32 = 30 * 60;
+/// Of what a failed command printed, for people.
+const KEPT_OUTPUT_MAX_BYTES: usize = 4 * 1_024;
 
 const PROPOSAL_CHANGED: &str = "proposalChanged";
 const ALREADY_RUNNING: &str = "alreadyRunning";
@@ -51,6 +56,18 @@ pub(crate) struct RunningSetup {
     replaces: Option<ProjectRunEnvironment>,
     /// What the automatic one tries. `None` for one an admin pressed for.
     pub(super) tries: Option<Tries>,
+    /// `None` when none is asked.
+    pub(super) agent: Option<SetupAgent>,
+}
+
+impl RunningSetup {
+    pub(super) fn run_id(&self) -> &str {
+        &self.run_id
+    }
+
+    pub(super) fn project_id(&self) -> &str {
+        &self.record.project_id
+    }
 }
 
 /// What is remembered once an automatic setup worked.
@@ -58,6 +75,8 @@ pub(crate) struct RunningSetup {
 pub(super) struct Tries {
     pub(super) source: RunEnvironmentSource,
     pub(super) dependencies: String,
+    /// What an agent found out earlier, which is repeated first.
+    pub(super) known: Option<AgentEnvironmentSetup>,
 }
 
 /// One setup to run outside the core lock.
@@ -71,6 +90,17 @@ pub struct EnvironmentSetupPlan {
     registries: PackageRegistries,
     /// Then a Project that does not build has no environment of this kind.
     must_build: bool,
+    known: Option<AgentEnvironmentSetup>,
+    agent: Option<Arc<Workbench>>,
+}
+
+/// One environment to make and try.
+struct Trying<'a> {
+    plan: &'a ImagePlan,
+    image_hash: &'a str,
+    environment: &'a ProjectRunEnvironment,
+    probes: &'a [Probe],
+    build: Option<&'a str>,
 }
 
 /// How it ended.
@@ -83,6 +113,8 @@ struct Made {
     environment: ProjectRunEnvironment,
     cache: Option<ProjectRunCache>,
     build: Option<EnvironmentBuild>,
+    /// The agent's, when one worked it out.
+    agent_setup: Option<AgentEnvironmentSetup>,
 }
 
 pub(super) enum Ended {
@@ -90,16 +122,6 @@ pub(super) enum Ended {
     Failed(Failure, Option<String>),
     /// The packages are behind a password.
     Registry(RegistryNeed, Option<String>),
-}
-
-impl RegistryNeed {
-    pub(super) fn failure(&self) -> Failure {
-        if self.is_rejected {
-            Failure::RegistryPasswordRejected
-        } else {
-            Failure::RegistryPasswordNeeded
-        }
-    }
 }
 
 impl From<Failure> for Ended {
@@ -131,12 +153,21 @@ impl EnvironmentSetupPlan {
         self.cancelled.clone()
     }
 
-    /// Blocking, for up to an hour. `reached` is told of each step after the
-    /// first.
+    /// Blocking, for up to an hour, and longer with an agent. `reached` is
+    /// told of each step after the first; at `Agent` the agent has to be
+    /// started.
     pub fn run(self, reached: impl Fn(EnvironmentSetupStep)) -> EnvironmentSetupEnd {
-        let ends_at = Instant::now() + TOTAL_TIME;
+        let ends_at = Instant::now()
+            + if self.agent.is_some() {
+                AGENT_TIME
+            } else {
+                TOTAL_TIME
+            };
         let mut leftover = None;
         let result = self.work(ends_at, &reached, &mut leftover);
+        if let Some(bench) = &self.agent {
+            bench.ends();
+        }
         EnvironmentSetupEnd {
             // Whatever a step says of itself, this is why it ended.
             result: if self.cancelled.is_cancelled() {
@@ -144,7 +175,7 @@ impl EnvironmentSetupPlan {
             } else if result.is_err() && Instant::now() >= ends_at {
                 Err(Failure::TimedOut.into())
             } else {
-                result
+                result.map_err(|ended| self.or_registry(ended))
             },
             leftover,
         }
@@ -173,37 +204,239 @@ impl EnvironmentSetupPlan {
                 EvaluationWorkspaceFailure::StorageFailed => Failure::DiskLimit,
                 _ => Failure::RepositoryUnreadable,
             })?;
-        containers
-            .make_environment_image(
-                &proposal.image_hash,
-                &proposal.plan,
-                &RunContainerRequest {
-                    run_id: self.request.run_id.clone(),
-                    environment: builder_environment(proposal),
-                    // A recipe's commands need nothing of the repository.
-                    source: PathBuf::new(),
-                    cache: RunCacheMount::None,
-                    makes_image: true,
-                },
+        if self.known.is_none() && self.agent.is_none() {
+            let trying = Trying {
+                plan: &proposal.plan,
+                image_hash: &proposal.image_hash,
+                environment: &proposal.environment,
+                probes: &proposal.recipe.probes,
+                build: proposal.recipe.build.as_deref(),
+            };
+            return self.make(&containers, &workspace, &trying, reached, leftover);
+        }
+        let known = self.known.as_ref().map(|known| {
+            (
+                known,
+                self.repeats(&containers, &workspace, known, reached, leftover)
+                    .map_err(|ended| self.or_registry(ended)),
             )
+        });
+        match (known, &self.agent) {
+            // An agent is asked only about what is of the Project's.
+            (Some((_, Err(ended))), Some(bench)) if ended.is_of_the_project() => {
+                if leftover.is_some() {
+                    return Err(ended);
+                }
+                self.with_agent((&containers, &workspace), bench, ends_at, reached, leftover)
+            }
+            (Some((_, result)), _) => result,
+            (None, Some(bench)) => {
+                self.with_agent((&containers, &workspace), bench, ends_at, reached, leftover)
+            }
+            (None, None) => Err(Failure::ContainerFailed.into()),
+        }
+    }
+
+    /// Lets an agent work the setup out, and repeats what it submits until
+    /// one works.
+    fn with_agent(
+        &self,
+        (containers, workspace): (&Arc<ContainerRuntime>, &EvaluationWorkspace),
+        bench: &Workbench,
+        ends_at: Instant,
+        reached: &impl Fn(EnvironmentSetupStep),
+        leftover: &mut Option<Arc<RunContainer>>,
+    ) -> Result<Made, Ended> {
+        self.goes_on()?;
+        let usual = &self.proposal;
+        let builder = containers
+            .open_builder(
+                &usual.plan,
+                &self.builder_request(workspace, &usual.environment, RunNetwork::Internet),
+            )
+            .map_err(|failure| image_failed(failure, Failure::ContainerFailed))?;
+        if let Some(need) = self.closed_registry(&builder) {
+            if !builder.remove() {
+                leftover.get_or_insert(builder);
+            }
+            return Err(Ended::Registry(need, None));
+        }
+        bench.opens(builder.clone());
+        reached(EnvironmentSetupStep::Agent);
+        let mut last = None;
+        let result = loop {
+            match bench.next(&self.cancelled, ends_at) {
+                Next::Submitted(setup) => {
+                    let tried = self
+                        .repeats(containers, workspace, &setup, &|_| (), leftover)
+                        .map_err(|ended| self.or_registry(ended));
+                    match tried {
+                        Ok(made) => {
+                            bench.judges(Judged::Accepted);
+                            break Ok(made);
+                        }
+                        Err(ended) if leftover.is_some() || !ended.is_of_the_project() => {
+                            break Err(ended);
+                        }
+                        Err(ended) => {
+                            let more = bench.judges(ended.told());
+                            last = Some(ended);
+                            if !more {
+                                break Err(gave_up(last));
+                            }
+                        }
+                    }
+                }
+                Next::Needs(need) => break Err(Ended::Registry(need, None)),
+                Next::Gone => break Err(gave_up(last)),
+                // `run` says which of the two it was.
+                Next::Over => break Err(Failure::TimedOut.into()),
+            }
+        };
+        bench.ends();
+        if !builder.remove() {
+            leftover.get_or_insert(builder);
+            return result.and(Err(Failure::ContainerFailed.into()));
+        }
+        result
+    }
+
+    /// A registry the repository names that lets nobody in without a password,
+    /// or that no container reaches: no agent gets past it. It is asked from
+    /// the untouched container, which reaches public addresses only.
+    fn closed_registry(&self, builder: &RunContainer) -> Option<RegistryNeed> {
+        let unopened = self.registries.unopened(&self.request.project_id);
+        if unopened.is_empty() {
+            return None;
+        }
+        let asks = unopened
+            .iter()
+            .map(|(_, address)| {
+                // An address holds no quote, see `registries::addresses`.
+                format!(
+                    "curl -gs -m 10 -o /dev/null -w '%{{http_code}} %{{http_connect}}\\n' '{address}'"
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("; ");
+        let answer = builder
+            .run_command(&asks, None, crate::CommandUser::Own)
+            .ok()?;
+        answer
+            .output
+            .lines()
+            .zip(unopened)
+            .find_map(|(line, (need, _))| {
+                let (answered, connected) = line.trim().split_once(' ')?;
+                (answered == "401" || connected == "403").then_some(need)
+            })
+    }
+
+    /// A failure as what it comes down to when a registry is behind it. A
+    /// failed build does not count: a test may print the same.
+    fn or_registry(&self, ended: Ended) -> Ended {
+        let Ended::Failed(Failure::ImageFailed | Failure::InstallFailed, Some(output)) = &ended
+        else {
+            return ended;
+        };
+        match self
+            .registries
+            .refused_elsewhere(&self.request.project_id, output)
+        {
+            Some(need) => Ended::Registry(need, Some(output.clone())),
+            None => ended,
+        }
+    }
+
+    /// Does what an agent wrote, in clean containers, and tries it as a run
+    /// would have it.
+    fn repeats(
+        &self,
+        containers: &Arc<ContainerRuntime>,
+        workspace: &EvaluationWorkspace,
+        setup: &AgentEnvironmentSetup,
+        reached: &impl Fn(EnvironmentSetupStep),
+        leftover: &mut Option<Arc<RunContainer>>,
+    ) -> Result<Made, Ended> {
+        let usual = &self.proposal;
+        let plan = plan_of(setup, &usual.plan);
+        let image_hash = image_hash(containers, &plan);
+        let image = containers
+            .environment_image_name(&image_hash)
+            .ok_or(Failure::ContainerRuntimeUnavailable)?;
+        let environment = environment_of(setup, image, &usual.environment);
+        let trying = Trying {
+            plan: &plan,
+            image_hash: &image_hash,
+            environment: &environment,
+            probes: &usual.recipe.probes,
+            build: Some(&setup.check_command),
+        };
+        let made = self.make(containers, workspace, &trying, reached, leftover);
+        if made.is_err() && environment.has_cache() && leftover.is_none() {
+            // The next one fills one of the same name.
+            containers.remove_cache_volume(&self.volume);
+        }
+        made.map(|made| Made {
+            agent_setup: Some(setup.clone()),
+            ..made
+        })
+    }
+
+    fn builder_request(
+        &self,
+        workspace: &EvaluationWorkspace,
+        environment: &ProjectRunEnvironment,
+        network: RunNetwork,
+    ) -> RunContainerRequest {
+        RunContainerRequest {
+            run_id: self.request.run_id.clone(),
+            environment: builder_environment(environment, network),
+            source: PathBuf::from(&workspace.directory),
+            cache: RunCacheMount::None,
+            makes_image: true,
+        }
+    }
+
+    /// The image, the cache, and the trial of one environment.
+    fn make(
+        &self,
+        containers: &Arc<ContainerRuntime>,
+        workspace: &EvaluationWorkspace,
+        trying: &Trying<'_>,
+        reached: &impl Fn(EnvironmentSetupStep),
+        leftover: &mut Option<Arc<RunContainer>>,
+    ) -> Result<Made, Ended> {
+        let proposal = &self.proposal;
+        // The builder reaches the internet only when it fetches something.
+        let network = if trying.plan.fetches() {
+            RunNetwork::Internet
+        } else {
+            RunNetwork::None
+        };
+        let mut builder = self.builder_request(workspace, trying.environment, network);
+        if trying.plan.script.is_none() {
+            // A recipe's commands need nothing of the repository.
+            builder.source = PathBuf::new();
+        }
+        containers
+            .make_environment_image(trying.image_hash, trying.plan, &builder)
             .map_err(|failure| image_failed(failure, Failure::ImageFailed))?;
 
         self.goes_on()?;
         reached(EnvironmentSetupStep::Cache);
         let mut request = RunContainerRequest {
             run_id: self.request.run_id.clone(),
-            environment: proposal.environment.for_warm_up(),
+            environment: trying.environment.for_warm_up(),
             source: PathBuf::from(&workspace.directory),
             cache: RunCacheMount::Fill(self.volume.clone()),
             makes_image: false,
         };
         let mut cache = None;
-        if proposal.environment.has_cache() {
+        if trying.environment.has_cache() {
             self.goes_on()?;
             let access = self.registries.access_of(&self.request.project_id);
-            if let Some(access) = &access {
-                containers.reach_registries(access.clone());
-            }
+            containers.reach_registries(access.clone());
             let started = termloop_platform::current_epoch_ms();
             let warmed = containers.warm_up(&request);
             *leftover = warmed.leftover;
@@ -242,7 +475,7 @@ impl EnvironmentSetupPlan {
                 }),
                 last_warm_up: RunCacheWarmUp {
                     branch: proposal.branch.clone(),
-                    commit: Some(workspace.commit),
+                    commit: Some(workspace.commit.clone()),
                     started_at_epoch_ms: started,
                     finished_at_epoch_ms: finished,
                     outcome: RunCacheWarmUpOutcome::Succeeded,
@@ -253,16 +486,12 @@ impl EnvironmentSetupPlan {
 
         self.goes_on()?;
         reached(EnvironmentSetupStep::Trial);
-        request.environment = proposal.environment.for_commands();
+        request.environment = trying.environment.for_commands();
         request.cache = match cache {
             Some(_) => RunCacheMount::ReadOnly(self.volume.clone()),
             None => RunCacheMount::None,
         };
-        let trial = containers.try_out(
-            &request,
-            &proposal.recipe.probes,
-            proposal.recipe.build.as_deref(),
-        );
+        let trial = containers.try_out(&request, trying.probes, trying.build);
         *leftover = trial.leftover;
         let tried = trial.result.map_err(|failure| match failure {
             TrialFailure::Container(failure) => container_failed(failure).into(),
@@ -284,9 +513,10 @@ impl EnvironmentSetupPlan {
             return Err(Failure::ContainerFailed.into());
         }
         Ok(Made {
-            environment: proposal.environment.clone(),
+            environment: trying.environment.clone(),
             cache,
             build,
+            agent_setup: None,
         })
     }
 
@@ -298,19 +528,79 @@ impl EnvironmentSetupPlan {
     }
 }
 
-/// The builder reaches the internet, and only when it fetches something.
-pub(super) fn builder_environment(proposal: &Proposal) -> ProjectRunEnvironment {
-    let fetches = proposal.plan.fetches();
+fn builder_environment(
+    environment: &ProjectRunEnvironment,
+    network: RunNetwork,
+) -> ProjectRunEnvironment {
     ProjectRunEnvironment {
         setup_commands: vec![],
-        network: if fetches {
-            RunNetwork::Internet
-        } else {
-            RunNetwork::None
-        },
+        network,
         command_timeout_seconds: BUILDER_COMMAND_SECONDS,
         total_seconds: termloop_domain::RUN_TOTAL_MAX_SECONDS,
-        ..proposal.environment.for_warm_up()
+        ..environment.for_warm_up()
+    }
+}
+
+impl Ended {
+    /// Whether another setup could do better, and not another time.
+    fn is_of_the_project(&self) -> bool {
+        match self {
+            // An agent has no password either.
+            Self::Cancelled | Self::Registry(..) => false,
+            Self::Failed(failure, _) => matches!(
+                failure,
+                Failure::ImageFailed
+                    | Failure::CacheFailed
+                    | Failure::InstallFailed
+                    | Failure::ToolFailed
+                    | Failure::BuildFailed
+                    | Failure::DiskLimit
+            ),
+        }
+    }
+
+    /// The same for the agent whose submission it was.
+    fn told(&self) -> Judged {
+        let (reason, output) = match self {
+            Self::Failed(failure, output) => (
+                match failure {
+                    Failure::ImageFailed => "script failed in a clean container.",
+                    Failure::CacheFailed => "A command of fetchCommands failed.",
+                    Failure::InstallFailed => "A command of setupCommands failed.",
+                    Failure::BuildFailed => "checkCommand did not end with 0.",
+                    Failure::DiskLimit => "It needs more disk space than a run may use.",
+                    _ => "The image lost its usual tools: git does not answer.",
+                },
+                output,
+            ),
+            Self::Cancelled | Self::Registry(..) => ("The setup is over.", &None),
+        };
+        Judged::Refused {
+            reason: reason.into(),
+            output: output.clone(),
+        }
+    }
+}
+
+/// Whether somebody decided about the environment while one was made.
+fn was_changed(
+    saved: Option<&ProjectRunEnvironment>,
+    replaces: Option<&ProjectRunEnvironment>,
+) -> bool {
+    match (saved, replaces) {
+        (Some(saved), Some(replaces)) => !saved.is_same_place(replaces),
+        // Only the rules for changes were set.
+        (Some(saved), None) => saved.enabled || !saved.image.is_empty(),
+        (None, replaces) => replaces.is_some(),
+    }
+}
+
+/// Of an agent that ended without one that works, with what its last
+/// submission failed with.
+fn gave_up(last: Option<Ended>) -> Ended {
+    match last {
+        Some(Ended::Failed(_, output)) => Ended::Failed(Failure::AgentGaveUp, output),
+        _ => Failure::AgentGaveUp.into(),
     }
 }
 
@@ -350,8 +640,8 @@ fn build_of(tried: Tried) -> EnvironmentBuild {
 const WITHHELD_LINE: &str = "[a line that may hold a secret was left out]";
 const WITHHELD: &str = "The output may hold a secret, so it is not kept.";
 
-/// The end of `output`, without the lines that look like they hold a secret.
-/// It says where one was, so that nobody looks for a reason that is not there.
+/// What tells why it failed in `output`, without the lines that look like they
+/// hold a secret. It says where one was, so that nobody looks for a reason that is not there.
 pub(super) fn kept(output: &str) -> Option<String> {
     let mut lines = output
         .lines()
@@ -369,14 +659,8 @@ pub(super) fn kept(output: &str) -> Option<String> {
     if may_not_be_public(&text) || output.contains("-----BEGIN ") {
         return Some(WITHHELD.into());
     }
-    let mut start = text
-        .len()
-        .saturating_sub(ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES);
-    while !text.is_char_boundary(start) {
-        start += 1;
-    }
-    let end = text[start..].trim();
-    (!end.is_empty()).then(|| end.to_owned())
+    let kept = condensed(&text, KEPT_OUTPUT_MAX_BYTES);
+    (!kept.is_empty()).then_some(kept)
 }
 
 impl CoreRuntime {
@@ -447,6 +731,12 @@ impl CoreRuntime {
         self.store
             .keep_environment_setup(&self.write_authority, record.clone(), None)
             .map_err(store_error)?;
+        let known = tries.as_ref().and_then(|tries| tries.known.clone());
+        let agent = tries
+            .as_ref()
+            .filter(|tries| tries.source == RunEnvironmentSource::Agent)
+            .filter(|_| self.environment_setup_agent().is_some())
+            .map(|_| Arc::new(Workbench::new(self.package_registries.clone(), project_id)));
         let must_build = tries.as_ref().is_some_and(|tries| tries.source.is_tried());
         let cancelled = Cancellation::default();
         let tracked_branches = self.tracked_branches(project_id);
@@ -469,6 +759,7 @@ impl CoreRuntime {
             image: proposal.environment.image.clone(),
             replaces: proposal.replaces.clone(),
             tries,
+            agent: agent.clone().map(SetupAgent::new),
         });
         Ok(Ok(EnvironmentSetupPlan {
             provider,
@@ -490,6 +781,8 @@ impl CoreRuntime {
             volume,
             registries: self.package_registries.clone(),
             must_build,
+            known,
+            agent,
             proposal,
         }))
     }
@@ -579,15 +872,29 @@ impl CoreRuntime {
         }
         let result = match end.result {
             Ok(_) if running.cancelled.is_cancelled() => Err(Ended::Cancelled),
-            Ok(_) if self.saved_run_environment(&project_id) != running.replaces.as_ref() => {
-                Err(Failure::ConfigurationChanged.into())
+            Ok(mut made) => {
+                let saved = self.saved_run_environment(&project_id);
+                if was_changed(saved, running.replaces.as_ref()) {
+                    Err(Failure::ConfigurationChanged.into())
+                } else {
+                    // What was decided about changes meanwhile stays.
+                    if let Some(saved) = saved {
+                        made.environment.protected_paths = saved.protected_paths.clone();
+                        made.environment.fixer_attempts_max = saved.fixer_attempts_max;
+                    }
+                    Ok(made)
+                }
             }
             result => result,
         };
         record.finished_at_epoch_ms =
             Some(termloop_platform::current_epoch_ms().max(record.started_at_epoch_ms));
         if let Some(tries) = &running.tries {
-            self.automatic_set_up_ended(&project_id, record.step, tries, result.as_ref().err())?;
+            let ended = match &result {
+                Ok(made) => Ok(made.agent_setup.clone()),
+                Err(ended) => Err(ended),
+            };
+            self.automatic_set_up_ended(&project_id, record.step, tries, ended)?;
         }
         let mut made = None;
         match result {

@@ -461,7 +461,7 @@ fn install(runtime: &mut CoreRuntime, root: &std::path::Path, engine: Engine) ->
                 stderr: if call[0] == "exec" {
                     vec![]
                 } else {
-                    b"it broke".to_vec()
+                    engine.says.into()
                 },
                 ..Default::default()
             });
@@ -1132,9 +1132,10 @@ fn plan_image(setting: &Setting) -> String {
 fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
     use super::set_up::kept;
 
-    let long = kept(&format!("{}é the end", "é".repeat(8_000))).unwrap();
+    let long = kept(&format!("{}é the end", "é\n".repeat(8_000))).unwrap();
+    assert_eq!(long, "é\n[...]\né the end");
+    let long = kept(&"é".repeat(8_000)).unwrap();
     assert!(long.len() <= termloop_domain::ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES);
-    assert!(long.ends_with("the end"));
     let secret = format!("npm error 404\ntoken ghp_{}\nnot found", "a".repeat(36));
     assert_eq!(
         kept(&secret).unwrap(),
@@ -1145,5 +1146,6 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
     assert_eq!(kept(" \n"), None);
 }
 
+mod agent;
 mod automation;
 mod registry_wait;

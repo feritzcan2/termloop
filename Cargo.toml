@@ -49,6 +49,7 @@ serde_json = "1.0.145"
 sha2 = "0.10.9"
 similar = "=2.7.0"
 # Certificates of the relay to private package registries.
+memchr = "2.8.3"
 rcgen = { version = "0.14.5", default-features = false, features = ["aws_lc_rs", "pem"] }
 regex = "1.12.2"
 reqwest = { version = "0.13.4", default-features = false, features = ["blocking", "json", "multipart", "rustls"] }

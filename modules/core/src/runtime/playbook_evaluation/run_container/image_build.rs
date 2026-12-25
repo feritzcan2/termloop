@@ -17,7 +17,7 @@ use super::arguments::{
 use super::images::{EnvironmentImage, ImageFailure, LABEL_ENVIRONMENT, printed};
 use super::{
     ANSWER_MAX_BYTES, COPY_TIMEOUT, CREATE_TIMEOUT, ContainerAnswer, ContainerRuntime,
-    RunCommandRefusal, RunContainer, RunContainerFailure, RunContainerRequest,
+    RunCommandRefusal, RunContainer, RunContainerFailure, RunContainerRequest, lock,
 };
 
 const PULL_TIMEOUT: Duration = Duration::from_secs(15 * 60);
@@ -248,6 +248,14 @@ impl ContainerRuntime {
             ),
             CREATE_TIMEOUT,
         )?;
+        // The last look at what it holds; from here on none is possible.
+        builder
+            .keep_disk_budget()
+            .map_err(|refusal| match refusal {
+                RunCommandRefusal::DiskLimit => ImageFailure::TooLarge,
+                _ => ImageFailure::RuntimeUnavailable,
+            })?;
+        lock(&builder.state).becomes_an_image = true;
         self.worked(
             &commit_arguments(&server_id, &builder.name, &name, hash, plan),
             COMMIT_TIMEOUT,

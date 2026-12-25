@@ -18,6 +18,7 @@ pub enum AgentMcpProfile {
     ProductOwner,
     OutsideAction,
     ContainerAssistant,
+    EnvironmentSetup,
 }
 
 impl AgentMcpProfile {

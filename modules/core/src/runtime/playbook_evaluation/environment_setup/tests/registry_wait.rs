@@ -2,6 +2,8 @@
 
 use termloop_domain::RunEnvironmentSource::{General, Recipe};
 
+use super::agent::{no_agent, ruby};
+use super::automation::RUBY;
 use super::*;
 use crate::package_registries::PACKAGE_REGISTRIES_DIRECTORY;
 
@@ -283,4 +285,148 @@ fn a_password_that_expires_later_is_said_and_the_environment_stays() {
     registries.settle(&project, Some(&access), None);
     let listed = setting.run.runtime.package_registry_status();
     assert_eq!(listed["registries"][0]["state"], "unchecked");
+}
+
+fn ruby_and_npm() -> Vec<(&'static str, &'static str)> {
+    let mut files = RUBY.to_vec();
+    files.push(("package.json", "{}"));
+    files.push((".npmrc", "@acme:registry=https://npm.acme.example/feed/"));
+    files
+}
+
+fn needs(host: &str) -> Value {
+    json!({"needs": {"host": host}})
+}
+
+fn waits(setting: &Setting) -> bool {
+    let shown = setting.automation();
+    shown["waitingFor"] == "registryPassword" && shown["registry"]["host"] == HOST
+}
+
+#[test]
+fn a_recipe_that_meets_a_closed_registry_asks_a_person_and_no_agent() {
+    let mut setting = Setting::with_registries();
+    setting.has_agent(true);
+    setting.engine(REFUSED);
+    assert_eq!(setting.prepares(), [Recipe, General]);
+    assert!(waits(&setting));
+    let attempts = setting.automation()["attempts"].clone();
+    assert!(
+        attempts
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|attempt| attempt["source"] != "agent")
+    );
+
+    // With the password the recipe comes first again, and then the agent.
+    setting.engine(Engine {
+        fails: "pnpm fetch|pnpm install",
+        says: "error: something else",
+        ..ENGINE
+    });
+    assert_eq!(setting.gives()["accepted"], true);
+    assert_eq!(setting.sets_up_with(no_agent)["failure"], "cacheFailed");
+    let mut was_asked = false;
+    let set_up = setting.sets_up_with(|_, _| was_asked = true);
+    assert!(was_asked && set_up["failure"] == "agentGaveUp", "{set_up}");
+    // The image of the usual tools went with the old engine.
+    assert_eq!(setting.prepares(), [General]);
+    assert!(setting.does_nothing());
+}
+
+#[test]
+fn a_closed_registry_is_noticed_before_an_agent_is_started() {
+    for says in ["401 200", "000 403"] {
+        let mut setting = Setting::with_registries();
+        setting.has_agent(true);
+        setting.holds(&ruby_and_npm());
+        setting.engine(Engine {
+            fails: "curl -gs",
+            says,
+            ..ENGINE
+        });
+        let set_up = setting.sets_up_with(no_agent);
+        assert_eq!(set_up["failure"], "registryPasswordNeeded", "{says}");
+        assert!(waits(&setting));
+        // The usual tools come meanwhile, and nothing is tried twice.
+        assert_eq!(setting.prepares(), [General]);
+        assert!(waits(&setting) && setting.does_nothing());
+
+        assert_eq!(setting.gives()["accepted"], true);
+        let set_up = setting.sets_up_with(|bench, _| {
+            bench.submit(ruby("bundle exec rake"));
+        });
+        assert_eq!(set_up["state"], "succeeded");
+    }
+}
+
+#[test]
+fn an_agent_can_name_only_a_registry_of_the_repositorys() {
+    let mut setting = Setting::with_registries();
+    setting.has_agent(true);
+    setting.holds(&ruby_and_npm());
+    let set_up = setting.sets_up_with(|bench, _| {
+        for other in ["https://npm.acme.example/x", "login.other.example"] {
+            let refused = bench.submit(needs(other));
+            assert_eq!(refused["status"], "refused");
+            assert!(
+                refused["reason"]
+                    .as_str()
+                    .unwrap()
+                    .contains("names this host")
+            );
+        }
+        assert_eq!(bench.submit(needs(HOST))["status"], "noted");
+    });
+    assert_eq!(set_up["failure"], "registryPasswordNeeded");
+    assert!(waits(&setting));
+    assert_eq!(setting.automation()["registry"]["reason"], "missing");
+
+    // One whose password is there is not asked for again.
+    assert_eq!(setting.gives()["accepted"], true);
+    setting.sets_up_with(|bench, _| {
+        let refused = bench.submit(needs(HOST));
+        assert_eq!(refused["status"], "refused");
+        assert!(
+            refused["reason"]
+                .as_str()
+                .unwrap()
+                .contains("fetchCommands")
+        );
+    });
+    assert!(!waits(&setting));
+}
+
+#[test]
+fn a_submission_that_meets_a_closed_registry_is_not_the_agents_failure() {
+    let mut setting = Setting::with_registries();
+    setting.has_agent(true);
+    setting.holds(&ruby_and_npm());
+    setting.engine(Engine {
+        fails: "bundle install",
+        says: "401 Unauthorized - GET https://npm.acme.example/feed/x",
+        ..ENGINE
+    });
+    let set_up = setting.sets_up_with(|bench, _| {
+        bench.submit(ruby("bundle exec rake"));
+    });
+    assert_eq!(set_up["failure"], "registryPasswordNeeded");
+    assert!(waits(&setting));
+}
+
+#[test]
+fn what_an_earlier_build_of_the_server_wrote_is_read() {
+    let saved = json!({
+        "projectId": "project-1",
+        "fingerprint": "f",
+        "attempts": [{
+            "source": "recipe", "step": "cache", "failure": "registryPasswordNeeded",
+            "detail": HOST, "output": "401 Unauthorized",
+        }],
+    });
+    let read: termloop_domain::EnvironmentAutomation =
+        serde_json::from_value(saved.clone()).unwrap();
+    assert!(read.is_valid());
+    assert_eq!(serde_json::to_value(read).unwrap(), saved);
 }

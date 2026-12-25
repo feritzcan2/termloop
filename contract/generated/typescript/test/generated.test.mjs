@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { ACCESS_PROTOCOL_IDENTITY, EVENTS, METHODS, CONTRACT_IDENTITY, READ_ONLY_METHODS, COMPANION_METHODS, MCP_TOOL_DEFINITIONS, MCP_INTERACTIVE_TOOLS, MCP_AGENT_CREATOR_TOOLS, MCP_IMPROVER_TOOLS, MCP_STEWARD_TOOLS, MCP_HELPER_TOOLS, MCP_PLAYBOOK_EVALUATOR_TOOLS,
-  MCP_PLAYBOOK_FIXER_TOOLS, MCP_OUTSIDE_ACTION_TOOLS, MCP_CONTAINER_ASSISTANT_TOOLS, MCP_PRODUCT_OWNER_TOOLS, MCP_WORKFLOW_ASSISTANT_TOOLS, TermLoopControlClient, TermLoopControlError, controlRequestTimeoutMs, validateMethodResult as validateMethodResultTolerant } from "../dist/current.js";
+  MCP_PLAYBOOK_FIXER_TOOLS, MCP_ENVIRONMENT_SETUP_TOOLS, MCP_OUTSIDE_ACTION_TOOLS, MCP_CONTAINER_ASSISTANT_TOOLS, MCP_PRODUCT_OWNER_TOOLS, MCP_WORKFLOW_ASSISTANT_TOOLS, TermLoopControlClient, TermLoopControlError, controlRequestTimeoutMs, validateMethodResult as validateMethodResultTolerant } from "../dist/current.js";
 // Contract tests check the exact schema; clients read tolerantly by default.
 const validateMethodResult = (name, value) => validateMethodResultTolerant(name, value, true);
 
@@ -288,6 +288,7 @@ test("MCP tool settings projection is closed, bounded, and revisioned", () => {
     [new Set(MCP_CONTAINER_ASSISTANT_TOOLS), "containerAssistant"],
     [new Set(MCP_PRODUCT_OWNER_TOOLS), "productOwner"],
     [new Set(MCP_OUTSIDE_ACTION_TOOLS), "outsideAction"],
+    [new Set(MCP_ENVIRONMENT_SETUP_TOOLS), "environmentSetup"],
   ];
   const result = {
     stateRevision: 7,

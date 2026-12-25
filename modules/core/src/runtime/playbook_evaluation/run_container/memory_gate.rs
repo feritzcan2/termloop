@@ -17,7 +17,7 @@ use termloop_observability::{ContainerCommandRecord, ContainerRunKind, Container
 use super::images::EngineMachine;
 use super::lock;
 
-mod light;
+pub(crate) mod light;
 
 /// Kept free for the engine itself.
 pub(crate) const ENGINE_RESERVE_MB: u32 = 512;

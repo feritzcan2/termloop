@@ -30,6 +30,7 @@ function renderControl(model) {
   const mcpPlaybookFixerTools = model.toolsForMcpRole("playbookFixer");
   const mcpWorkflowAssistantTools = model.toolsForMcpRole("workflowAssistant");
   const mcpContainerAssistantTools = model.toolsForMcpRole("containerAssistant");
+  const mcpEnvironmentSetupTools = model.toolsForMcpRole("environmentSetup");
   const mcpProductOwnerTools = model.toolsForMcpRole("productOwner");
   const mcpOutsideActionTools = model.toolsForMcpRole("outsideAction");
   const mcpImproverTools = model.toolsForMcpRole("improver");
@@ -84,6 +85,9 @@ ${rust.stringList(mcpWorkflowAssistantTools)}
 ];
 pub const MCP_CONTAINER_ASSISTANT_TOOLS: &[&str] = &[
 ${rust.stringList(mcpContainerAssistantTools)}
+];
+pub const MCP_ENVIRONMENT_SETUP_TOOLS: &[&str] = &[
+${rust.stringList(mcpEnvironmentSetupTools)}
 ];
 
 pub const MCP_PRODUCT_OWNER_TOOLS: &[&str] = &[
@@ -143,6 +147,7 @@ export const MCP_PLAYBOOK_EVALUATOR_TOOLS = ${JSON.stringify(mcpPlaybookEvaluato
 export const MCP_PLAYBOOK_FIXER_TOOLS = ${JSON.stringify(mcpPlaybookFixerTools)} as const;
 export const MCP_WORKFLOW_ASSISTANT_TOOLS = ${JSON.stringify(mcpWorkflowAssistantTools)} as const;
 export const MCP_CONTAINER_ASSISTANT_TOOLS = ${JSON.stringify(mcpContainerAssistantTools)} as const;
+export const MCP_ENVIRONMENT_SETUP_TOOLS = ${JSON.stringify(mcpEnvironmentSetupTools)} as const;
 export const MCP_PRODUCT_OWNER_TOOLS = ${JSON.stringify(mcpProductOwnerTools)} as const;
 export const MCP_OUTSIDE_ACTION_TOOLS = ${JSON.stringify(mcpOutsideActionTools)} as const;
 export const MCP_HELPER_TOOLS = ${JSON.stringify(mcpHelperTools)} as const;

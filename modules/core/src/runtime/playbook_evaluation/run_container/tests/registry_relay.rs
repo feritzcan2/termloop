@@ -168,7 +168,7 @@ impl Setting {
             )
             .unwrap();
         if let Some(access) = access {
-            limited.reach_registries(access);
+            limited.reach_registries(Some(access));
         }
         limited.warm_up(&self.request(commands, RunCacheMount::Fill(self.volume.clone())))
     }
@@ -206,7 +206,7 @@ fn only_a_warm_up_has_a_relay_and_only_to_what_is_named() {
     let runtime = runtime(&folders, FakeCli::new(|_| exited(0, "")));
     let files = [(".npmrc", "registry=https://npm.acme.example:8443/")];
     let client = termloop_providers::package_registry::RegistryClient::new().unwrap();
-    runtime.reach_registries(Arc::new(access(&files, client)));
+    runtime.reach_registries(Some(Arc::new(access(&files, client))));
     let request_of = |network, cache, makes_image| {
         let mut environment = environment();
         environment.network = network;

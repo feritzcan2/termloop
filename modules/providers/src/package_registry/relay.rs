@@ -22,6 +22,7 @@ use tokio::sync::{Semaphore, mpsc};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::rustls;
 
+use super::echo::{Echo, Watch};
 use super::reach::{Reach, decoded};
 use super::{RegistryClient, RegistryCredential, RegistryHost, RegistryKind};
 
@@ -39,20 +40,22 @@ const FRAME_MAX: usize = 1024 * 1024;
 /// A longer index is handed on unread.
 const INDEX_MAX_BYTES: usize = 64 * 1024 * 1024;
 
+const REPEATS: &str =
+    "The registry's answer cannot be shown to hold no password, so TermLoop keeps it back.\n";
+
 const OPENED: u8 = 1;
 const CONTENT: u8 = 2;
 const OVER: u8 = 3;
 const TAKEN: u8 = 4;
 const GONE: u8 = 5;
 
-/// What of a client's request the registry gets.
-const ASKED: [HeaderName; 7] = [
+/// What of a client's request the registry gets. Not `Range`: in slices an
+/// answer could not be looked through, see [`super::echo`].
+const ASKED: [HeaderName; 5] = [
     header::ACCEPT,
     header::IF_MATCH,
     header::IF_MODIFIED_SINCE,
     header::IF_NONE_MATCH,
-    header::IF_RANGE,
-    header::RANGE,
     header::USER_AGENT,
 ];
 /// What of an answer the client does not get: a cookie can stand for the
@@ -453,6 +456,7 @@ impl Registry {
         let Some(authorization) = self.credential.authorization(&self.host, kind) else {
             return own_answer(StatusCode::BAD_GATEWAY, "The password cannot be sent.\n");
         };
+        let echo = Echo::of(&self.credential, &authorization);
         let mut asks = self
             .client
             .0
@@ -479,6 +483,9 @@ impl Registry {
                 _ => {}
             }
         }
+        if echo.is_in_head(answer.headers()) {
+            return own_answer(StatusCode::BAD_GATEWAY, REPEATS);
+        }
         let headers = answer
             .headers()
             .iter()
@@ -486,16 +493,21 @@ impl Registry {
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect::<HeaderMap>();
         let body = if method == Method::GET && status == StatusCode::OK {
-            self.read_on_the_way(&path, &headers, answer).await
+            self.read_on_the_way(&path, &headers, answer, echo.watch())
+                .await
         } else {
-            Ok(streamed(vec![], answer))
+            looked_into(answer, echo.watch()).await
         };
-        let Ok(body) = body else {
-            lock(&self.used).unreachable = true;
-            return own_answer(
-                StatusCode::BAD_GATEWAY,
-                "The registry's answer broke off.\n",
-            );
+        let body = match body {
+            Ok(Some(body)) => body,
+            Ok(None) => return own_answer(StatusCode::BAD_GATEWAY, REPEATS),
+            Err(_) => {
+                lock(&self.used).unreachable = true;
+                return own_answer(
+                    StatusCode::BAD_GATEWAY,
+                    "The registry's answer broke off.\n",
+                );
+            }
         };
         let mut response = Response::new(body);
         *response.status_mut() = status;
@@ -504,13 +516,14 @@ impl Registry {
     }
 
     /// An index is read whole before the client has it, which may ask for
-    /// what it names at once.
+    /// what it names at once. `None` when it repeats the password.
     async fn read_on_the_way(
         &self,
         path: &str,
         headers: &HeaderMap,
         mut answer: reqwest::Response,
-    ) -> Result<Body, reqwest::Error> {
+        mut watch: Watch,
+    ) -> Result<Option<Body>, reqwest::Error> {
         let is = |kind: &str| {
             headers
                 .get(header::CONTENT_TYPE)
@@ -519,35 +532,68 @@ impl Registry {
         };
         let is_html = is("html");
         if !is_html && !is("json") && !path.ends_with(".json") {
-            return Ok(streamed(vec![], answer));
+            return Ok(Some(streamed(answer, watch)));
         }
-        let mut chunks = Vec::new();
-        let mut length = 0;
+        let mut whole = Vec::new();
         while let Some(chunk) = answer.chunk().await? {
-            length += chunk.len();
-            chunks.push(chunk);
-            if length > INDEX_MAX_BYTES {
-                return Ok(streamed(chunks, answer));
+            let Some(part) = watch.passes(&chunk) else {
+                return Ok(None);
+            };
+            whole.extend_from_slice(&part);
+            if whole.len() > INDEX_MAX_BYTES {
+                return Ok(Some(followed(whole.into(), streamed(answer, watch))));
             }
         }
-        let whole = Bytes::from(chunks.concat());
+        whole.extend_from_slice(&watch.ends());
+        let whole = Bytes::from(whole);
         lock(&self.reach).learn(&self.host, path, is_html, &whole);
-        Ok(Full::new(whole)
-            .map_err(|never| match never {})
-            .boxed_unsync())
+        Ok(Some(
+            Full::new(whole)
+                .map_err(|never| match never {})
+                .boxed_unsync(),
+        ))
     }
 }
 
-fn streamed(first: Vec<Bytes>, answer: reqwest::Response) -> Body {
-    let rest = futures_util::stream::unfold(Some(answer), |answer| async move {
-        let mut answer = answer?;
+/// An answer that repeats the password in its first part is `None`, so that the
+/// client is told why. A connection that only breaks off tells it nothing.
+async fn looked_into(
+    mut answer: reqwest::Response,
+    mut watch: Watch,
+) -> Result<Option<Body>, reqwest::Error> {
+    while let Some(chunk) = answer.chunk().await? {
+        match watch.passes(&chunk) {
+            None => return Ok(None),
+            Some(part) if part.is_empty() => {}
+            Some(part) => return Ok(Some(followed(part, streamed(answer, watch)))),
+        }
+    }
+    Ok(Some(
+        Full::new(watch.ends())
+            .map_err(|never| match never {})
+            .boxed_unsync(),
+    ))
+}
+
+fn followed(first: Bytes, rest: Body) -> Body {
+    let first = futures_util::stream::iter([Ok(Frame::data(first))]);
+    let rest = rest.into_data_stream().map(|part| part.map(Frame::data));
+    StreamBody::new(first.chain(rest)).boxed_unsync()
+}
+
+/// The rest is looked through on its way. It breaks off before the password.
+fn streamed(answer: reqwest::Response, watch: Watch) -> Body {
+    let parts = futures_util::stream::unfold(Some((answer, watch)), |rest| async move {
+        let (mut answer, mut watch) = rest?;
         match answer.chunk().await {
-            Ok(Some(chunk)) => Some((Ok(Frame::data(chunk)), Some(answer))),
-            Ok(None) => None,
+            Ok(Some(chunk)) => match watch.passes(&chunk) {
+                Some(part) => Some((Ok(Frame::data(part)), Some((answer, watch)))),
+                None => Some((Err(std::io::Error::other("the answer was kept back")), None)),
+            },
+            Ok(None) => Some((Ok(Frame::data(watch.ends())), None)),
             // Its text would name the address, which can hold a signature.
             Err(_) => Some((Err(std::io::Error::other("the answer broke off")), None)),
         }
     });
-    let first = futures_util::stream::iter(first.into_iter().map(|chunk| Ok(Frame::data(chunk))));
-    StreamBody::new(first.chain(rest)).boxed_unsync()
+    StreamBody::new(parts).boxed_unsync()
 }

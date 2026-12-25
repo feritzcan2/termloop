@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::process::{ChildStdin, ChildStdout};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -172,7 +172,7 @@ impl ContainerRuntime {
             gate: self.gate.clone(),
             layer_support: self.layer_support.clone(),
             limits,
-            registries: OnceLock::new(),
+            registries: Mutex::default(),
         }))
     }
 

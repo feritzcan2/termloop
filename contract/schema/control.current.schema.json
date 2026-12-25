@@ -394,7 +394,7 @@
       "result": { "$ref": "#/$defs/projectRunEnvironmentSetUpResult" }
     },
     "project.runEnvironmentRetry": {
-      "params": { "$ref": "#/$defs/projectIdParams" },
+      "params": { "$ref": "#/$defs/projectRunEnvironmentRetryParams" },
       "result": { "$ref": "#/$defs/projectEnvironmentAutomationAnswer" }
     },
     "project.worktreeSummary": {
@@ -3489,6 +3489,8 @@
         "container_timeline_read",
         "container_warnings_read",
         "container_help_reply",
+        "environment_command",
+        "environment_submit",
         "request_reply",
         "request_define",
         "outside_action_report",
@@ -3511,6 +3513,7 @@
         "playbookFixer",
         "workflowAssistant",
         "containerAssistant",
+        "environmentSetup",
         "productOwner",
         "outsideAction"
       ]
@@ -7036,7 +7039,7 @@
         "step": { "$ref": "#/$defs/projectRunEnvironmentSetUpStep" },
         "failure": { "$ref": "#/$defs/projectRunEnvironmentSetUpFailure" },
         "detail": { "description": "What the server has no recipe for, or the host of the registry that wants a password. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
-        "output": { "description": "The end of what failed printed. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 }
+        "output": { "description": "The first errors of what failed, each once, and its end. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 }
       }
     },
     "projectEnvironmentAutomationDto": {
@@ -7053,13 +7056,25 @@
         "waitingFor": { "$ref": "#/$defs/projectEnvironmentWait" },
         "registry": { "$ref": "#/$defs/projectRegistryNeedDto" },
         "attempts": { "description": "What did not work, the newest last.", "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/projectEnvironmentAttemptDto" } },
-        "canRetry": { "description": "Whether project.runEnvironmentRetry would begin anew.", "type": "boolean" }
+        "canRetry": { "description": "Whether project.runEnvironmentRetry would begin anew.", "type": "boolean" },
+        "canTakeOver": { "description": "There and true when only project.runEnvironmentRetry with takeOver would: a person set the environment up or turned it off.", "type": "boolean" }
+      }
+    },
+    "projectRunEnvironmentRetryParams": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectRunEnvironmentRetryParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["projectId"],
+      "properties": {
+        "projectId": { "type": "string", "minLength": 1 },
+        "takeOver": { "description": "Lets the server prepare the environment of a Project whose environment a person set up or turned off. The old one stays in use until the new one is ready.", "type": "boolean" }
       }
     },
     "projectEnvironmentAutomationAnswer": {
       "x-codegen": true,
       "x-codegen-name": "ProjectEnvironmentAutomationAnswer",
-      "description": "refusal is there exactly when accepted is false. alreadyRunning: a setup of this Project is under way. notManaged: a person set the environment up or turned it off.",
+      "description": "refusal is there exactly when accepted is false. alreadyRunning: a setup of this Project is under way. notManaged: a person set the environment up or turned it off, and takeOver was not true.",
       "type": "object",
       "additionalProperties": false,
       "required": ["accepted"],
@@ -7385,7 +7400,7 @@
           "$ref": "#/$defs/projectRunEnvironmentSetUpFailure"
         },
         "output": {
-          "description": "The end of what failed printed. For admins only. Untrusted display text.",
+          "description": "The first errors of what failed, each once, and its end. For admins only. Untrusted display text.",
           "type": "string",
           "maxLength": 8192
         },
@@ -7421,9 +7436,10 @@
     "projectRunEnvironmentSetUpStep": {
       "x-codegen": true,
       "x-codegen-name": "ProjectRunEnvironmentSetUpStep",
-      "description": "image: downloading and making the image. cache: filling the dependency cache. trial: every tool answers, then the Project is built once.",
+      "description": "agent: an agent works out how the Project is built. image: downloading and making the image. cache: filling the dependency cache. trial: every tool answers, then the Project is built once.",
       "type": "string",
       "enum": [
+        "agent",
         "image",
         "cache",
         "trial"

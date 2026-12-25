@@ -118,10 +118,10 @@ pub(super) fn relay_name(name: &str) -> String {
 }
 
 impl ContainerRuntime {
-    /// Lets the warm-ups of this runtime reach private registries. It is said
-    /// to a runtime of one setup only, see [`Self::limited`].
-    pub(crate) fn reach_registries(&self, access: Arc<RegistryAccess>) {
-        let _ = self.registries.set(access);
+    /// What the next warm-up of this runtime may reach. It is said to a
+    /// runtime of one setup only, see [`Self::limited`].
+    pub(crate) fn reach_registries(&self, access: Option<Arc<RegistryAccess>>) {
+        *lock(&self.registries) = access;
     }
 
     /// Only for filling a cache, which is where runs have it from, and not
@@ -129,11 +129,11 @@ impl ContainerRuntime {
     pub(super) fn registries_for(
         &self,
         request: &RunContainerRequest,
-    ) -> Option<&Arc<RegistryAccess>> {
+    ) -> Option<Arc<RegistryAccess>> {
         let fills = matches!(request.cache, RunCacheMount::Fill(_))
             && !request.makes_image
             && request.environment.network.uses_proxy();
-        self.registries.get().filter(|_| fills)
+        lock(&self.registries).clone().filter(|_| fills)
     }
 
     /// What the proxy's configuration begins with: connections to exactly
@@ -222,7 +222,8 @@ impl ContainerRuntime {
     }
 
     pub(super) fn end_relay(&self, name: &str) {
-        if let Some(access) = self.registries.get() {
+        let access = lock(&self.registries).clone();
+        if let Some(access) = access {
             access.end(name);
         }
     }
