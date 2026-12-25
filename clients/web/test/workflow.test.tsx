@@ -310,7 +310,7 @@ describe("the lines", () => {
 
   it("says beside a step what it does after an answer, how that stands and why", async () => {
     await show({ project: MOBILE, admin: false });
-    await press(beside(1).querySelectorAll<HTMLElement>(".line-act h4 button")[1]!);
+    await open(1);
     const errors = side()!.querySelector(".step-actions")!;
     // As many as the cards count.
     expect(said(errors.querySelector("h4"))).toBe("Technical errors 2");
@@ -329,6 +329,25 @@ describe("the lines", () => {
     expect([...side()!.querySelectorAll(".step-actions > :first-child")].map(said)).toEqual(["Technical error 1", "Running 1", "Done 1"]);
     const watch = [...side()!.querySelectorAll("a")].find((link) => link.textContent === "Watch the agent")!;
     expect(watch.getAttribute("href")).toBe("#/runs/proj-mobile/action/act-push");
+  });
+
+  it("opens what a card behind an answer does, not the step before it", async () => {
+    await show({ project: MOBILE });
+    const tell = () => beside(1).querySelectorAll<HTMLElement>(".line-act h4 button")[1]!;
+    await press(tell());
+    expect(said(side()!.querySelector("h3"))).toBe("Tell Dana in Chat");
+    expect([tell().getAttribute("aria-pressed"), cards()[1]!.querySelector("h4 button")!.getAttribute("aria-pressed")]).toEqual(["true", "false"]);
+    // Only its own runs, not those of the comment beside it.
+    expect([...side()!.querySelectorAll(".step-actions > :first-child")].map(said)).toEqual(["Technical error 1", "Done 1"]);
+    expect(said(side()!.querySelector(".step-told summary"))).toBe("What the default agent is told");
+    expect(button("Try this step")).toBeUndefined();
+    await press(button("Merged to main"));
+    expect(said(side()!.querySelector("h3"))).toBe("Merged to main");
+
+    await press(beside(0).querySelector<HTMLElement>(":scope > .line-ways > .line-way:last-child .line-act h4 button")!);
+    expect(said(side()!.querySelector("h3"))).toBe("Fix it");
+    expect(side()!.textContent).toContain("Code FixerRuns after a no at PR review");
+    expect(side()!.textContent).toContain("What Code Fixer is told");
   });
 
   it("tries a step with a chosen change, and shows what came of it as a test", async () => {

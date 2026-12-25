@@ -13,6 +13,7 @@ import { changeAnswer, changeNote, changesCounted, countedParts, lineCounts, typ
 import { lineRows } from "../model/line-view.js";
 import { candidatesByTask, changeView, projectChanges } from "../model/change-model.js";
 import { proposedBuild } from "../model/request-flow.js";
+import { actionDetails, type ActRef } from "../model/action-details.js";
 import { actionGroups } from "../model/action-groups.js";
 import { stepGroups } from "../model/step-groups.js";
 import { canBeTried, stepTrials, triableChanges } from "../model/step-trials.js";
@@ -36,6 +37,7 @@ import { WorkflowHistory } from "./WorkflowHistory.js";
 import { FollowedChange, WorkflowLines } from "./WorkflowLines.js";
 import { SentMessages } from "./SentMessages.js";
 import { ProposalBar, ProposalChanges } from "./WorkflowProposal.js";
+import { ActionPanel } from "./WorkflowAction.js";
 import { CountedChanges, StepPanel } from "./WorkflowStep.js";
 
 /** What the Workflow page may do: anyone reads, only a connection the server
@@ -98,7 +100,7 @@ const NONE: PathFacts = { history: null, mismatch: null, counting: false, failur
 
 /** What stands beside the lines: a step, how changes travel, or everything a
     proposal would change. */
-type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind this number of it. */ only?: Counted; /** Only the messages sent after this answer of it. */ sent?: PlaybookStepAnswer }> | Readonly<{ kind: "start" | "changes" }>;
+type Details = Readonly<{ kind: "step"; id: string; /** Only the changes behind this number of it. */ only?: Counted; /** Only the messages sent after this answer of it. */ sent?: PlaybookStepAnswer; /** Only this card behind an answer of it. */ act?: ActRef }> | Readonly<{ kind: "start" | "changes" }>;
 
 /** One Project's workflow as rows, how its changes stand on them, and the assistant that
     changes them. */
@@ -203,6 +205,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const number = only && selected ? countedParts(counts.steps.get(selected.id)).find((part) => part.key === only) : undefined;
   const counted = number && { number, changes: changesCounted(all, selected!.id, number.key, standingPath) };
   const sent = details?.kind === "step" && details.sent && selected ? messagesSent(all, selected.id, details.sent, standingPath) : [];
+  const act = details?.kind === "step" ? details.act : undefined;
+  const acting = act && step ? actionDetails(act, step.steps, selected!, playbook?.milestones.find((value) => value.id === selected!.id), shown?.actions ?? null, names, path) : null;
   const canAsk = port !== null && access.connected;
   // Known about the workflow as it is, not about an agent a proposal names.
   const standing = playbook?.milestones.find((value) => value.id === selected?.id);
@@ -215,7 +219,7 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
     <FlowNotices {...pathProps} changes={null} projectId={project.id} />
     <PathStory {...pathProps} />
   </div>;
-  const title = !details ? null : details.kind === "start" ? "How changes travel" : details.kind === "changes" ? "All changes" : step ? stepLabel(step.steps, step.index) : null;
+  const title = !details ? null : details.kind === "start" ? "How changes travel" : details.kind === "changes" ? "All changes" : acting ? acting.title : step ? stepLabel(step.steps, step.index) : null;
   return <>
     <PageHead crumbs={[{ label: "Workflow" }]}>
       {drawn && changes ? <p className="flow-counts"><span>{changes.moving} {changes.moving === 1 ? "change" : "changes"} under way{changes.needs ? ", " : ""}</span>{changes.needs ? <a href={routeHref({ view: "board", projectId: project.id, attentionOnly: true, layout: "list" })}>{changes.needs} {changes.needs === 1 ? "needs" : "need"} you</a> : null}</p> : null}
@@ -232,19 +236,24 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
             : props.taskId !== undefined ? <p className="lines-head" role="status">This Project has no change with that link. <a href={routeHref({ view: "workflow", projectId: project.id })}>Show all changes</a></p> : null}
           {rows ? <WorkflowLines
             rows={rows} label={shown ? "Workflow as proposed" : "Workflow"} change={followed} counts={counts} flow={changes} now={now}
-            selected={selected?.id ?? null} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} onSent={(id, sent) => open({ kind: "step", id, sent })} onStart={() => open({ kind: "start" })}
+            selected={acting ? null : selected?.id ?? null} selectedAct={acting && selected ? { stepId: selected.id, ...act! } : null} onAct={(id, act) => open({ kind: "step", id, act })} startOpen={details?.kind === "start"} panelId={PANEL_ID} onSelect={(id) => open({ kind: "step", id })} onCounted={(id, only) => open({ kind: "step", id, only })} onSent={(id, sent) => open({ kind: "step", id, sent })} onStart={() => open({ kind: "start" })}
             onAdd={canAsk && !shown ? request : null}
           /> : none}
         </div> : none}
         {details && title !== null ? <aside
-          id={PANEL_ID} className="workflow-side" aria-label={title} ref={side} key={details.kind === "step" ? details.id : details.kind}
+          id={PANEL_ID} className="workflow-side" aria-label={title} ref={side} key={details.kind === "step" ? `${details.id}${acting ? `:${act!.answer}:${act!.kind}` : ""}` : details.kind}
           onKeyDown={(event) => { if (event.key === "Escape" && !event.defaultPrevented) { event.preventDefault(); setDetails(null); } }}
         >
           <header>
             <h3 tabIndex={-1}>{title}</h3>
             <button type="button" className="icon-button" aria-label="Close details" onClick={() => setDetails(null)}><Glyph name="close" /></button>
           </header>
-          {step && sent.length ? <SentMessages messages={sent} projectId={project.id} now={now} onAll={() => setDetails({ kind: "step", id: selected!.id })} />
+          {step && acting ? <ActionPanel
+            details={acting} answer={act!.answer} step={stepLabel(step.steps, step.index)} onStep={() => setDetails({ kind: "step", id: selected!.id })} projectId={project.id}
+            actions={actionGroups(all, selected!.id, standingPath, act)} onActAgain={props.onActAgain ?? null}
+            groups={act!.kind === "fixer" ? stepGroups(all, changes?.at.get(selected!.id) ?? [], counts.steps.get(selected!.id), selected!.id, standingPath).filter((group) => group.key === "fixing") : []}
+            onAsk={port && standing ? () => ask({ kind: "step", id: standing.id }) : null}
+          /> : step && sent.length ? <SentMessages messages={sent} projectId={project.id} now={now} onAll={() => setDetails({ kind: "step", id: selected!.id })} />
           : step && counted ? <CountedChanges
             {...counted} projectId={project.id} onAll={() => setDetails({ kind: "step", id: selected!.id })}
             onTry={number!.key === "unchecked" && props.onCheckAgain ? (taskId) => props.onCheckAgain!({ projectId: project.id, taskId, milestoneId: selected!.id }) : null}

@@ -1,4 +1,5 @@
 import { routeHref } from "../state/route.js";
+import { isAct, type ActRef } from "./action-details.js";
 import type { ActionRunView } from "./action-model.js";
 import type { ChangeView } from "./change-model.js";
 import type { ChangePath } from "./change-path.js";
@@ -15,11 +16,11 @@ export type ActionGroup = Readonly<{ label: string; open: boolean; actions: read
 const FIRST: readonly ActionRunView["tone"][] = ["error", "evaluating", "waiting"];
 
 /** What the cards behind a step count, the newest first in each group: only
-    the latest run of each action for each change. */
-export function actionGroups(changes: readonly ChangeView[], stepId: string, path: Pick<ChangePath, "kind">): readonly ActionGroup[] {
+    the latest run of each action for each change. `only`: of this one. */
+export function actionGroups(changes: readonly ChangeView[], stepId: string, path: Pick<ChangePath, "kind">, only?: ActRef): readonly ActionGroup[] {
   const rank = ({ tone }: ActionRunView) => { const at = FIRST.indexOf(tone); return at < 0 ? FIRST.length : at; };
   const actions = changes.filter((change) => !change.off).flatMap((change): StepAction[] => {
-    const runs = change.steps.find((step) => step.milestoneId === stepId)?.actions ?? [];
+    const runs = change.steps.find((step) => step.milestoneId === stepId)?.actions.filter((run) => !only || isAct(only, run)) ?? [];
     const latest = new Map([...runs].reverse().map((run) => [actionKey(stepId, run), run]));
     const pr = change.pullRequest;
     return [...latest.values()].map((run) => ({

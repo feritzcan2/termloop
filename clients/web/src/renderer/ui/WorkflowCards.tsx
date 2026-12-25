@@ -1,4 +1,5 @@
 import { Fragment, useId, type ReactNode } from "react";
+import { isAct, type ActRef } from "../model/action-details.js";
 import type { ChangeView } from "../model/change-model.js";
 import { sentWords } from "../model/developer-message.js";
 import type { SideAction } from "../model/flow-actions.js";
@@ -23,6 +24,9 @@ export type LinesProps = Readonly<{
   startOpen: boolean;
   panelId: string;
   onSelect: (stepId: string) => void;
+  /** The card behind an answer that is open, and what opens one. */
+  selectedAct: (ActRef & Readonly<{ stepId: string }>) | null;
+  onAct: (stepId: string, act: ActRef) => void;
   /** Opens the changes behind one number of a step. */
   onCounted: (stepId: string, key: Counted) => void;
   /** Opens the messages an action sent after one answer of a step. */
@@ -85,12 +89,18 @@ function Uses(props: { tools: readonly FlowTool[]; beside: string }) {
   return tools.length ? <>, uses {tools.map((tool, index) => <span key={index} className="line-tool" title={tool.detail}>{index ? ", " : ""}{tool.mark && tool.mark !== "service" && tool.mark !== "commands" ? <Mark mark={tool.mark} /> : null}{tool.mark === "commands" ? "commands" : tool.mark ? tool.name : `${tool.name} more`}</span>)}</> : null;
 }
 
+const FIXER: ActRef = { kind: "fixer", answer: "no" };
+
+function actOpen({ selectedAct, stepId }: Pick<LinesProps, "selectedAct"> & Readonly<{ stepId: string }>, act: ActRef): boolean {
+  return selectedAct?.stepId === stepId && isAct(selectedAct, act);
+}
+
 /** What its fixer does after a no, and where that leads when it fails. */
 export function FixerCard(props: LinesProps & Readonly<{ stepId: string; exit: ExitWords; pointing: Pointing }>) {
   const { exit } = props;
   const fixer = exit.fixer!;
-  return <article className="line-card line-act">
-    <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(props.stepId)}>{fixer.job}</button></h4>
+  return <article className={`line-card line-act${actOpen(props, FIXER) ? " selected" : ""}`}>
+    <h4><button type="button" className="stretched line-act-name" aria-pressed={actOpen(props, FIXER)} aria-controls={props.panelId} onClick={() => props.onAct(props.stepId, FIXER)}>{fixer.job}</button></h4>
     <p className="line-who"><Face kind="named" name={fixer.name} /><span>{fixer.name}</span><ProgramMark provider={fixer.provider} /></p>
     <p className="line-exit"><Leads exit={exit} pointing={props.pointing} /></p>
   </article>;
@@ -128,9 +138,10 @@ export function Act(props: LinesProps & Readonly<{ stepId: string; action: SideA
   const came: readonly AnswerPart[] = !change ? props.counts.actions.get(actionKey(stepId, action)) ?? []
     : run ? [{ ...actionPart(run.tone), text: run.pullRequest?.short ?? (run.sentTo && sentWords(run.sentTo)) ?? `${run.label}${run.pullRequests.length ? `, opened ${run.pullRequests.map(({ number }) => `#${number}`).join(", ")}` : ""}` }] : [];
   const who = action.who || "TermLoop";
-  return <article className={`line-card line-act${action.mark ? ` is-${action.mark}` : ""}`}>
+  const open = actOpen(props, action);
+  return <article className={`line-card line-act${open ? " selected" : ""}${action.mark ? ` is-${action.mark}` : ""}`}>
     {action.mark ? <MarkWord mark={action.mark} /> : null}
-    <h4><button type="button" className="stretched line-act-name" onClick={() => props.onSelect(stepId)}>{action.title}</button></h4>
+    <h4><button type="button" className="stretched line-act-name" aria-pressed={open} aria-controls={props.panelId} onClick={() => props.onAct(stepId, { kind: action.kind, answer: action.answer })}>{action.title}</button></h4>
     <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={who} /></span><ProgramMark provider={action.provider} /></p>
     {action.continues ? <p className="line-under"><Glyph name="returns" /><StepLink to={action.continues.id} pointing={props.pointing}>{action.continues.text}</StepLink></p> : null}
     {action.recipient ? <p className="line-under" title={action.recipientTitle ?? undefined}>{action.recipient}</p> : null}
