@@ -4166,6 +4166,49 @@
         },
         "lastWarmUp": {
           "$ref": "#/$defs/projectRunCacheWarmUpDto"
+        },
+        "buildingSinceEpochMs": {
+          "description": "There while the server builds the branch for later runs.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "keptBuild": {
+          "$ref": "#/$defs/projectKeptBuildDto"
+        }
+      }
+    },
+    "projectKeptBuildDto": {
+      "x-codegen": true,
+      "x-codegen-name": "ProjectKeptBuildDto",
+      "description": "The build of the branch that runs begin from.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "branch",
+        "commit",
+        "builtAtEpochMs"
+      ],
+      "properties": {
+        "branch": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "commit": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255
+        },
+        "builtAtEpochMs": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u64"
+        },
+        "sizeMb": {
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
         }
       }
     },
@@ -4195,6 +4238,12 @@
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u64"
+        },
+        "sizeMb": {
+          "description": "Absent while nobody measured it.",
+          "type": "integer",
+          "minimum": 0,
+          "x-rust-type": "u32"
         }
       }
     },
@@ -5230,7 +5279,7 @@
           "x-rust-type": "u64"
         },
         "outcome": {
-          "description": "In its own word: that of agentRunOutcome for a run, of projectRunCacheWarmUpOutcome for a cacheWarmUp, of projectRunEnvironmentSetUpState for a setUp. Absent when unknown.",
+          "description": "In its own word: that of agentRunOutcome for a run, of projectRunCacheWarmUpOutcome for a cacheWarmUp, of projectRunEnvironmentSetUpState for a setUp; succeeded, failed or interrupted for a branchBuild. Absent when unknown.",
           "type": "string",
           "minLength": 1,
           "maxLength": 64

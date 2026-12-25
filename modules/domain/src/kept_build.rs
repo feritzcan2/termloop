@@ -23,7 +23,6 @@ pub struct KeptBuilds {
 pub struct KeptBuild {
     /// `warmed_at_epoch_ms` is when the build was over.
     pub place: RunCacheVolume,
-    pub size_mb: u32,
     pub made_with: BuiltWith,
 }
 

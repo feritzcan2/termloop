@@ -13,7 +13,7 @@ use termloop_domain::RunWorkspaceStorage;
 use termloop_invocation::{PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome};
 
 use super::arguments::run_user;
-use super::cache::lasting_volume_arguments;
+use super::cache::{lasting_volume_arguments, measured_mb};
 use super::cache_layer::{LayerSupport, NotCreated, overlay_arguments};
 use super::proxy::engine_error;
 use super::{
@@ -23,9 +23,12 @@ use super::{
 };
 
 /// More than this is not kept, once equal files are one.
-pub const KEPT_TREE_MAX_KB: u64 = 5 * 1_024 * 1_024;
+const KEPT_TREE_MAX_MB: u32 = 5 * 1_024;
 /// Making the equal files of 15 GB one took 44 s.
 const KEEP_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+/// Of the build over a tree, which worked and so has little to say.
+const BUILD_OUTPUT_MAX_BYTES: usize = 1_024;
 
 /// Marks a kept tree, with its Project.
 pub(super) const LABEL_TREE: &str = "dev.termloop.tree";
@@ -45,7 +48,11 @@ pub enum KeptTree {
     #[default]
     None,
     /// This volume, below a layer of the run's own.
-    ReadOnly(String),
+    ReadOnly {
+        volume: String,
+        /// The command that built what is there.
+        build: String,
+    },
     /// This new volume, to be built in.
     Fill(String),
 }
@@ -54,7 +61,7 @@ impl KeptTree {
     pub(super) fn filled(&self) -> Option<&str> {
         match self {
             Self::Fill(volume) => Some(volume),
-            Self::None | Self::ReadOnly(_) => None,
+            Self::None | Self::ReadOnly { .. } => None,
         }
     }
 }
@@ -129,7 +136,7 @@ hashes /workspace "$t/paths" "$t/brought" && cmp -s "$t/now" "$t/brought" && rm 
 );
 
 /// Turns the workspace in which a build is over into a tree to keep, and says how
-/// many kilobytes it has. A build that changed a source, or made a file that
+/// much it holds. A build that changed a source, or made a file that
 /// Git would show, leaves none. Equal files become one, as a solution can
 /// hold each library many times; so nothing may write there afterwards, and
 /// whatever the build left running has to be gone.
@@ -188,7 +195,7 @@ pub struct BuiltTree {
     pub failure: Option<RunContainerFailure>,
     pub commands: Vec<PlaybookEvaluatorSetupCommand>,
     /// What the volume holds. `None` when it is no tree to keep.
-    pub kept_kb: Option<u64>,
+    pub kept_mb: Option<u32>,
     /// The container, when it could not be removed. It may still write the
     /// volume, so that is no tree then.
     pub leftover: Option<Arc<RunContainer>>,
@@ -219,7 +226,7 @@ impl ContainerRuntime {
                 return BuiltTree {
                     failure: Some(failure),
                     commands: vec![],
-                    kept_kb: None,
+                    kept_mb: None,
                     leftover: None,
                 };
             }
@@ -229,10 +236,10 @@ impl ContainerRuntime {
         let succeeded = commands
             .iter()
             .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
-        let kept_kb = (succeeded && !container.is_closed())
+        let kept_mb = (succeeded && !container.is_closed())
             .then(|| self.keep_tree(&container.name))
             .flatten()
-            .filter(|kb| *kb <= KEPT_TREE_MAX_KB);
+            .filter(|mb| *mb <= KEPT_TREE_MAX_MB);
         let over_budget = container.is_over_disk_budget();
         let removed = container.remove();
         BuiltTree {
@@ -242,19 +249,17 @@ impl ContainerRuntime {
                 (false, false) => Some(RunContainerFailure::CreateFailed),
             },
             commands,
-            kept_kb: kept_kb.filter(|_| removed && !over_budget),
+            kept_mb: kept_mb.filter(|_| removed && !over_budget),
             leftover: (!removed).then_some(container),
         }
     }
 
-    fn keep_tree(&self, name: &str) -> Option<u64> {
+    fn keep_tree(&self, name: &str) -> Option<u32> {
         // It always ends with an error of its own shell, so only `KEEP` tells.
         self.call(&["exec", "--", name, "sh", "-c", KILL_ALL], KILL_TIMEOUT);
-        let answer = self
-            .call(&["exec", "--", name, "sh", "-c", KEEP], KEEP_TIMEOUT)
-            .filter(ContainerAnswer::success)?;
-        let said = String::from_utf8_lossy(&answer.stdout).into_owned();
-        said.lines().last()?.split_whitespace().next()?.parse().ok()
+        self.call(&["exec", "--", name, "sh", "-c", KEEP], KEEP_TIMEOUT)
+            .filter(ContainerAnswer::success)
+            .and_then(|answer| measured_mb(&answer))
     }
 
     pub(super) fn create_filled_tree(
@@ -291,7 +296,7 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
         rootless: bool,
     ) -> Option<TreeLayer> {
-        let KeptTree::ReadOnly(tree) = &request.tree else {
+        let KeptTree::ReadOnly { volume: tree, .. } = &request.tree else {
             return None;
         };
         let can = self.can_use_trees()
@@ -345,6 +350,35 @@ impl ContainerRuntime {
         Err(NotCreated::Unlayered {
             said: engine_error(answer.as_ref()),
             repeats: false,
+        })
+    }
+}
+
+impl RunContainer {
+    /// Builds the run's own sources over what was kept, so that nothing the
+    /// agent then tests is still the branch's. `None` when that, or anything
+    /// before it, did not work: only a build from nothing says whether the
+    /// sources or what was kept are to blame.
+    pub(super) fn build_on_tree(
+        &self,
+        setup: &[PlaybookEvaluatorSetupCommand],
+        build: &str,
+    ) -> Option<PlaybookEvaluatorSetupCommand> {
+        let worked = |command: &PlaybookEvaluatorSetupCommand| {
+            command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0)
+        };
+        if !setup.iter().all(worked) || self.is_closed() {
+            return None;
+        }
+        // With the setup it takes half of the run at most.
+        let half = Duration::from_secs(self.environment.total_seconds.into()) / 2;
+        let left = self.time_left(&lock(&self.state)).saturating_sub(half);
+        let timeout = left.min(self.command_timeout());
+        let (code, output, _) = self.execute(build, timeout, BUILD_OUTPUT_MAX_BYTES).ok()?;
+        (code == Some(0)).then(|| PlaybookEvaluatorSetupCommand {
+            command: build.to_owned(),
+            outcome: PlaybookEvaluatorSetupOutcome::Exited(0),
+            output,
         })
     }
 }

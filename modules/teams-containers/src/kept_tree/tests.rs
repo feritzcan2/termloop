@@ -197,7 +197,10 @@ fn on_tree(folders: &Folders) -> RunContainerRequest {
     let mut environment = environment();
     environment.workspace_storage = Some(RunWorkspaceStorage::Disk);
     RunContainerRequest {
-        tree: KeptTree::ReadOnly(TREE.into()),
+        tree: KeptTree::ReadOnly {
+            volume: TREE.into(),
+            build: "make".into(),
+        },
         ..request(folders, environment)
     }
 }
@@ -340,7 +343,7 @@ fn a_build_that_worked_is_kept_and_outlives_its_container() {
     let folders = Folders::new();
     let cli = engine(user(&folders), |_| false);
     let built = runtime(&folders, cli.clone()).build_tree(&building(&folders));
-    assert_eq!((built.kept_kb, built.failure), (Some(2_048), None));
+    assert_eq!((built.kept_mb, built.failure), (Some(2), None));
     let calls = cli.calls.lock().unwrap().clone();
     let made = calls
         .iter()
@@ -372,7 +375,7 @@ fn a_build_that_failed_is_not_kept() {
     let folders = Folders::new();
     let cli = engine(user(&folders), |call| has(call, "restore"));
     let built = runtime(&folders, cli.clone()).build_tree(&building(&folders));
-    assert_eq!(built.kept_kb, None);
+    assert_eq!(built.kept_mb, None);
     let outcomes = built.commands.iter().map(|command| &command.outcome);
     assert_eq!(
         outcomes.collect::<Vec<_>>(),
@@ -382,4 +385,109 @@ fn a_build_that_failed_is_not_kept() {
         ]
     );
     assert!(!cli.calls.lock().unwrap().iter().any(|call| has(call, KEEP)));
+}
+
+#[test]
+fn a_run_builds_its_own_sources_before_its_agent_begins() {
+    let folders = Folders::new();
+    let cli = engine(user(&folders), |_| false);
+    let mut request = on_tree(&folders);
+    request.environment.setup_commands = vec!["restore".into()];
+    let run = runtime(&folders, cli).start(&request).unwrap();
+    let ran = run.setup.iter().map(|command| command.command.as_str());
+    assert_eq!(ran.collect::<Vec<_>>(), ["restore", "make"]);
+}
+
+#[test]
+fn a_build_that_fails_over_the_tree_begins_from_nothing_untold() {
+    // Whether the build fails, or already what comes before it.
+    for fails in ["restore", "make"] {
+        let folders = Folders::new();
+        let refuses: fn(&[String]) -> bool = if fails == "make" {
+            |call| has(call, "make")
+        } else {
+            |call| has(call, "restore")
+        };
+        let cli = engine(user(&folders), refuses);
+        let mut request = on_tree(&folders);
+        request.environment.setup_commands = vec!["restore".into()];
+        let run = runtime(&folders, cli.clone()).start(&request).unwrap();
+        assert!(!run.container.has_kept_tree());
+        // Its agent sees what it would have seen without a tree.
+        let ran = run.setup.iter().map(|command| command.command.as_str());
+        assert_eq!(ran.collect::<Vec<_>>(), ["restore"]);
+        // It has no more time than any run.
+        let total = run.container.environment().total_seconds;
+        assert!(total <= request.environment.total_seconds);
+        let calls = cli.calls.lock().unwrap().clone();
+        let layer = calls
+            .iter()
+            .position(|call| call[1] == "rm" && call.last().unwrap().ends_with("-tree-layer"))
+            .unwrap();
+        let copied = calls.iter().position(|call| has(call, COPY)).unwrap();
+        assert!(layer < copied);
+    }
+}
+
+/// Builds a made-up program with `make`, keeps that, and begins runs from it.
+#[test]
+#[ignore = "needs a Docker engine with the gcc of the image named in TERMLOOP_TEST_KEPT_IMAGE"]
+fn a_real_engine_lets_runs_begin_from_a_kept_build() {
+    let image = std::env::var("TERMLOOP_TEST_KEPT_IMAGE").unwrap();
+    let folders = Folders::new();
+    let root = &folders.0;
+    write(
+        root,
+        "source/Makefile",
+        "all: bin/a bin/b\nbin/%: %.c\n\tmkdir -p bin\n\tcc -o $@ $<\n\techo $< >> bin/made\n",
+    );
+    write(root, "source/.gitignore", "bin/\n");
+    write(root, "source/a.c", "int main(void) { return 0; }\n");
+    write(root, "source/b.c", "int main(void) { return 0; }\n");
+    let git = crate::tests::git_copy::small_repository_of(&root.join("source"));
+    std::fs::remove_dir_all(root.join("source/.git")).unwrap();
+    let runtime = crate::tests::real_runtime(&folders);
+    let mut request = on_tree(&folders);
+    request.git = Some(git);
+    request.environment.image = image;
+    request.environment.memory_mb = 1_024;
+    request.environment.disk_mb = Some(1_024);
+    let volume = runtime.tree_volume_name();
+    let mut building = request.clone();
+    building.run_id = "kept-build".into();
+    building.tree = KeptTree::Fill(volume.clone());
+    building.environment.setup_commands = vec!["make".into()];
+    let built = runtime.build_tree(&building);
+    assert!(built.kept_mb.is_some(), "{:?}", built.commands);
+    assert_eq!(runtime.kept_volumes(), Some(vec![volume.clone()]));
+
+    request.tree = KeptTree::ReadOnly {
+        volume: volume.clone(),
+        build: "make".into(),
+    };
+    let says = |request: &RunContainerRequest, command: &str| {
+        let run = runtime.start(request).unwrap();
+        let ran = run
+            .container
+            .run_command(command, None, crate::CommandUser::Own);
+        let has_tree = run.container.has_kept_tree();
+        // The engine keeps the tree while a run is on it.
+        assert!(!has_tree || !runtime.remove_cache_volume(&volume));
+        assert!(run.container.remove());
+        (has_tree, ran.unwrap().output.trim().to_owned())
+    };
+    let made = "sort bin/made | uniq -c | tr -s ' \\n' ' '; ls -a | grep -c termloop";
+    // The kept build made each once; only what differs is made again.
+    write(root, "source/b.c", "int main(void) { return 1; }\n");
+    let (has_tree, said) = says(&request, &format!("{made}; bin/b; echo $?"));
+    assert_eq!((has_tree, said.as_str()), (true, "1 a.c 2 b.c 0\n1"));
+    // Nothing of that run is in the tree.
+    write(root, "source/b.c", "int main(void) { return 0; }\n");
+    let (has_tree, said) = says(&request, made);
+    assert_eq!((has_tree, said.as_str()), (true, "1 a.c 1 b.c 0"));
+    // Sources that do not build begin from nothing.
+    write(root, "source/b.c", "no\n");
+    let (has_tree, said) = says(&request, "ls bin 2> /dev/null | wc -l");
+    assert_eq!((has_tree, said.as_str()), (false, "0"));
+    assert!(runtime.remove_cache_volume(&volume));
 }

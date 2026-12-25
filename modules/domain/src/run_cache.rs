@@ -34,6 +34,9 @@ pub struct RunCacheVolume {
     pub branch: String,
     pub commit: String,
     pub warmed_at_epoch_ms: u64,
+    /// `None` when nobody measured it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size_mb: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -139,6 +142,7 @@ mod tests {
                 branch: "main".into(),
                 commit: "a".repeat(40),
                 warmed_at_epoch_ms: 2,
+                size_mb: None,
             }),
             last_warm_up: RunCacheWarmUp {
                 branch: "main".into(),

@@ -480,7 +480,15 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
     ) -> Result<PreparedRun, RunContainerFailure> {
         let container = self.create(request)?;
-        let setup = container.set_up();
+        let mut setup = container.set_up();
+        if container.has_kept_tree()
+            && let KeptTree::ReadOnly { build, .. } = &request.tree
+        {
+            match container.build_on_tree(&setup, build) {
+                Some(built) => setup.push(built),
+                None => return self.start_anew(request, &container),
+            }
+        }
         if container.is_over_disk_budget() {
             // Whatever its end could not remove is tried once more.
             container.remove();
@@ -492,6 +500,23 @@ impl ContainerRuntime {
             setup,
             platform,
         })
+    }
+
+    /// The same without the kept tree, within what is left of the run's time.
+    fn start_anew(
+        self: &Arc<Self>,
+        request: &RunContainerRequest,
+        first: &RunContainer,
+    ) -> Result<PreparedRun, RunContainerFailure> {
+        let left = first.time_left(&lock(&first.state)) + RUN_REPORT_RESERVE;
+        (self.warn)("a run builds anew, as its build over the kept one did not work");
+        if !first.remove() {
+            return Err(RunContainerFailure::CreateFailed);
+        }
+        let mut request = request.clone();
+        request.tree = KeptTree::None;
+        request.environment.total_seconds = u32::try_from(left.as_secs()).unwrap_or(u32::MAX);
+        self.start(&request)
     }
 
     /// A running container that holds the commit.

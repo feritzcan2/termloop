@@ -477,6 +477,7 @@ pub(super) struct RunContainerPlan {
     pub(super) containers: Arc<ContainerRuntime>,
     pub(super) environment: ProjectRunEnvironment,
     pub(super) cache: RunCacheMount,
+    pub(super) tree: KeptTree,
     /// The Project's jobs get a Docker of their own.
     pub(super) has_docker: bool,
 }
@@ -552,7 +553,7 @@ impl EvaluationWorkspacePlan {
                         .noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
                     cache: run.cache,
                     makes_image: false,
-                    tree: KeptTree::None,
+                    tree: run.tree,
                     docker,
                 })
             })
@@ -684,6 +685,7 @@ impl CoreRuntime {
                     containers,
                     environment,
                     cache: self.run_cache_mount(&capability.project_id),
+                    tree: self.kept_tree(&capability.project_id),
                     has_docker: self.gives_docker_to_jobs(&capability.project_id),
                 })
             }

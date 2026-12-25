@@ -42,6 +42,7 @@ fn made(project_id: &str) -> (ProjectRunEnvironment, Option<ProjectRunCache>) {
                 branch: "main".into(),
                 commit: "a".repeat(40),
                 warmed_at_epoch_ms: 2,
+                size_mb: None,
             }),
             last_warm_up: RunCacheWarmUp {
                 branch: "main".into(),

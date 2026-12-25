@@ -591,6 +591,7 @@ impl EnvironmentSetupPlan {
                     branch: proposal.branch.clone(),
                     commit: workspace.commit.clone(),
                     warmed_at_epoch_ms: finished,
+                    size_mb: warmed.size_mb,
                 }),
                 last_warm_up: RunCacheWarmUp {
                     branch: proposal.branch.clone(),

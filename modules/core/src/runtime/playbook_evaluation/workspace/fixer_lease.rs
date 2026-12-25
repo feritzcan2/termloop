@@ -207,6 +207,7 @@ impl CoreRuntime {
                 containers,
                 environment,
                 cache,
+                tree: self.kept_tree(project_id),
                 has_docker: self.gives_docker_to_jobs(project_id),
             }),
             gives_rules: true,

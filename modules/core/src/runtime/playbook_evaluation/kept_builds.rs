@@ -19,6 +19,7 @@ use termloop_teams_containers::own_docker::OwnDocker;
 use termloop_teams_containers::{RunContainer, RunContainerFailure, RunContainerRequest};
 
 use super::cache_packages::BackgroundPlace;
+use super::cache_warm_up::Building;
 use super::run_commands::EndedRunContainer;
 use super::workspace::Lease;
 use crate::{CoreError, CoreRuntime};
@@ -54,7 +55,7 @@ pub struct KeptBuildEnd {
     commit: Option<String>,
     /// `None` when what is there already does.
     outcome: Option<KeptBuildOutcome>,
-    size_mb: u32,
+    size_mb: Option<u32>,
     made_with: Option<BuiltWith>,
     volume: String,
     leftover: Option<Arc<RunContainer>>,
@@ -67,7 +68,7 @@ impl KeptBuildEnd {
             branch: String::new(),
             commit: None,
             outcome: Some(KeptBuildOutcome::Interrupted),
-            size_mb: 0,
+            size_mb: None,
             made_with: None,
             volume: String::new(),
             leftover: None,
@@ -143,8 +144,8 @@ impl KeptBuildPlan {
             makes_image: false,
             docker: OwnDocker::Off,
         });
-        if let Some(kb) = built.kept_kb {
-            end.size_mb = u32::try_from(kb.div_ceil(1_024)).unwrap_or(u32::MAX);
+        if built.kept_mb.is_some() {
+            end.size_mb = built.kept_mb;
             end.outcome = Some(KeptBuildOutcome::Kept);
         } else if failed_itself(&built) {
             end.outcome = Some(KeptBuildOutcome::Failed);
@@ -197,6 +198,18 @@ impl CoreRuntime {
             && self
                 .builds_with(project_id)
                 .is_some_and(|(_, made_with)| made_with == build.made_with)
+    }
+
+    /// What a run of this Project begins from.
+    pub(super) fn kept_tree(&self, project_id: &str) -> KeptTree {
+        let now = termloop_platform::current_epoch_ms();
+        self.saved_run_cache(project_id)
+            .and_then(|cache| cache.builds.as_ref()?.current.as_ref())
+            .filter(|build| self.is_usable(project_id, build, now))
+            .map_or(KeptTree::None, |build| KeptTree::ReadOnly {
+                volume: build.place.volume.clone(),
+                build: build.made_with.build.clone(),
+            })
     }
 
     /// Remembers that a run had something to build.
@@ -258,7 +271,7 @@ impl CoreRuntime {
         pool.leases.insert(
             place.request.run_id.clone(),
             Lease::for_warm_up(
-                project_id,
+                project_id.clone(),
                 place.request.slot,
                 place.request.commit.clone(),
                 environment.clone(),
@@ -266,7 +279,11 @@ impl CoreRuntime {
                 ContainerRunKind::BranchBuild,
             ),
         );
-        pool.caches.building = Some(volume.clone());
+        pool.caches.building = Some(Building {
+            project_id: project_id.clone(),
+            volume: volume.clone(),
+            since_epoch_ms: now,
+        });
         Some(KeptBuildPlan {
             place,
             environment,
@@ -328,8 +345,8 @@ impl CoreRuntime {
                     branch: end.branch,
                     commit,
                     warmed_at_epoch_ms: now,
+                    size_mb: end.size_mb,
                 },
-                size_mb: end.size_mb,
                 made_with: made_with.clone(),
             });
         }

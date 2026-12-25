@@ -44,6 +44,7 @@ pub struct PackageFetchEnd {
     asked: Vec<RunPackage>,
     /// `None` when there is no new cache.
     fetched: Option<Vec<RunPackage>>,
+    size_mb: Option<u32>,
     leftover: Option<Arc<RunContainer>>,
 }
 
@@ -54,6 +55,7 @@ impl PackageFetchEnd {
             from: None,
             asked: vec![],
             fetched: None,
+            size_mb: None,
             leftover: None,
         }
     }
@@ -74,7 +76,11 @@ impl PackageFetchPlan {
         let Ok(workspace) = self.place.provider.prepare(&self.place.request) else {
             return PackageFetchEnd::lost();
         };
-        let AddedPackages { fetched, leftover } = self.place.containers.add_packages(
+        let AddedPackages {
+            fetched,
+            size_mb,
+            leftover,
+        } = self.place.containers.add_packages(
             &RunContainerRequest {
                 run_id: self.place.request.run_id,
                 environment: self.environment,
@@ -94,6 +100,7 @@ impl PackageFetchPlan {
             from: Some(self.from),
             asked: self.packages,
             fetched: fetched.ok(),
+            size_mb,
             leftover,
         }
     }
@@ -249,6 +256,7 @@ impl CoreRuntime {
                 // Without a new package the old volume does as well.
                 if has_new && let Some(current) = &mut cache.current {
                     current.volume = warmed.volume;
+                    current.size_mb = end.size_mb;
                 }
             }
             _ => packages.fetched_at_epoch_ms = Some(now),

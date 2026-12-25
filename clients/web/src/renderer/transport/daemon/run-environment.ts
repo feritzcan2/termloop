@@ -41,8 +41,8 @@ export function daemonRunEnvironment(current: () => Live | null): RunEnvironment
       const live = current();
       if (!live) return NOT_CONNECTED;
       try {
-        const { configuration, runtime, automation, setUp, agentDocker } = await live.connection.call("project.runEnvironmentGet", { projectId });
-        return { ok: true, value: { configuration, runtime, ...(automation ? { automation } : {}), ...(setUp ? { setUp } : {}), ...(agentDocker ? { agentDocker } : {}) } };
+        const { configuration, runtime, automation, setUp, agentDocker, cache } = await live.connection.call("project.runEnvironmentGet", { projectId });
+        return { ok: true, value: { configuration, runtime, ...(automation ? { automation } : {}), ...(setUp ? { setUp } : {}), ...(agentDocker ? { agentDocker } : {}), ...(cache ? { cache } : {}) } };
       } catch (error) {
         return failure(error, "Reading how far the Project is");
       }

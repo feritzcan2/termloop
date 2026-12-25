@@ -144,7 +144,10 @@ fn a_branch_is_built_once_a_run_wanted_it_and_kept() {
     fixture.wants(now());
     assert!(fixture.build(now()));
     let kept = fixture.builds().current.unwrap();
-    assert_eq!((kept.size_mb, kept.made_with.build.as_str()), (3, "make"));
+    assert_eq!(
+        (kept.place.size_mb, kept.made_with.build.as_str()),
+        (Some(3), "make")
+    );
     // Its own volume, which no collection takes.
     let volume = kept.place.volume;
     let created = fixture.run.cli.calls_of("volume");
@@ -177,6 +180,8 @@ fn a_build_makes_way_for_every_run() {
     // It takes no place of a run and is in no list of theirs.
     assert!(runtime.place_for_container(&fixture.run.project).is_ok());
     assert!(runtime.work_folders()[0].busy.is_empty());
+    let status = runtime.run_cache_status(&fixture.run.project);
+    assert!(status["buildingSinceEpochMs"].is_u64());
     assert_eq!(
         runtime.container_runs_at_work()[0].0.kind,
         ContainerRunKind::BranchBuild
@@ -225,6 +230,8 @@ fn what_no_run_can_begin_from_any_more_goes() {
     let volume = fixture.builds().current.unwrap().place.volume;
     // The setup proved something else.
     fixture.proves("make release");
+    let project = fixture.run.project.clone();
+    assert_eq!(fixture.run.runtime.kept_tree(&project), KeptTree::None);
     assert!(!fixture.build(now()));
     assert_eq!(fixture.builds().current, None);
     let runtime = &mut fixture.run.runtime;
@@ -254,4 +261,21 @@ fn a_build_whose_worker_is_lost_changes_nothing() {
         .unwrap();
     assert_eq!(fixture.builds().current, None);
     assert!(!fixture.build(now()));
+}
+
+#[test]
+fn a_run_begins_from_what_was_kept() {
+    let mut fixture = ready();
+    fixture.wants(now());
+    assert!(fixture.build(now()));
+    let volume = fixture.builds().current.unwrap().place.volume;
+    let claim = fixture.run.claim("first");
+    fixture.run.plan(&claim);
+    let asked = fixture.run.cli.calls_of("volume");
+    // The fake says of no volume whose it is, so the run copies its commit.
+    assert!(
+        asked
+            .iter()
+            .any(|call| call[1] == "inspect" && call.last() == Some(&volume))
+    );
 }

@@ -12,8 +12,8 @@ use crate::run_output::condensed;
 
 use super::arguments::{LABEL_CACHE, LABEL_CACHE_USER, LABEL_SERVER, run_user};
 use super::{
-    COPY_TIMEOUT, ContainerRuntime, INSPECT_TIMEOUT, RUN_OUTPUT_MAX_BYTES, RunContainer,
-    RunContainerFailure, RunContainerRequest,
+    COPY_TIMEOUT, ContainerAnswer, ContainerRuntime, INSPECT_TIMEOUT, RUN_OUTPUT_MAX_BYTES,
+    RunContainer, RunContainerFailure, RunContainerRequest,
 };
 
 pub(super) const CACHE_FOLDER: &str = "/cache";
@@ -21,8 +21,9 @@ pub(super) const CACHE_FOLDER: &str = "/cache";
 pub(super) const COPY_CACHE: &str =
     r#"mkdir "$HOME/cache" && cp -RP /cache/. "$HOME/cache/" && chmod -R u+rwX "$HOME/cache""#;
 /// Makes a filled cache writable for its user once and for all, as some tools
-/// close what they store. Whatever a command left running is stopped first.
-pub(super) const OPEN_CACHE: &str = r#"{ kill -9 -1 || true; } 2>/dev/null; find /cache -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+rwX {} +"#;
+/// close what they store, and says how much it holds. Whatever a command left
+/// running is stopped first.
+pub(super) const OPEN_CACHE: &str = r#"{ kill -9 -1 || true; } 2>/dev/null; find /cache -mindepth 1 -maxdepth 1 ! -type l -exec chmod -R u+rwX {} + && du -sk /cache"#;
 /// The output of all warm-up commands together, which the dashboard shows.
 const WARM_UP_OUTPUT_MAX_BYTES: usize = 8 * 1_024;
 const _: () = assert!(WARM_UP_OUTPUT_MAX_BYTES <= RUN_OUTPUT_MAX_BYTES);
@@ -73,6 +74,8 @@ pub struct WarmedCache {
     pub commands: Vec<termloop_invocation::PlaybookEvaluatorSetupCommand>,
     /// Those that were asked for beside the commands and came.
     pub packages: Vec<RunPackage>,
+    /// As far as the engine says.
+    pub size_mb: Option<u32>,
     /// The container, when it could not be removed. It may still write the
     /// volume, so that is no cache then.
     pub leftover: Option<Arc<RunContainer>>,
@@ -104,6 +107,7 @@ impl ContainerRuntime {
                     failure: Some(failure),
                     commands: vec![],
                     packages: vec![],
+                    size_mb: None,
                     leftover: None,
                 };
             }
@@ -124,7 +128,11 @@ impl ContainerRuntime {
         };
         // A run without a copy of its own relies on it, so a cache for which
         // this failed is none.
-        let opened = !succeeded || container.is_closed() || self.open_cache(&container.name);
+        let (opened, size_mb) = if !succeeded || container.is_closed() {
+            (true, None)
+        } else {
+            self.open_cache(&container.name)
+        };
         let over_budget = container.is_over_disk_budget();
         let removed = container.remove();
         WarmedCache {
@@ -135,6 +143,7 @@ impl ContainerRuntime {
             },
             commands,
             packages,
+            size_mb,
             leftover: (!removed).then_some(container),
         }
     }
@@ -182,9 +191,11 @@ impl ContainerRuntime {
         ))
     }
 
-    pub(super) fn open_cache(&self, name: &str) -> bool {
+    /// Whether it worked, and how many megabytes the cache has.
+    pub(super) fn open_cache(&self, name: &str) -> (bool, Option<u32>) {
         self.call(&["exec", "--", name, "sh", "-c", OPEN_CACHE], COPY_TIMEOUT)
-            .is_some_and(|answer| answer.success())
+            .filter(ContainerAnswer::success)
+            .map_or((false, None), |answer| (true, measured_mb(&answer)))
     }
 
     /// The cache volumes of this server, of whatever Project. `None` when the
@@ -208,6 +219,13 @@ impl ContainerRuntime {
     pub fn remove_cache_volume(&self, volume: &str) -> bool {
         self.is_own_name(volume) && self.remove_volume(volume)
     }
+}
+
+/// What `du -sk` said last.
+pub(super) fn measured_mb(answer: &ContainerAnswer) -> Option<u32> {
+    let said = String::from_utf8_lossy(&answer.stdout);
+    let kb = said.lines().last()?.split_whitespace().next()?;
+    u32::try_from(kb.parse::<u64>().ok()?.div_ceil(1_024)).ok()
 }
 
 /// Creates an empty volume that outlives its container, `label` saying what

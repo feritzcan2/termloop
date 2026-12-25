@@ -284,6 +284,7 @@ pub struct AddedPackages {
     /// What is in the new volume beside what was there. `Err` when that volume
     /// is no cache.
     pub fetched: Result<Vec<RunPackage>, RunContainerFailure>,
+    pub size_mb: Option<u32>,
     pub leftover: Option<Arc<RunContainer>>,
 }
 
@@ -299,12 +300,13 @@ impl ContainerRuntime {
             Err(failure) => {
                 return AddedPackages {
                     fetched: Err(failure),
+                    size_mb: None,
                     leftover: None,
                 };
             }
         };
         let fetched = container.fetch_packages(packages);
-        let opened = container.is_closed() || self.open_cache(&container.name);
+        let (opened, size_mb) = self.open_cache(&container.name);
         let over_budget = container.is_over_disk_budget();
         let is_closed = container.is_closed();
         let removed = container.remove();
@@ -316,6 +318,7 @@ impl ContainerRuntime {
             } else {
                 Err(RunContainerFailure::CreateFailed)
             },
+            size_mb,
             leftover: (!removed).then_some(container),
         }
     }

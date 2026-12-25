@@ -47,8 +47,8 @@ const ALREADY_WARMING: &str = "alreadyWarming";
 pub(crate) struct RunCaches {
     /// The warm-ups under way, by Project.
     pub(super) warming: HashMap<String, Warming>,
-    /// The volume of the kept build under way.
-    pub(super) building: Option<String>,
+    /// The kept build under way.
+    pub(super) building: Option<Building>,
     /// The volumes needed when the engine's were last compared. `None` before
     /// that, as after a restart: an earlier daemon may have left some.
     needed: Option<BTreeSet<String>>,
@@ -70,6 +70,12 @@ pub(super) struct Warming {
     pub(super) environment: ProjectRunEnvironment,
 }
 
+pub(super) struct Building {
+    pub(super) project_id: String,
+    pub(super) volume: String,
+    pub(super) since_epoch_ms: u64,
+}
+
 /// One warm-up to run outside the core lock.
 pub struct CacheWarmUpPlan {
     provider: Arc<dyn EvaluationWorkspaceProvider>,
@@ -88,6 +94,7 @@ pub struct CacheWarmUpEnd {
     outcome: RunCacheWarmUpOutcome,
     commands: Vec<RunCacheCommand>,
     packages: Vec<RunPackage>,
+    size_mb: Option<u32>,
     leftover: Option<Arc<RunContainer>>,
 }
 
@@ -99,6 +106,7 @@ impl CacheWarmUpEnd {
             outcome: RunCacheWarmUpOutcome::RunContainerFailed,
             commands: vec![],
             packages: vec![],
+            size_mb: None,
             leftover: None,
         }
     }
@@ -146,6 +154,7 @@ impl CacheWarmUpPlan {
             failure,
             commands,
             packages,
+            size_mb,
             leftover,
         } = containers.warm_up(
             &RunContainerRequest {
@@ -181,6 +190,7 @@ impl CacheWarmUpPlan {
             },
             commands: commands.into_iter().map(recorded).collect(),
             packages,
+            size_mb,
             leftover,
         }
     }
@@ -386,6 +396,7 @@ impl CoreRuntime {
                 branch: warmed.branch.clone(),
                 commit: commit.clone(),
                 warmed_at_epoch_ms: now,
+                size_mb: end.size_mb,
             }),
             _ => self
                 .saved_run_cache(project_id)
@@ -460,6 +471,13 @@ impl CoreRuntime {
         {
             status["warmingSinceEpochMs"] = json!(warming.started_at_epoch_ms);
         }
+        let building = &self.playbook_evaluation.workspaces.caches.building;
+        if let Some(building) = building
+            .as_ref()
+            .filter(|build| build.project_id == project_id)
+        {
+            status["buildingSinceEpochMs"] = json!(building.since_epoch_ms);
+        }
         if let Some(cache) = self.saved_run_cache(project_id) {
             if let Some(current) = &cache.current {
                 status["current"] = json!({
@@ -467,6 +485,20 @@ impl CoreRuntime {
                     "commit": current.commit,
                     "warmedAtEpochMs": current.warmed_at_epoch_ms,
                 });
+                if let Some(size_mb) = current.size_mb {
+                    status["current"]["sizeMb"] = json!(size_mb);
+                }
+            }
+            if let Some(build) = cache.builds.as_ref().and_then(|kept| kept.current.as_ref()) {
+                let place = &build.place;
+                status["keptBuild"] = json!({
+                    "branch": place.branch,
+                    "commit": place.commit,
+                    "builtAtEpochMs": place.warmed_at_epoch_ms,
+                });
+                if let Some(size_mb) = place.size_mb {
+                    status["keptBuild"]["sizeMb"] = json!(size_mb);
+                }
             }
             status["lastWarmUp"] = json!(cache.last_warm_up);
         }
@@ -533,7 +565,12 @@ impl CoreRuntime {
                 volumes.into_iter().flatten()
             })
             .map(|place| place.volume.clone())
-            .chain(pool.caches.building.clone())
+            .chain(
+                pool.caches
+                    .building
+                    .iter()
+                    .map(|build| build.volume.clone()),
+            )
             .chain(pool.leases.values().filter_map(|lease| lease.cache.clone()))
             .chain(
                 pool.caches
