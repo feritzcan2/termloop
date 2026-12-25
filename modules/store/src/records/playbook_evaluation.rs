@@ -1,7 +1,6 @@
 use crate::{CoreWriteAuthority, CurrentState, Store, StoreError};
 use termloop_domain::{
-    PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX, PastAgentRun, PlaybookEvaluationOutcome,
-    PlaybookEvaluationRecord,
+    PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX, PlaybookEvaluationOutcome, PlaybookEvaluationRecord,
 };
 
 pub(crate) fn records_are_invalid(state: &CurrentState) -> bool {
@@ -97,29 +96,9 @@ impl Store {
                 .min_by_key(|(_, r)| (r.started_at_epoch_ms, &r.id))
                 .map(|(i, _)| i)
                 .ok_or(StoreError::ConstraintViolation)?;
-            let past = self.state.playbook_evaluations.remove(oldest);
-            self.state.pending_runs.past_run(PastAgentRun::Check(past));
+            self.state.playbook_evaluations.remove(oldest);
         }
         self.state.playbook_evaluations.push(record);
-        self.commit_or_restore(previous).map(|_| ())
-    }
-
-    /// The change moved on while this trial ran, so what it says is only shown.
-    pub fn only_show_playbook_evaluation(
-        &mut self,
-        _authority: &CoreWriteAuthority,
-        id: &str,
-    ) -> Result<(), StoreError> {
-        let previous = self.state.clone();
-        let record = self
-            .state
-            .playbook_evaluations
-            .iter_mut()
-            .find(|record| {
-                record.id == id && record.outcome == PlaybookEvaluationOutcome::InProgress
-            })
-            .ok_or(StoreError::NotFound)?;
-        record.trial = true;
         self.commit_or_restore(previous).map(|_| ())
     }
 

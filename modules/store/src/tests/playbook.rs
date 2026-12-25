@@ -1,9 +1,8 @@
 use super::*;
 use termloop_domain::{
-    PendingRoutineFinding, PlaybookCheck, PlaybookCheckContent, PlaybookConfiguration,
-    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookStepProgress,
-    PlaybookStepVerdict, RoutineActionHandling, RoutineTriggerMode, StewardAgentId,
-    StewardConfiguration, TrackerConfiguration,
+    PendingRoutineFinding, PlaybookConfiguration, PlaybookGateKind, PlaybookMilestone,
+    PlaybookPipeline, PlaybookStepProgress, PlaybookStepVerdict, RoutineActionHandling,
+    RoutineTriggerMode, StewardAgentId, StewardConfiguration, TrackerConfiguration,
 };
 
 fn temp_store(label: &str) -> (std::path::PathBuf, Store) {
@@ -89,26 +88,13 @@ fn playbook(project_id: &str, revision: u64) -> PlaybookConfiguration {
             agent_report: Default::default(),
             rewind: None,
             restart_on_new_pull_request: false,
-            keep_watching: false,
             evaluator_models: None,
-            team_agent_id: None,
-            fixer_team_agent_id: None,
-            fixer_job: None,
             active_hours: None,
             steward_delivery: Default::default(),
             on_enter: None,
-            check_id: None,
-            on_yes: Default::default(),
-            on_no: Default::default(),
-            on_yes_actions: Vec::new(),
-            on_no_actions: Vec::new(),
-            trials: Vec::new(),
         }],
         updated_at_epoch_ms: 1,
         watches: Vec::new(),
-        max_step_entries: None,
-        change_path: None,
-        independent_lines: None,
     }
 }
 
@@ -138,8 +124,6 @@ fn atomic_playbook_apply_creates_capacity_checks_and_document_in_one_revision() 
                 delete_routine_ids: Vec::new(),
                 progress_updates: Vec::new(),
                 progress_inserts: Vec::new(),
-                route_updates: Vec::new(),
-                progress_removals: Vec::new(),
             },
             before,
         )
@@ -186,8 +170,6 @@ fn atomic_playbook_apply_rolls_back_the_entire_invalid_replacement() {
                 delete_routine_ids: Vec::new(),
                 progress_updates: Vec::new(),
                 progress_inserts: Vec::new(),
-                route_updates: Vec::new(),
-                progress_removals: Vec::new(),
             },
             before,
         ),
@@ -551,9 +533,6 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
         .unwrap();
 
     let answer = PlaybookStepProgress {
-        reviewed_head_oid: None,
-        hand_decision: None,
-        reading_only: false,
         task_id: "task-1".into(),
         milestone_id: "pr-approved".into(),
         routine_id: "routine-pr".into(),
@@ -572,8 +551,6 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
         backoff_delay_ms: None,
         waiting_on: None,
         waiting_since_epoch_ms: None,
-        answered_for: None,
-        technical_error: None,
     };
     let mut routine = store.tracker_configurations()[0].clone();
     routine.action_handling = RoutineActionHandling::Ask;
@@ -604,8 +581,6 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
             vec![answer.clone()],
             routine.clone(),
             Some(receipt.clone()),
-            None,
-            Vec::new(),
             revision,
         )
         .unwrap();
@@ -632,8 +607,6 @@ fn step_verdict_and_waiting_finding_commit_atomically() {
             }],
             mismatched,
             None,
-            None,
-            Vec::new(),
             before_revision,
         ),
         Err(StoreError::NotFound | StoreError::ConstraintViolation)
@@ -741,11 +714,8 @@ fn task(id: &str, project_id: &str) -> TaskRecord {
     }
 }
 
-pub(super) fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
+fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookStepProgress {
     PlaybookStepProgress {
-        reviewed_head_oid: None,
-        hand_decision: None,
-        reading_only: false,
         task_id: task_id.into(),
         milestone_id: "pr-approved".into(),
         routine_id: "routine-pr".into(),
@@ -767,15 +737,11 @@ pub(super) fn answer(task_id: &str, verdict: PlaybookStepVerdict) -> PlaybookSte
         backoff_delay_ms: None,
         waiting_on: None,
         waiting_since_epoch_ms: None,
-        answered_for: None,
-        technical_error: None,
     }
 }
 
 /// Sets up a Project with a step Routine, one Playbook, and one Task.
-pub(super) fn project_with_pipeline(
-    label: &str,
-) -> (std::path::PathBuf, Store, CoreWriteAuthority) {
+fn project_with_pipeline(label: &str) -> (std::path::PathBuf, Store, CoreWriteAuthority) {
     let (path, mut store) = temp_store(label);
     let authority = issue_core_write_authority_for_composition();
     store
@@ -850,39 +816,6 @@ fn a_step_verdict_is_current_state_that_a_later_run_replaces() {
     // A deleted Task asks nothing, so its answers go with it.
     store.delete_task(&authority, "task-1").unwrap();
     assert!(store.playbook_step_progress().is_empty());
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn a_verdict_keeps_the_head_commit_it_was_given_for_and_omits_an_unknown_one() {
-    let (path, mut store, authority) = project_with_pipeline("reviewed-head");
-    let revision = store.revision();
-    store
-        .record_playbook_step_progress(
-            &authority,
-            "project-a",
-            vec![answer("task-1", PlaybookStepVerdict::Passed)],
-            revision,
-        )
-        .unwrap();
-    let text = std::fs::read_to_string(&path).unwrap();
-    assert!(!text.contains("reviewedHeadOid"));
-
-    let mut invalid = answer("task-1", PlaybookStepVerdict::Waiting);
-    invalid.reviewed_head_oid = Some("HEAD".into());
-    let revision = store.revision();
-    assert!(matches!(
-        store.record_playbook_step_progress(&authority, "project-a", vec![invalid], revision),
-        Err(StoreError::ConstraintViolation)
-    ));
-    let mut reviewed = answer("task-1", PlaybookStepVerdict::Passed);
-    reviewed.reviewed_head_oid = Some("0123456789abcdef0123456789abcdef01234567".into());
-    store
-        .record_playbook_step_progress(&authority, "project-a", vec![reviewed.clone()], revision)
-        .unwrap();
-    drop(store);
-    let store = Store::open(&path).unwrap();
-    assert_eq!(store.playbook_step_progress(), [reviewed]);
     let _ = std::fs::remove_file(&path);
 }
 
@@ -1029,149 +962,6 @@ fn one_tasks_pipeline_answers_are_replaced_atomically() {
         Err(StoreError::ConstraintViolation)
     ));
 
-    let _ = std::fs::remove_file(path);
-}
-
-fn manual_move(task_id: &str, from: u32, to: u32, at: u64) -> termloop_domain::PlaybookManualMove {
-    termloop_domain::PlaybookManualMove {
-        task_id: task_id.into(),
-        decision: termloop_domain::PlaybookHandDecision {
-            actor: termloop_domain::PlaybookDecisionActor::Device {
-                device_id: "0123456789abcdef0123456789abcdef".into(),
-                device_name: "Ayşe".into(),
-            },
-            reason: Some("Checked by hand.".into()),
-        },
-        from_passed_milestone_count: from,
-        to_passed_milestone_count: to,
-        playbook_revision: 1,
-        moved_at_epoch_ms: at,
-    }
-}
-
-#[test]
-fn a_tasks_last_manual_move_is_current_state_and_goes_with_the_task() {
-    let (path, mut store, authority) = project_with_pipeline("manual-move");
-    store
-        .insert_task(&authority, task("task-2", "project-a"))
-        .unwrap();
-    let before = std::fs::read_to_string(&path).unwrap();
-    // State without any record serialises without the field.
-    assert!(!before.contains("playbook_manual_moves"));
-
-    let revision = store.revision();
-    let passed = answer("task-1", PlaybookStepVerdict::Passed);
-    store
-        .set_task_playbook_position_by_hand(
-            &authority,
-            "project-a",
-            "task-1",
-            vec![passed.clone()],
-            manual_move("task-1", 0, 1, 10),
-            None,
-            revision,
-        )
-        .unwrap();
-    assert_eq!(
-        store.playbook_step_progress(),
-        std::slice::from_ref(&passed)
-    );
-    assert_eq!(
-        store.playbook_manual_move("task-1"),
-        Some(&manual_move("task-1", 0, 1, 10))
-    );
-
-    // Re-setting the same position changes no answer but still records it,
-    // replacing the earlier record rather than adding one.
-    let revision = store.revision();
-    store
-        .set_task_playbook_position_by_hand(
-            &authority,
-            "project-a",
-            "task-1",
-            vec![passed.clone()],
-            manual_move("task-1", 1, 1, 20),
-            None,
-            revision,
-        )
-        .unwrap();
-    assert!(store.revision() > revision);
-    assert_eq!(
-        store.playbook_manual_moves(),
-        &[manual_move("task-1", 1, 1, 20)]
-    );
-
-    // A stale revision and a record for another Task change nothing.
-    let stale = store.revision().saturating_sub(1);
-    assert!(matches!(
-        store.set_task_playbook_position_by_hand(
-            &authority,
-            "project-a",
-            "task-1",
-            Vec::new(),
-            manual_move("task-1", 1, 0, 30),
-            None,
-            stale,
-        ),
-        Err(StoreError::RevisionConflict)
-    ));
-    let revision = store.revision();
-    assert!(matches!(
-        store.set_task_playbook_position_by_hand(
-            &authority,
-            "project-a",
-            "task-1",
-            Vec::new(),
-            manual_move("task-2", 1, 0, 30),
-            None,
-            revision,
-        ),
-        Err(StoreError::ConstraintViolation)
-    ));
-    assert_eq!(
-        store.playbook_manual_moves(),
-        &[manual_move("task-1", 1, 1, 20)]
-    );
-
-    store
-        .set_task_playbook_position_by_hand(
-            &authority,
-            "project-a",
-            "task-2",
-            Vec::new(),
-            manual_move("task-2", 1, 0, 40),
-            None,
-            revision,
-        )
-        .unwrap();
-
-    // Both survive a restart.
-    drop(store);
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(
-        store.playbook_manual_moves(),
-        &[
-            manual_move("task-1", 1, 1, 20),
-            manual_move("task-2", 1, 0, 40)
-        ]
-    );
-
-    // Deleting a Task removes its record; deleting the Project removes the
-    // rest, and the file again carries no field.
-    store.delete_task(&authority, "task-2").unwrap();
-    assert_eq!(
-        store.playbook_manual_moves(),
-        &[manual_move("task-1", 1, 1, 20)]
-    );
-    store
-        .delete_project_and_related_records(&authority, "project-a")
-        .unwrap();
-    assert!(store.playbook_manual_moves().is_empty());
-    assert!(
-        !std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("playbook_manual_moves")
-    );
     let _ = std::fs::remove_file(path);
 }
 
@@ -1351,8 +1141,6 @@ fn playbook_apply_replaces_existing_answers_and_refuses_unknown_ones() {
                 delete_routine_ids: Vec::new(),
                 progress_updates: vec![rescheduled.clone()],
                 progress_inserts: Vec::new(),
-                route_updates: Vec::new(),
-                progress_removals: Vec::new(),
             },
             before,
         )
@@ -1375,8 +1163,6 @@ fn playbook_apply_replaces_existing_answers_and_refuses_unknown_ones() {
                 delete_routine_ids: Vec::new(),
                 progress_updates: vec![unknown],
                 progress_inserts: Vec::new(),
-                route_updates: Vec::new(),
-                progress_removals: Vec::new(),
             },
             before,
         ),
@@ -1446,8 +1232,6 @@ fn a_save_inserts_only_new_passes_for_steps_it_asks() {
         delete_routine_ids: Vec::new(),
         progress_updates: Vec::new(),
         progress_inserts: inserts,
-        route_updates: Vec::new(),
-        progress_removals: Vec::new(),
     };
 
     // Only a pass may be inserted.
@@ -1523,7 +1307,6 @@ fn a_send_back_replaces_one_tasks_answers_and_routine_in_one_commit() {
             vec![answer("task-2", PlaybookStepVerdict::Waiting)],
             routine.clone(),
             None,
-            None,
             revision,
         ),
         Err(StoreError::ConstraintViolation)
@@ -1535,7 +1318,6 @@ fn a_send_back_replaces_one_tasks_answers_and_routine_in_one_commit() {
             "task-1",
             vec![sent_back.clone()],
             routine.clone(),
-            None,
             None,
             revision.saturating_sub(1),
         ),
@@ -1551,7 +1333,6 @@ fn a_send_back_replaces_one_tasks_answers_and_routine_in_one_commit() {
             "task-1",
             vec![sent_back.clone()],
             routine,
-            None,
             None,
             revision,
         )
@@ -1655,367 +1436,4 @@ fn a_steward_request_is_the_latest_one_on_the_current_answer_never_a_log() {
         30
     );
     let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn an_exit_moves_the_answers_and_the_route_in_one_durable_revision() {
-    let (path, mut store, authority) = project_with_pipeline("exit");
-    let mut milestones = store
-        .playbook_for_project("project-a")
-        .unwrap()
-        .milestones
-        .clone();
-    milestones[0].on_no = termloop_domain::PlaybookNoExit::Stop;
-    let route_move = termloop_domain::PlaybookTaskRoute::in_order("task-1", &milestones, 0)
-        .leave(
-            &milestones,
-            0,
-            termloop_domain::PlaybookStepAnswer::No,
-            "Broken.",
-            3,
-            20,
-        )
-        .unwrap();
-    let blocked = answer("task-1", PlaybookStepVerdict::Blocked);
-    let revision = store.revision();
-    assert!(matches!(
-        store.settle_playbook_answer(
-            &authority,
-            "project-a",
-            "task-1",
-            vec![blocked.clone()],
-            Some(route_move.clone()),
-            Vec::new(),
-            revision - 1,
-        ),
-        Err(StoreError::RevisionConflict)
-    ));
-    // Another Task's move is refused as a whole.
-    assert!(
-        store
-            .settle_playbook_answer(
-                &authority,
-                "project-a",
-                "task-2",
-                vec![answer("task-2", PlaybookStepVerdict::Blocked)],
-                Some(route_move.clone()),
-                Vec::new(),
-                revision,
-            )
-            .is_err()
-    );
-    assert_eq!(store.revision(), revision);
-    assert!(store.playbook_task_routes().is_empty());
-    store
-        .settle_playbook_answer(
-            &authority,
-            "project-a",
-            "task-1",
-            vec![blocked.clone()],
-            Some(route_move.clone()),
-            Vec::new(),
-            revision,
-        )
-        .unwrap();
-    assert_eq!(store.revision(), revision + 1);
-
-    drop(store);
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.playbook_task_route("task-1"), Some(&route_move.route));
-    assert!(store.playbook_step_progress().contains(&blocked));
-    // The route goes with its Project.
-    store
-        .delete_project_and_related_records(&authority, "project-a")
-        .unwrap();
-    assert!(store.playbook_task_routes().is_empty());
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn a_task_keeps_one_path_in_each_independent_line() {
-    let (path, mut store, authority) = project_with_pipeline("lines");
-    let mut playbook = store.playbook_for_project("project-a").unwrap().clone();
-    playbook.independent_lines = Some(termloop_domain::PlaybookIndependentLines::from(5));
-    playbook.milestones[0].on_no = termloop_domain::PlaybookNoExit::Stop;
-    let milestones = playbook.milestones.clone();
-    let revision = store.revision();
-    store
-        .set_playbook_configuration(&authority, playbook, revision)
-        .unwrap();
-    let blocked = answer("task-1", PlaybookStepVerdict::Blocked);
-    let mut settle = |line_start: Option<&str>| {
-        let mut route = termloop_domain::PlaybookTaskRoute::in_order("task-1", &milestones, 0);
-        route.line_start = line_start.map(str::to_owned);
-        let moved = route
-            .leave(
-                &milestones,
-                0,
-                termloop_domain::PlaybookStepAnswer::No,
-                "Broken.",
-                3,
-                20,
-            )
-            .unwrap();
-        let revision = store.revision();
-        store
-            .settle_playbook_answer(
-                &authority,
-                "project-a",
-                "task-1",
-                vec![blocked.clone()],
-                Some(moved.clone()),
-                Vec::new(),
-                revision,
-            )
-            .unwrap();
-        moved.route
-    };
-    let of_the_pull_request = settle(None);
-    let of_the_branch = settle(Some("master"));
-    settle(Some("master"));
-
-    drop(store);
-    let store = Store::open(&path).unwrap();
-    assert_eq!(store.playbook_task_routes().len(), 2);
-    assert_eq!(
-        store.playbook_task_route("task-1"),
-        Some(&of_the_pull_request)
-    );
-    assert_eq!(
-        store.playbook_line_route("task-1", Some("master")),
-        Some(&of_the_branch)
-    );
-    assert!(
-        store
-            .playbook_for_project("project-a")
-            .unwrap()
-            .independent_lines
-            .is_some()
-    );
-    let _ = std::fs::remove_file(path);
-}
-
-#[test]
-fn a_projects_checks_reload_and_leave_with_the_project() {
-    let (path, mut store) = temp_store("checks");
-    let authority = issue_core_write_authority_for_composition();
-    let check = PlaybookCheck {
-        id: "check-1".into(),
-        name: "Docs updated".into(),
-        content: PlaybookCheckContent::Agent {
-            question: "The docs describe the change.".into(),
-        },
-    };
-    assert!(matches!(
-        store.save_playbook_check(&authority, "p", check.clone(), 0),
-        Err(StoreError::NotFound)
-    ));
-    store.insert_project(&authority, project("p")).unwrap();
-    assert_eq!(
-        store
-            .save_playbook_check(&authority, "p", check.clone(), 0)
-            .unwrap(),
-        1
-    );
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.playbook_checks("p").unwrap().checks, [check]);
-    // An emptied library keeps counting, so an old client still conflicts.
-    assert_eq!(
-        store
-            .delete_playbook_check(&authority, "p", "check-1", 1)
-            .unwrap(),
-        2
-    );
-    assert_eq!(store.playbook_checks("p").unwrap().revision, 2);
-    store
-        .delete_project_and_related_records(&authority, "p")
-        .unwrap();
-    assert!(store.playbook_checks("p").is_none());
-    std::fs::remove_file(path).unwrap();
-}
-
-#[test]
-fn an_action_is_recorded_once_with_its_answer_and_survives_a_restart() {
-    use termloop_domain::{
-        PlaybookActionReason, PlaybookActionRun, PlaybookActionState, PlaybookStepActionKind,
-        PlaybookStepAnswer,
-    };
-    let (path, mut store, authority) = project_with_pipeline("action");
-    assert!(
-        !std::fs::read_to_string(&path)
-            .unwrap()
-            .contains("ction_runs")
-    );
-    let run = |id: &str, task: &str| PlaybookActionRun {
-        id: id.into(),
-        project_id: "project-a".into(),
-        task_id: task.into(),
-        milestone_id: "dev-merge".into(),
-        milestone_title: "Merged".into(),
-        entry: 0,
-        head_commit: "a".repeat(40),
-        answer: PlaybookStepAnswer::No,
-        kind: PlaybookStepActionKind::Comment,
-        created_at_epoch_ms: 10,
-        state: PlaybookActionState::Waiting,
-        reason: None,
-        attempts: 0,
-        last_attempt_at_epoch_ms: None,
-        unconfirmed: false,
-        comment_id: None,
-        finished_at_epoch_ms: None,
-        name: None,
-        message: None,
-        waits: false,
-        work: None,
-        pull_request: None,
-        sent_to: None,
-        opened: Vec::new(),
-        answered_by_agent: false,
-        trial: false,
-        note: None,
-    };
-    for id in ["run-1", "run-2"] {
-        let revision = store.revision();
-        store
-            .settle_playbook_answer(
-                &authority,
-                "project-a",
-                "task-1",
-                vec![answer("task-1", PlaybookStepVerdict::Blocked)],
-                None,
-                vec![run(id, "task-1")],
-                revision,
-            )
-            .unwrap();
-    }
-    drop(store);
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.playbook_action_runs(), [run("run-1", "task-1")]);
-    let failed = PlaybookActionRun {
-        state: PlaybookActionState::Failed,
-        reason: Some(PlaybookActionReason::Rejected),
-        attempts: 1,
-        last_attempt_at_epoch_ms: Some(11),
-        finished_at_epoch_ms: Some(12),
-        ..run("run-1", "task-1")
-    };
-    store
-        .update_playbook_action_run(&authority, failed.clone())
-        .unwrap();
-    // What has ended does not start again.
-    assert!(
-        store
-            .update_playbook_action_run(&authority, run("run-1", "task-1"))
-            .is_err()
-    );
-    // Room is made from what ended for other Tasks, never from this one.
-    let max = termloop_domain::PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX;
-    let mut state = store.state.clone();
-    for index in 1..=max {
-        let mut next = run(&format!("more-{index}"), "task-2");
-        next.entry = index as u32;
-        super::super::records::playbook_action::add_runs(&mut state, vec![next]);
-    }
-    assert_eq!(state.playbook_action_runs.len(), max);
-    assert!(
-        state
-            .playbook_action_runs
-            .iter()
-            .all(|run| run.task_id == "task-2")
-    );
-    store
-        .delete_project_and_related_records(&authority, "project-a")
-        .unwrap();
-    assert!(store.playbook_action_runs().is_empty());
-    let _ = std::fs::remove_file(&path);
-}
-
-#[test]
-fn an_agent_action_from_before_the_repository_reads_and_writes_as_it_was() {
-    use termloop_domain::{PlaybookActionRun, PlaybookStepAction};
-    let old = serde_json::json!({
-        "kind": "agent", "name": "Tell", "instructions": "Do it.", "tools": ["mcp__a__b"],
-    });
-    let action: PlaybookStepAction = serde_json::from_value(old.clone()).unwrap();
-    assert!(matches!(&action, PlaybookStepAction::Agent(action) if !action.repository));
-    assert_eq!(serde_json::to_value(&action).unwrap(), old);
-    let old = serde_json::json!({
-        "id": "run-1", "projectId": "project-a", "taskId": "task-1", "milestoneId": "tell",
-        "milestoneTitle": "Tell", "entry": 0, "headCommit": "a".repeat(40), "answer": "yes",
-        "kind": "agent", "createdAtEpochMs": 1, "state": "running", "attempts": 1,
-        "lastAttemptAtEpochMs": 2, "unconfirmed": true, "name": "Tell",
-    });
-    let run: PlaybookActionRun = serde_json::from_value(old.clone()).unwrap();
-    assert!(run.is_valid() && run.opened.is_empty());
-    assert_eq!(serde_json::to_value(&run).unwrap(), old);
-}
-
-#[test]
-fn a_watch_and_the_return_it_causes_are_one_commit_and_go_with_the_task() {
-    use termloop_domain::{
-        PlaybookPullRequestWatch, PlaybookTaskRoute, PlaybookWatchReason, PlaybookWatchReasonKind,
-        PlaybookWatchReturn, PlaybookWatchedConflict,
-    };
-    let (path, mut store, authority) = project_with_pipeline("watch");
-    let field = "playbook_pull_request_watches";
-    assert!(!std::fs::read_to_string(&path).unwrap().contains(field));
-    let mut milestones = store
-        .playbook_for_project("project-a")
-        .unwrap()
-        .milestones
-        .clone();
-    let mut later = milestones[0].clone();
-    later.id = "later".into();
-    milestones.push(later);
-    let watch = PlaybookPullRequestWatch {
-        task_id: "task-1".into(),
-        conflict: PlaybookWatchedConflict::Conflicting {
-            since_epoch_ms: Some(20),
-        },
-        ..PlaybookPullRequestWatch::default()
-    };
-    let route_move = PlaybookTaskRoute::in_order("task-1", &milestones, 1).return_to_watched(
-        &milestones,
-        1,
-        &PlaybookWatchReturn {
-            target: 0,
-            reasons: vec![PlaybookWatchReason::new(
-                PlaybookWatchReasonKind::MergeConflict,
-                None,
-            )],
-        },
-        3,
-        30,
-    );
-    let stale = store.revision() - 1;
-    assert!(matches!(
-        store.record_playbook_pull_request_watch(&authority, watch.clone(), None, stale),
-        Err(StoreError::RevisionConflict)
-    ));
-    let mut unknown = watch.clone();
-    unknown.task_id = "nobody".into();
-    let revision = store.revision();
-    assert!(
-        store
-            .record_playbook_pull_request_watch(&authority, unknown, None, revision)
-            .is_err()
-    );
-    store
-        .record_playbook_pull_request_watch(
-            &authority,
-            watch.clone(),
-            Some(route_move.clone()),
-            revision,
-        )
-        .unwrap();
-    assert_eq!(store.revision(), revision + 1);
-    drop(store);
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(store.playbook_pull_request_watch("task-1"), Some(&watch));
-    assert_eq!(store.playbook_task_route("task-1"), Some(&route_move.route));
-    store.delete_task(&authority, "task-1").unwrap();
-    assert!(store.playbook_pull_request_watch("task-1").is_none());
-    assert!(!std::fs::read_to_string(&path).unwrap().contains(field));
-    let _ = std::fs::remove_file(path);
 }

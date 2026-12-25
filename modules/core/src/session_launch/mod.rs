@@ -3,15 +3,7 @@
 mod agent_creator;
 mod conversation;
 pub use conversation::{ObservedSessionConversation, SessionConversationPlan};
-pub(crate) mod agent_work;
-mod environment_setup;
-mod outside_action;
 mod playbook_evaluation;
-pub(crate) mod playbook_fixer;
-mod product_owner;
-mod step_helper;
-mod unattended_playbook_evaluator;
-pub(crate) mod workflow_assistant;
 pub use playbook_evaluation::PlaybookEvaluationLaunch;
 mod agent_library;
 mod workflow_creator;
@@ -45,7 +37,6 @@ pub use history_repair::{
     ObservedProviderHistoryRepair, ProviderHistoryRepairOutcome, ProviderHistoryRepairPlan,
 };
 pub use lifecycle::ReconciledSessionExits;
-pub(crate) use product_owner::{PRODUCT_OWNER_PROVIDER, ProductOwnerLaunch};
 pub use relocation::{
     ObservedSessionRelocationPreview, SessionRelocationPreviewOutcome, SessionRelocationPreviewPlan,
 };
@@ -104,10 +95,6 @@ pub struct AgentLaunchPlan {
     task_guard: Option<TaskLaunchGuard>,
     task_guard_requires_observation: bool,
     resume_ref: Option<termloop_domain::ResumeRef>,
-    /// `resume_ref` names a conversation the workflow assistant goes on with.
-    continues_conversation: bool,
-    /// The earlier conversation an agent action begins with a copy of.
-    continued_step: Option<outside_action::ContinuedStep>,
     history_source_handle: Option<String>,
     history_source_ref: Option<termloop_domain::ResumeRef>,
     history_source: Option<termloop_agents::DiscoveredAgentConversation>,
@@ -170,15 +157,6 @@ pub struct AgentLaunchPlan {
     steward_task_assignment: Option<StewardTaskAssignmentLaunch>,
     task_kickoff: Option<TaskKickoffLaunch>,
     workflow_launch: Option<WorkflowLaunch>,
-    /// Set only for a fresh evaluator of a Task without its own Agent: what
-    /// that Agent would have known, delivered after the evaluator prompt.
-    playbook_evaluator_context: Option<termloop_invocation::PlaybookEvaluatorTaskContext>,
-    playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
-    agent_work_context: Option<termloop_invocation::AgentWorkContext>,
-    environment_setup_context: Option<termloop_invocation::EnvironmentSetupContext>,
-    step_helper_context: Option<termloop_invocation::StepHelperContext>,
-    pub(crate) outside_action_context: Option<termloop_invocation::OutsideActionContext>,
-    product_owner: Option<ProductOwnerLaunch>,
 }
 
 pub(crate) struct QuickActionPreviewTicket {
@@ -268,47 +246,6 @@ pub enum AgentMcpRole {
     PlaybookEvaluator {
         check_id: String,
     },
-    /// Changes what a step's judge blocked. It can neither read nor answer
-    /// the step.
-    PlaybookFixer {
-        run_id: String,
-    },
-    /// Does work a person asked for. It has a fixer's two tools, bound to
-    /// its own run.
-    AgentWork {
-        run_id: String,
-    },
-    /// Answers one message about a Project's workflow. It can read the
-    /// conversation and answer it, and change nothing.
-    WorkflowAssistant {
-        turn_id: String,
-    },
-    /// Answers people about what they asked for, or defines it. It can call
-    /// nothing else.
-    ProductOwner {
-        turn_id: String,
-    },
-    /// Does one thing outside TermLoop with the tools its action names. Here
-    /// it can only say what came of it, once.
-    OutsideAction {
-        run_id: String,
-    },
-    /// Answers one message about the server's container engine. It can read
-    /// what the server knows of it and answer, and change nothing.
-    ContainerAssistant {
-        turn_id: String,
-    },
-    /// Works out how a Project is built. It can run commands in its own
-    /// container and submit what it found, which the server repeats.
-    EnvironmentSetup {
-        run_id: String,
-    },
-    /// Finds out how a step is best done. It can run commands in its own
-    /// container of the tracked branch and submit what it found, which the
-    /// server repeats.
-    StepHelper {
-        run_id: String,
-    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -334,45 +271,12 @@ impl AgentMcpRole {
         matches!(self, Self::Improver { target } if target.target_kind == ImproverSessionTargetKind::AgentCreator && target.target_id.is_none())
     }
 
-    /// Whether the server started it to work alone. Everything such an agent
-    /// writes is read by others, and nobody looks at it before.
-    pub fn is_unattended(&self) -> bool {
-        match self {
-            Self::PlaybookEvaluator { .. }
-            | Self::PlaybookFixer { .. }
-            | Self::AgentWork { .. }
-            | Self::WorkflowAssistant { .. }
-            | Self::ProductOwner { .. }
-            | Self::OutsideAction { .. }
-            | Self::ContainerAssistant { .. }
-            | Self::EnvironmentSetup { .. }
-            | Self::StepHelper { .. } => true,
-            Self::Interactive
-            | Self::Improver { .. }
-            | Self::Steward { .. }
-            | Self::Helper { .. } => false,
-        }
-    }
-
     pub(super) fn invocation_profile(&self) -> termloop_invocation::AgentMcpProfile {
         match self {
             Self::Interactive => termloop_invocation::AgentMcpProfile::Interactive,
             Self::PlaybookEvaluator { .. } => {
                 termloop_invocation::AgentMcpProfile::PlaybookEvaluator
             }
-            Self::PlaybookFixer { .. } | Self::AgentWork { .. } => {
-                termloop_invocation::AgentMcpProfile::PlaybookFixer
-            }
-            Self::WorkflowAssistant { .. } => {
-                termloop_invocation::AgentMcpProfile::WorkflowAssistant
-            }
-            Self::ProductOwner { .. } => termloop_invocation::AgentMcpProfile::ProductOwner,
-            Self::OutsideAction { .. } => termloop_invocation::AgentMcpProfile::OutsideAction,
-            Self::ContainerAssistant { .. } => {
-                termloop_invocation::AgentMcpProfile::ContainerAssistant
-            }
-            Self::EnvironmentSetup { .. } => termloop_invocation::AgentMcpProfile::EnvironmentSetup,
-            Self::StepHelper { .. } => termloop_invocation::AgentMcpProfile::StepHelper,
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -385,15 +289,7 @@ impl AgentMcpRole {
             Self::Interactive
             | Self::Improver { .. }
             | Self::Helper { .. }
-            | Self::PlaybookEvaluator { .. }
-            | Self::PlaybookFixer { .. }
-            | Self::AgentWork { .. }
-            | Self::WorkflowAssistant { .. }
-            | Self::ProductOwner { .. }
-            | Self::OutsideAction { .. }
-            | Self::ContainerAssistant { .. }
-            | Self::EnvironmentSetup { .. }
-            | Self::StepHelper { .. } => AgentResumeLane::Ordinary,
+            | Self::PlaybookEvaluator { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -498,12 +394,7 @@ impl AgentLaunchPlan {
             cwd: &self.cwd,
             managed_worktree,
             account: self.account.as_ref(),
-            // A headless Codex evaluator runs `codex exec`, which never
-            // connects to an App Server bridge.
-            transport: self
-                .observation_transport
-                .as_ref()
-                .filter(|_| !(self.agent_id == "codex" && self.runs_headless())),
+            transport: self.observation_transport.as_ref(),
             mode: ProviderRuntimeMode::OptionalObservation,
             authorizer: &self.mcp_authorizer,
             mcp: self
@@ -542,23 +433,6 @@ impl AgentLaunchPlan {
 
     pub fn observation_warning(&self) -> Option<&str> {
         self.observation_warning.as_deref()
-    }
-
-    /// Whether it forks, the permission it gets, and what a fresh evaluator
-    /// is told.
-    #[cfg(test)]
-    pub(crate) fn evaluator(
-        &self,
-    ) -> (
-        bool,
-        &str,
-        &termloop_invocation::PlaybookEvaluatorTaskContext,
-    ) {
-        (
-            self.fork_source_ref.is_some(),
-            &self.interactive_options.as_ref().unwrap().permission,
-            self.playbook_evaluator_context.as_ref().unwrap(),
-        )
     }
 
     #[cfg(test)]
@@ -792,8 +666,6 @@ impl CoreRuntime {
             task_guard: None,
             task_guard_requires_observation: false,
             resume_ref,
-            continues_conversation: false,
-            continued_step: None,
             history_source_handle: None,
             history_source_ref: None,
             history_source: None,
@@ -831,13 +703,6 @@ impl CoreRuntime {
             steward_task_assignment: None,
             task_kickoff: None,
             workflow_launch: None,
-            playbook_evaluator_context: None,
-            playbook_fixer_context: None,
-            agent_work_context: None,
-            environment_setup_context: None,
-            step_helper_context: None,
-            outside_action_context: None,
-            product_owner: None,
         })
     }
 
@@ -1975,13 +1840,6 @@ impl CoreRuntime {
             return Err(CoreError::NotFound);
         }
         self.revalidate_playbook_evaluator_launch(plan)?;
-        self.revalidate_playbook_fixer_launch(plan)?;
-        self.revalidate_agent_work_launch(plan)?;
-        self.revalidate_workflow_assistant_launch(plan)?;
-        self.revalidate_product_owner_launch(plan)?;
-        self.revalidate_outside_action_launch(plan)?;
-        self.revalidate_environment_setup_launch(plan)?;
-        self.revalidate_step_helper_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
         self.validate_history_launch_plan(plan)?;
@@ -2104,74 +1962,34 @@ impl CoreRuntime {
                 }
             })
         });
-        let conversation = launch_conversation(
-            plan.fork_source_ref.as_ref(),
-            plan.history_source_ref.as_ref(),
-            plan.resume_ref.as_ref(),
-        );
+        let conversation = match plan.fork_source_ref.as_ref() {
+            Some(source_ref) => termloop_invocation::AgentConversationLaunch::Fork { source_ref },
+            None if plan.history_source_ref.is_some() => {
+                termloop_invocation::AgentConversationLaunch::Resume {
+                    resume_ref: plan
+                        .history_source_ref
+                        .as_ref()
+                        .expect("history source checked above"),
+                }
+            }
+            None => termloop_invocation::AgentConversationLaunch::Fresh {
+                resume_ref: plan.resume_ref.as_ref(),
+            },
+        };
         let managed_worktree = plan.has_observed_managed_worktree();
         let launch = if let Some(launch) = plan.prepared_launch.take() {
             Ok(launch)
         } else if let Some(quick_action) = &plan.quick_action {
             resolve_quick_action_launch(plan, quick_action, conversation, observation, mcp)
         } else if matches!(&plan.mcp_role, AgentMcpRole::PlaybookEvaluator { .. }) {
-            playbook_evaluation::playbook_evaluator_launch(
-                plan,
-                conversation,
+            termloop_invocation::playbook_evaluator_for_conversation(
+                &plan.agent_id,
+                &plan.cwd,
+                &plan.interactive_options.clone().unwrap_or_default(),
+                conversation.in_account(plan.account.as_ref()),
                 observation,
                 mcp.ok_or(CoreError::AgentUnsupported)?,
                 managed_worktree,
-            )
-        } else if matches!(&plan.mcp_role, AgentMcpRole::PlaybookFixer { .. }) {
-            playbook_fixer::playbook_fixer_launch(
-                plan,
-                conversation,
-                observation,
-                mcp.ok_or(CoreError::AgentUnsupported)?,
-            )
-        } else if matches!(&plan.mcp_role, AgentMcpRole::AgentWork { .. }) {
-            agent_work::agent_work_launch(
-                plan,
-                conversation,
-                observation,
-                mcp.ok_or(CoreError::AgentUnsupported)?,
-            )
-        } else if matches!(
-            &plan.mcp_role,
-            AgentMcpRole::WorkflowAssistant { .. } | AgentMcpRole::ContainerAssistant { .. }
-        ) {
-            workflow_assistant::workflow_assistant_launch(
-                plan,
-                conversation,
-                observation,
-                mcp.ok_or(CoreError::AgentUnsupported)?,
-            )
-        } else if matches!(&plan.mcp_role, AgentMcpRole::EnvironmentSetup { .. }) {
-            environment_setup::environment_setup_launch(
-                plan,
-                conversation,
-                observation,
-                mcp.ok_or(CoreError::AgentUnsupported)?,
-            )
-        } else if matches!(&plan.mcp_role, AgentMcpRole::StepHelper { .. }) {
-            step_helper::step_helper_launch(
-                plan,
-                conversation,
-                observation,
-                mcp.ok_or(CoreError::AgentUnsupported)?,
-            )
-        } else if matches!(&plan.mcp_role, AgentMcpRole::ProductOwner { .. }) {
-            product_owner::product_owner_launch(
-                plan,
-                observation,
-                mcp.ok_or(CoreError::AgentUnsupported)?,
-            )
-        } else if matches!(&plan.mcp_role, AgentMcpRole::OutsideAction { .. }) {
-            outside_action::outside_action_launch(
-                plan,
-                conversation,
-                observation,
-                mcp.ok_or(CoreError::AgentUnsupported)?,
             )
         } else if let Some((request_id, message)) = plan.helper_prompt.as_ref() {
             let mcp = mcp.ok_or(CoreError::AgentUnsupported)?;
@@ -2290,10 +2108,6 @@ impl CoreRuntime {
             self.agent_observations.remove(&session.id);
             self.mcp_authorizer.remove(&session.id);
             return Err(terminal_error(error));
-        }
-        // From here on it may do what it was told, whatever fails below.
-        if let AgentMcpRole::OutsideAction { run_id } = &plan.mcp_role {
-            self.outside_actions.note_started(run_id, &plan.session_id);
         }
         let remember_launch_selection = matches!(
             plan.mcp_role,
@@ -2793,23 +2607,6 @@ fn interactive_agent_options(
     }
 }
 
-/// The conversation a launch starts: a fork of its source, a resume of the
-/// discovered history, or a fresh conversation, which for Claude already
-/// carries the Session id Core assigned it.
-fn launch_conversation<'a>(
-    fork_source_ref: Option<&'a ResumeRef>,
-    history_source_ref: Option<&'a ResumeRef>,
-    resume_ref: Option<&'a ResumeRef>,
-) -> termloop_invocation::AgentConversationLaunch<'a> {
-    match (fork_source_ref, history_source_ref) {
-        (Some(source_ref), _) => termloop_invocation::AgentConversationLaunch::Fork { source_ref },
-        (None, Some(resume_ref)) => {
-            termloop_invocation::AgentConversationLaunch::Resume { resume_ref }
-        }
-        (None, None) => termloop_invocation::AgentConversationLaunch::Fresh { resume_ref },
-    }
-}
-
 /// The observation and MCP bindings a preview-time composition passes to
 /// `invocation`. Quick Action and Improve-with-agent resolve the same pair from
 /// the same plan, so it stays one derivation rather than two that can drift.
@@ -3168,9 +2965,5 @@ fn launch_directory(params: &Value) -> Result<String, CoreError> {
         .map_err(|_| CoreError::InvalidParams("cwd".into()))
 }
 
-#[cfg(test)]
-mod team_agent_launch_tests;
-#[cfg(test)]
-pub(crate) use team_agent_launch_tests::{PlannedEvaluator, planned_evaluator};
 #[cfg(test)]
 mod tests;

@@ -4,15 +4,13 @@ use serde_json::{Value, json};
 use termloop_contract::current as protocol;
 use termloop_core::{
     CoreError, CoreRuntime, ProjectTaskAutomationConfiguration, TaskSourceImportPolicy,
-    TaskSourceProvider,
 };
 use tokio::sync::mpsc;
 use tokio::time::{Duration, Instant};
 
 use super::AppState;
 use super::invalidation::{
-    CommitImpact, InvalidationRequest, commit_invalidation, commit_tracker_wake,
-    queue_invalidation, wake_tracker_runtime_after,
+    CommitImpact, InvalidationRequest, commit_invalidation, queue_invalidation,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,9 +99,6 @@ pub(super) struct CommittedTaskCreations {
     impact: CommitImpact,
     state_revision: Option<u64>,
     actions: Vec<TaskAutomationAction>,
-    /// The Project works for chosen developers only: which changes are off is
-    /// part of what clients read of its Playbook.
-    only_enabled_developers: bool,
 }
 
 impl CommittedTaskCreations {
@@ -149,7 +144,6 @@ impl<T> TaskCreationOutcome<T> {
             impact,
             state_revision: None,
             actions: Vec::new(),
-            only_enabled_developers: false,
         };
         let result = command(&mut committed);
         Self { committed, result }
@@ -163,7 +157,6 @@ impl<T> TaskCreationOutcome<T> {
     ) -> Result<T, CoreError> {
         self.finish_with_dispatch(
             &state.invalidation_requests,
-            commit_tracker_wake(state.product, &state.tracker_runtime_wake),
             observation_sequence,
             |actions| {
                 let state = state.clone();
@@ -176,22 +169,15 @@ impl<T> TaskCreationOutcome<T> {
     async fn finish_with_dispatch(
         self,
         sender: &mpsc::Sender<InvalidationRequest>,
-        tracker_wake: Option<&tokio::sync::Notify>,
         observation_sequence: u64,
         dispatch: impl FnOnce(Vec<TaskAutomationAction>),
     ) -> Result<T, CoreError> {
         if let Some(revision) = self.committed.state_revision {
-            let mut invalidation =
-                commit_invalidation(self.committed.impact, revision, observation_sequence);
-            if self.committed.only_enabled_developers {
-                invalidation
-                    .topics
-                    .push(protocol::ProjectionTopic::Playbook);
-            }
-            queue_invalidation(sender, invalidation).await;
-            // A new Task may stand at a Playbook step; the Routine loop is
-            // parked until told.
-            wake_tracker_runtime_after(tracker_wake, self.committed.impact);
+            queue_invalidation(
+                sender,
+                commit_invalidation(self.committed.impact, revision, observation_sequence),
+            )
+            .await;
         }
         if !self.committed.actions.is_empty() {
             dispatch(self.committed.actions);
@@ -246,23 +232,21 @@ pub(super) fn import_candidate(
         let source = core
             .task_source_view_by_id(&params.source_id)?
             .configuration;
-        let selection = TaskAutomationSelection {
-            worktree_intent: params.worktree_intent,
-            worktree_prefix: params.worktree_prefix,
-            base_ref: params.base_ref,
-            agent_id: params.agent_id,
-            model: params.model,
-            permission: params.permission,
-            reasoning: params.reasoning,
-            kickoff_message: params.kickoff_message,
-            workflow_id: params.workflow_id,
-        };
-        let selection = if source.provider == TaskSourceProvider::GithubPullRequests {
-            pull_request_selection(selection)?
-        } else {
-            selection
-        };
-        let automation = PreparedTaskAutomation::prepare(core, &source.project_id, selection)?;
+        let automation = PreparedTaskAutomation::prepare(
+            core,
+            &source.project_id,
+            TaskAutomationSelection {
+                worktree_intent: params.worktree_intent,
+                worktree_prefix: params.worktree_prefix,
+                base_ref: params.base_ref,
+                agent_id: params.agent_id,
+                model: params.model,
+                permission: params.permission,
+                reasoning: params.reasoning,
+                kickoff_message: params.kickoff_message,
+                workflow_id: params.workflow_id,
+            },
+        )?;
         let before_revision = core.state_revision();
         let imported = core.import_task_source_candidate(
             &params.source_id,
@@ -273,7 +257,6 @@ pub(super) fn import_candidate(
             termloop_platform::generate_uuid_v4(),
             super::current_epoch_ms(),
         )?;
-        committed.only_enabled_developers = core.only_enabled_developers(&source.project_id);
         committed.record_import(&imported, before_revision, automation);
         Ok(json!({"task": imported.task, "stateRevision": imported.state_revision}))
     })
@@ -291,33 +274,22 @@ pub(super) fn auto_import_after_refresh(
         if source.import_policy != TaskSourceImportPolicy::AutoAdd || !source.enabled {
             return Ok(());
         }
-        // A pull request is already someone's work in flight, so open Tasks
-        // never throttle a pull-request source: its limit caps the imports of
-        // one refresh instead.
-        let pull_requests = source.provider == TaskSourceProvider::GithubPullRequests;
-        let active_task_count = if pull_requests {
-            0
-        } else {
-            core.active_task_source_task_count(source_id)?
-        };
+        let active_task_count = core.active_task_source_task_count(source_id)?;
         let available_slots =
             available_auto_import_slots(source.auto_import_active_task_limit, active_task_count);
         if available_slots == 0 {
             return Ok(());
         }
-        let selection = if pull_requests {
-            pull_request_selection(TaskAutomationSelection::inherit())?
-        } else {
-            TaskAutomationSelection::inherit()
-        };
-        let automation = PreparedTaskAutomation::prepare(core, &source.project_id, selection)?;
+        let automation = PreparedTaskAutomation::prepare(
+            core,
+            &source.project_id,
+            TaskAutomationSelection::inherit(),
+        )?;
         let candidates = core.task_source_candidates(source_id)?;
         for candidate in candidates
             .into_iter()
             .filter(|candidate| {
-                candidate.state == "new"
-                    && !candidate.undecided_change
-                    && candidate.observation_sequence == observation_sequence
+                candidate.state == "new" && candidate.observation_sequence == observation_sequence
             })
             .take(available_slots)
         {
@@ -331,38 +303,10 @@ pub(super) fn auto_import_after_refresh(
                 termloop_platform::generate_uuid_v4(),
                 super::current_epoch_ms(),
             )?;
-            committed.only_enabled_developers = core.only_enabled_developers(&source.project_id);
             committed.record_import(&imported, before_revision, automation.clone());
         }
         Ok(())
     })
-}
-
-/// A pull-request Task is bound to the pull request's own head branch, so it
-/// never gets a provisioned worktree (which would start a new branch) or any
-/// other post-create automation choice.
-fn pull_request_selection(
-    selection: TaskAutomationSelection,
-) -> Result<TaskAutomationSelection, CoreError> {
-    let plain = selection.worktree_prefix.is_none()
-        && selection.base_ref.is_none()
-        && selection.agent_id.is_none()
-        && selection.model.is_none()
-        && selection.permission.is_none()
-        && selection.reasoning.is_none()
-        && selection.kickoff_message.is_none()
-        && selection.workflow_id.is_none();
-    match selection.worktree_intent {
-        protocol::TaskCreateWorktreeIntent::Inherit | protocol::TaskCreateWorktreeIntent::None
-            if plain =>
-        {
-            Ok(TaskAutomationSelection {
-                worktree_intent: protocol::TaskCreateWorktreeIntent::None,
-                ..TaskAutomationSelection::inherit()
-            })
-        }
-        _ => Err(CoreError::InvalidParams("worktreeIntent".into())),
-    }
 }
 
 fn available_auto_import_slots(limit: u64, active_task_count: u64) -> usize {
@@ -968,278 +912,6 @@ mod tests {
             effective_settings(&defaults, mixed),
             Err(CoreError::InvalidParams(_))
         ));
-    }
-
-    #[test]
-    fn pull_request_imports_never_provision_a_worktree_or_take_other_choices() {
-        let defaults = ProjectTaskAutomationConfiguration {
-            project_id: "project-1".into(),
-            create_worktree: true,
-            worktree_prefix: "feature".into(),
-            base_ref: None,
-            agent_id: None,
-            workflow_id: None,
-            model: None,
-            permission: None,
-            reasoning: None,
-            kickoff_message: None,
-        };
-        let inherited = pull_request_selection(TaskAutomationSelection::inherit()).unwrap();
-        assert!(matches!(
-            inherited.worktree_intent,
-            protocol::TaskCreateWorktreeIntent::None
-        ));
-        assert!(!effective_settings(&defaults, inherited).unwrap().0);
-        let provision = TaskAutomationSelection {
-            worktree_intent: protocol::TaskCreateWorktreeIntent::Provision,
-            ..TaskAutomationSelection::inherit()
-        };
-        assert!(matches!(
-            pull_request_selection(provision),
-            Err(CoreError::InvalidParams(field)) if field == "worktreeIntent"
-        ));
-        let with_agent = TaskAutomationSelection {
-            agent_id: Some("codex".into()),
-            ..TaskAutomationSelection::inherit()
-        };
-        assert!(pull_request_selection(with_agent).is_err());
-    }
-
-    fn pull_request_candidate(number: u64) -> termloop_core::TaskSourceCandidateSnapshot {
-        termloop_core::TaskSourceCandidateSnapshot {
-            external_id: number.to_string(),
-            external_ref: format!("acme/widgets#{number}"),
-            url: format!("https://github.com/acme/widgets/pull/{number}"),
-            title: format!("PR {number}"),
-            description: None,
-            status_name: "Open".into(),
-            assignee_display: None,
-            updated_at: "1000".into(),
-            issue_type_name: None,
-            epic_key: None,
-            epic_summary: None,
-            pull_request: Some(termloop_core::TaskSourcePullRequestFacts {
-                head_oid: None,
-                number,
-                repository_owner: "acme".into(),
-                repository_name: "widgets".into(),
-                base_branch: "main".into(),
-                head: termloop_domain_binding(number),
-                draft: false,
-                opened_by: None,
-            }),
-        }
-    }
-
-    fn termloop_domain_binding(number: u64) -> termloop_core::TaskBranchBinding {
-        termloop_core::TaskBranchBinding {
-            repository_root: "/repository".into(),
-            name: format!("feature/{number}"),
-        }
-    }
-
-    #[test]
-    fn open_tasks_never_throttle_pull_request_auto_import() {
-        let root = std::env::temp_dir().join(format!(
-            "termloop-server-pr-auto-import-{}-{}",
-            std::process::id(),
-            termloop_platform::current_epoch_ms()
-        ));
-        std::fs::create_dir_all(root.join("project")).unwrap();
-        let mut core = CoreRuntime::open(
-            root.join("state.json"),
-            termloop_terminal::TerminalService::default(),
-            1,
-        )
-        .unwrap();
-        let project = core
-            .handle(
-                "project.create",
-                json!({"name":"Project","folderPath":root.join("project")}),
-            )
-            .unwrap();
-        let project_id = project["id"].as_str().unwrap().to_owned();
-        let revision = core.state_revision();
-        core.create_pull_request_task_source(
-            "pr-source".into(),
-            &project_id,
-            "PRs".into(),
-            vec!["main".into()],
-            "autoAdd",
-            2,
-            300,
-            revision,
-            10,
-            false,
-            false,
-        )
-        .unwrap();
-        let refresh = |core: &mut CoreRuntime, numbers: &[u64], now: u64| {
-            let generation = core
-                .task_source_view_by_id("pr-source")
-                .unwrap()
-                .configuration
-                .generation;
-            let plan = core
-                .prepare_task_source_refresh("pr-source", generation, now)
-                .unwrap();
-            let applied = core
-                .apply_task_source_refresh(
-                    plan,
-                    termloop_core::TaskSourceRefreshOutcome::Observed(Box::new(
-                        termloop_core::TaskSourceObservation {
-                            candidates: numbers
-                                .iter()
-                                .copied()
-                                .map(pull_request_candidate)
-                                .collect(),
-                            truncated: false,
-                            landings: None,
-                            watched: None,
-                            changes: None,
-                            releases: None,
-                            opened: Vec::new(),
-                            opened_failure: None,
-                        },
-                    )),
-                    now,
-                )
-                .unwrap();
-            let outcome =
-                auto_import_after_refresh(core, "pr-source", applied.observation_sequence);
-            assert!(
-                outcome
-                    .committed
-                    .actions
-                    .iter()
-                    .all(|action| !action.create_worktree)
-            );
-            outcome.result.unwrap();
-            outcome.committed.actions.len()
-        };
-        // The limit caps one refresh's imports...
-        assert_eq!(refresh(&mut core, &[1, 2, 3], 20), 2);
-        assert_eq!(core.active_task_source_task_count("pr-source").unwrap(), 2);
-        // ...but the open Tasks it created never block the next refresh.
-        assert_eq!(refresh(&mut core, &[1, 2, 3], 200_000), 1);
-        assert_eq!(core.active_task_source_task_count("pr-source").unwrap(), 3);
-        drop(core);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// The live-trial regression: a Teams Project (Playbook, no Steward) whose
-    /// pull-request source imports a Task. Before the source exists nothing is
-    /// scheduled, so the Routine loop parks; the import must leave a step due
-    /// and wake the parked loop to evaluate it.
-    #[tokio::test]
-    async fn a_pull_request_import_schedules_its_step_and_wakes_the_parked_loop() {
-        let root = std::env::temp_dir().join(format!(
-            "termloop-server-pr-step-wake-{}",
-            termloop_platform::generate_uuid_v4()
-        ));
-        std::fs::create_dir_all(root.join("project")).unwrap();
-        let mut core = CoreRuntime::open(
-            root.join("state.json"),
-            termloop_terminal::TerminalService::default(),
-            1,
-        )
-        .unwrap();
-        let project_id = core
-            .handle(
-                "project.create",
-                json!({"name":"Project","folderPath":root.join("project")}),
-            )
-            .unwrap()["id"]
-            .as_str()
-            .unwrap()
-            .to_owned();
-        let revision = core.state_revision();
-        core.update_playbook(
-            json!({
-                "projectId": project_id,
-                "activePipelineName": "Delivery",
-                "milestones": [{
-                    "id": "reviewed",
-                    "title": "Reviewed",
-                    "gate": "automatic",
-                    "completeWhen": "The pull request has an approving review.",
-                    "whileWaiting": {"mode": "off", "instructions": ""},
-                    "retryDelaySeconds": 600,
-                    "approver": null
-                }],
-                "savedPipelines": [],
-                "expectedPlaybookRevision": 0,
-                "expectedRevision": revision,
-            }),
-            vec!["step-routine".into()],
-            10,
-        )
-        .unwrap();
-        // With no Steward and no source, the loop has nothing to wait for.
-        assert_eq!(core.next_tracker_schedule_epoch_ms(), None);
-
-        let revision = core.state_revision();
-        core.create_pull_request_task_source(
-            "pr-source".into(),
-            &project_id,
-            "PRs".into(),
-            vec!["main".into()],
-            "autoAdd",
-            5,
-            300,
-            revision,
-            20,
-            false,
-            false,
-        )
-        .unwrap();
-        let generation = core
-            .task_source_view_by_id("pr-source")
-            .unwrap()
-            .configuration
-            .generation;
-        let plan = core
-            .prepare_task_source_refresh("pr-source", generation, 30)
-            .unwrap();
-        let applied = core
-            .apply_task_source_refresh(
-                plan,
-                termloop_core::TaskSourceRefreshOutcome::Observed(Box::new(
-                    termloop_core::TaskSourceObservation {
-                        candidates: vec![pull_request_candidate(7)],
-                        truncated: false,
-                        landings: None,
-                        watched: None,
-                        changes: None,
-                        releases: None,
-                        opened: Vec::new(),
-                        opened_failure: None,
-                    },
-                )),
-                30,
-            )
-            .unwrap();
-        let outcome =
-            auto_import_after_refresh(&mut core, "pr-source", applied.observation_sequence);
-        assert_eq!(core.active_task_source_task_count("pr-source").unwrap(), 1);
-        // The imported Task stands at the step, so a step check is due.
-        assert!(core.next_tracker_schedule_epoch_ms().is_some());
-
-        let (sender, mut receiver) = mpsc::channel(1);
-        let wake = tokio::sync::Notify::new();
-        outcome
-            .finish_with_dispatch(&sender, Some(&wake), applied.observation_sequence, |_| {})
-            .await
-            .unwrap();
-        assert!(receiver.try_recv().is_ok());
-        assert!(
-            tokio::time::timeout(Duration::from_millis(10), wake.notified())
-                .await
-                .is_ok(),
-            "the parked Routine loop was not woken"
-        );
-        drop(core);
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

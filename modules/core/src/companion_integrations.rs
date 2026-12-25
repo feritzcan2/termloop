@@ -4,11 +4,8 @@ pub mod assistant_reset;
 pub mod assistant_session;
 pub(crate) mod finding_disposition;
 pub mod playbook;
-mod playbook_checks;
 pub mod playbook_deterministic;
-pub(crate) mod playbook_jobs;
 pub mod playbook_runtime;
-pub mod playbook_templates;
 pub mod playbook_watch;
 pub mod playbook_watch_admission;
 pub mod prompt_improvement;
@@ -664,23 +661,6 @@ impl CoreRuntime {
         serde_json::to_value(projections)
             .map(|value| (value, changed, follow_up_task_ids, nudged))
             .map_err(|_| CoreError::Store("projection serialization failed".into()))
-    }
-}
-
-impl CoreRuntime {
-    /// Address, state, and review decision of each pull request GitHub just
-    /// showed for this Task; `None` while that is not known.
-    pub(crate) fn pull_request_standing(&self, task_id: &str) -> Option<Vec<[&str; 3]>> {
-        let projection = &self.git_host_projections.entries.get(task_id)?.projection;
-        (projection.freshness == GitHostProjectionFreshness::Fresh).then(|| {
-            let mut standing = projection
-                .matches
-                .iter()
-                .map(|read| [&*read.url, &*read.state, &*read.review_signal])
-                .collect::<Vec<_>>();
-            standing.sort_unstable();
-            standing
-        })
     }
 }
 

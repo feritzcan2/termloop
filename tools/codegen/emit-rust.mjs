@@ -45,20 +45,7 @@ export function rustEmitter(model) {
       const valueType = rustType(property);
       return `${annotation}    pub ${fieldName}: ${optional && !valueType.startsWith("Option<") ? `Option<${valueType}>` : valueType},`;
     }).join("\n");
-    const properties = Object.entries(definition.properties ?? {});
-    const secret = properties.some(([, property]) => property["x-secret"]);
-    const struct = `#[derive(${secret ? "" : "Debug, "}Clone, Serialize, Deserialize, PartialEq)]\n#[serde(deny_unknown_fields)]\npub struct ${definitionTypeName} {\n${fields}\n}`;
-    return secret ? `${struct}\n\n${redactedDebug(definitionTypeName, properties)}` : struct;
-  }
-
-  // A field marked `x-secret` is never printed, whatever prints the struct.
-  function redactedDebug(typeName, properties) {
-    const fields = properties.map(([field, property]) => {
-      const fieldName = rustFieldName(field);
-      const value = property["x-secret"] ? '&"<redacted>"' : `&self.${fieldName}`;
-      return `            .field(${JSON.stringify(fieldName)}, ${value})`;
-    }).join("\n");
-    return `impl std::fmt::Debug for ${typeName} {\n    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {\n        formatter\n            .debug_struct(${JSON.stringify(typeName)})\n${fields}\n            .finish()\n    }\n}`;
+    return `#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]\n#[serde(deny_unknown_fields)]\npub struct ${definitionTypeName} {\n${fields}\n}`;
   }
 
   function isNullable(node) {

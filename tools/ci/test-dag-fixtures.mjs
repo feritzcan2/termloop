@@ -11,8 +11,7 @@ const cases = [
   ["DAG_FORBIDDEN_EDGE", (data) => data.packages.find((value) => value.name === "termloop-core").dependencies.push({ name: "termloop-contract", kind: null })],
   ["DAG_UNKNOWN_MODULE", (data) => data.packages.push({ name: "termloop-rogue", dependencies: [] })],
   ["DAG_CYCLE", (data) => { data.packages.find((value) => value.name === "termloop-domain").dependencies.push({ name: "termloop-core", kind: null }); data.packages.find((value) => value.name === "termloop-core").dependencies.push({ name: "termloop-domain", kind: null }); }],
-  ["DAG_FORBIDDEN_EDGE", (data) => data.packages.find((value) => value.name === "termloop-core").dependencies.push({ name: "termloop-contract", kind: "dev" })],
-  ["DAG_FORBIDDEN_EDGE", (data) => data.packages.find((value) => value.name === "termloop-providers").dependencies.push({ name: "termloop-teams-slack", kind: null })]
+  ["DAG_FORBIDDEN_EDGE", (data) => data.packages.find((value) => value.name === "termloop-core").dependencies.push({ name: "termloop-contract", kind: "dev" })]
 ];
 try {
   for (let index = 0; index < cases.length; index++) { const [expected, mutate] = cases[index]; const data = baseline(); mutate(data); const file = path.join(temporary, `${index}.json`); await writeFile(file, JSON.stringify(data)); const result = spawnSync(process.execPath, [checker, "--metadata", file, "--rust-only"], { encoding: "utf8" }); const output = `${result.stdout}\n${result.stderr}`; if (result.status === 0 || !output.includes(expected)) throw new Error(`DAG fixture ${index} did not fail with ${expected}: ${output}`); }

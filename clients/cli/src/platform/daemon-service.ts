@@ -1,5 +1,5 @@
 import { constants as fsConstants } from "node:fs";
-import { access, chmod, mkdir, readFile, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
+import { access, chmod, mkdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -10,19 +10,14 @@ const SERVICE_LABEL = "dev.termloop.next.server";
 const SYSTEMD_UNIT = "termloop-next.service";
 const WINDOWS_TASK = "TermLoop Next Server";
 const MAX_COMMAND_OUTPUT = 32 * 1024;
-/** The setting a daemon reads its product from when it starts. */
-const PRODUCT_VARIABLE = "TERMLOOP_PRODUCT";
 
 export type DaemonServiceAction = "install" | "start" | "stop" | "status" | "uninstall";
-
-export type DaemonProduct = "desktop" | "teams";
 
 export type DaemonServiceResult = {
   manager: "launchd" | "systemd-user" | "task-scheduler";
   installed: boolean;
   running: boolean;
   serverBinary?: string;
-  product?: DaemonProduct;
   configuration?: string;
   lingerEnabled?: boolean;
   warnings?: string[];
@@ -31,7 +26,6 @@ export type DaemonServiceResult = {
 export async function runDaemonService(
   action: DaemonServiceAction,
   serverBinaryInput: string | undefined,
-  productInput: DaemonProduct | undefined,
   env: NodeJS.ProcessEnv = process.env,
 ): Promise<DaemonServiceResult> {
   const platform = process.platform;
@@ -41,15 +35,12 @@ export async function runDaemonService(
   const paths = daemonServicePaths(platform, os.homedir(), env);
   if (action === "install") {
     const serverBinary = await resolveServerBinary(serverBinaryInput, env, platform);
-    const installed = await installedProduct(platform, paths);
-    const product = productInput ?? parseDaemonProduct(installed ?? "desktop");
-    const installWarnings = await installService(platform, paths, serverBinary, product, installed, env);
+    const installWarnings = await installService(platform, paths, serverBinary, env);
     const status = await serviceStatus(platform, paths);
     const warnings = [...new Set([...(status.warnings ?? []), ...installWarnings])];
     return {
       ...status,
       serverBinary,
-      product,
       ...(warnings.length > 0 ? { warnings } : {}),
     };
   } else if (action === "start") {
@@ -86,24 +77,11 @@ export function daemonServicePaths(
   return { logDirectory: platformPath.join(localAppData, "termloop-next", "logs") };
 }
 
-export function parseDaemonProduct(value: string): DaemonProduct {
-  if (value !== "desktop" && value !== "teams") throw new Error(`the product must be teams or desktop, not '${value}'`);
-  return value;
-}
-
-/** What a service definition sets as the product, even if no daemon would take it. */
-export function definedProduct(definition: string): string {
-  const plist = definition.match(new RegExp(`<key>${PRODUCT_VARIABLE}</key>\\s*<string>([^<]*)</string>`));
-  const unit = [...definition.matchAll(new RegExp(`^Environment=["']?${PRODUCT_VARIABLE}=([^"'\\s]*)`, "gm"))].at(-1);
-  return (plist ?? unit)?.[1] ?? "desktop";
-}
-
-export function launchAgentDefinition(serverBinary: string, logDirectory: string, pathValue: string, product: DaemonProduct): string {
+export function launchAgentDefinition(serverBinary: string, logDirectory: string, pathValue: string): string {
   const program = xmlEscape(singleLine(serverBinary));
   const stdout = xmlEscape(path.join(logDirectory, "server.log"));
   const stderr = xmlEscape(path.join(logDirectory, "server.error.log"));
   const servicePath = xmlEscape(singleLine(pathValue));
-  const productEntry = product === "teams" ? `<key>${PRODUCT_VARIABLE}</key><string>teams</string>` : "";
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -113,7 +91,7 @@ export function launchAgentDefinition(serverBinary: string, logDirectory: string
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
   <key>ProcessType</key><string>Interactive</string>
-  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${servicePath}</string>${productEntry}</dict>
+  <key>EnvironmentVariables</key><dict><key>PATH</key><string>${servicePath}</string></dict>
   <key>StandardOutPath</key><string>${stdout}</string>
   <key>StandardErrorPath</key><string>${stderr}</string>
   <key>ExitTimeOut</key><integer>60</integer>
@@ -122,7 +100,7 @@ export function launchAgentDefinition(serverBinary: string, logDirectory: string
 `;
 }
 
-export function systemdUserDefinition(serverBinary: string, pathValue: string, product: DaemonProduct): string {
+export function systemdUserDefinition(serverBinary: string, pathValue: string): string {
   return `[Unit]
 Description=TermLoop Next daemon
 After=default.target
@@ -130,7 +108,7 @@ After=default.target
 [Service]
 Type=simple
 ExecStart=${systemdQuote(singleLine(serverBinary))}
-Environment="PATH=${systemdEnvironment(singleLine(pathValue))}"${product === "teams" ? `\nEnvironment="${PRODUCT_VARIABLE}=teams"` : ""}
+Environment="PATH=${systemdEnvironment(singleLine(pathValue))}"
 Restart=on-failure
 RestartSec=2
 KillMode=mixed
@@ -156,31 +134,17 @@ export function windowsInstallScript(serverBinary: string): string {
   ].join("; ");
 }
 
-/** `undefined` when no service is installed; a Windows task carries no product. */
-async function installedProduct(
-  platform: "darwin" | "linux" | "win32",
-  paths: ReturnType<typeof daemonServicePaths>,
-): Promise<string | undefined> {
-  if (platform === "win32" || !paths.configuration || !await exists(paths.configuration)) return undefined;
-  return definedProduct(await readFile(paths.configuration, "utf8"));
-}
-
 async function installService(
   platform: "darwin" | "linux" | "win32",
   paths: ReturnType<typeof daemonServicePaths>,
   serverBinary: string,
-  product: DaemonProduct,
-  installed: string | undefined,
   env: NodeJS.ProcessEnv,
 ): Promise<string[]> {
-  if (platform === "win32" && product === "teams") {
-    throw new Error("a Windows scheduled task cannot carry the product; run TermLoop Teams on Linux or macOS");
-  }
   const warnings: string[] = [];
   await mkdir(paths.logDirectory, { recursive: true, mode: 0o700 });
   if (platform === "darwin") {
     const configuration = requireConfiguration(paths);
-    await writePrivateFile(configuration, launchAgentDefinition(serverBinary, paths.logDirectory, env.PATH ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", product));
+    await writePrivateFile(configuration, launchAgentDefinition(serverBinary, paths.logDirectory, env.PATH ?? "/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"));
     const domain = launchdDomain();
     await runIgnoringFailure("launchctl", ["bootout", `${domain}/${SERVICE_LABEL}`]);
     await runCommand("launchctl", ["bootstrap", domain, configuration]);
@@ -189,13 +153,9 @@ async function installService(
   }
   if (platform === "linux") {
     const configuration = requireConfiguration(paths);
-    await writePrivateFile(configuration, systemdUserDefinition(serverBinary, env.PATH ?? "/usr/local/bin:/usr/bin:/bin", product));
+    await writePrivateFile(configuration, systemdUserDefinition(serverBinary, env.PATH ?? "/usr/local/bin:/usr/bin:/bin"));
     await runCommand("systemctl", ["--user", "daemon-reload"]);
     await runCommand("systemctl", ["--user", "enable", "--now", SYSTEMD_UNIT]);
-    // A running daemon reads its product only when it starts.
-    if (installed !== undefined && installed !== product) {
-      await runCommand("systemctl", ["--user", "restart", SYSTEMD_UNIT]);
-    }
     const username = singleLine(os.userInfo().username);
     const linger = await commandResult("loginctl", ["enable-linger", username]);
     if (!linger.ok) {

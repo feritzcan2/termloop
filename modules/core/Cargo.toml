@@ -4,13 +4,6 @@ version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 
-[features]
-# A fake Slack on this machine, for the daemon's own tests.
-test-support = ["termloop-providers/test-support", "termloop-teams-registry/test-support", "termloop-teams-slack/test-support"]
-# Requested work ends in a folder instead of on GitHub, for trials on a
-# developer's machine. Never in a program anybody else gets.
-local-work-host = ["termloop-gitio/test-support"]
-
 [dependencies]
 termloop-agent-runtime = { path = "../agent-runtime" }
 base64.workspace = true
@@ -19,7 +12,6 @@ serde_json.workspace = true
 sha2.workspace = true
 thiserror.workspace = true
 uuid.workspace = true
-zeroize.workspace = true
 tokio.workspace = true
 termloop-domain = { path = "../domain" }
 termloop-store = { path = "../store" }
@@ -30,15 +22,8 @@ termloop-invocation = { path = "../invocation" }
 termloop-terminal = { path = "../terminal" }
 termloop-observability = { path = "../observability" }
 termloop-llm = { path = "../llm" }
-termloop-teams-containers = { path = "../teams-containers" }
-termloop-teams-registry = { path = "../teams-registry" }
-termloop-teams-slack = { path = "../teams-slack" }
 termloop-platform = { path = "../platform" }
 
 [dev-dependencies]
 termloop-gitio = { path = "../gitio", features = ["test-support"] }
 termloop-platform = { path = "../platform", features = ["test-support"] }
-termloop-providers = { path = "../providers", features = ["test-support"] }
-termloop-teams-containers = { path = "../teams-containers", features = ["test-support"] }
-termloop-teams-registry = { path = "../teams-registry", features = ["test-support"] }
-termloop-teams-slack = { path = "../teams-slack", features = ["test-support"] }

@@ -3,63 +3,27 @@ use std::collections::{HashMap, HashSet};
 use serde_json::Value;
 use termloop_domain::{
     IssueLink, IssueLinkProvider, IssueLinkSyncAuthority, TaskRecord, TaskSourceBranchNaming,
-    TaskSourceScope, TaskStatus,
+    TaskSourceProvider, TaskSourceScope, TaskStatus,
 };
 use termloop_providers::{JiraIssueSnapshot, JiraSearchRequest, JiraSearchResult, JiraSearchScope};
 use termloop_store::TaskSourceRemoteUpdate;
 
 pub use termloop_domain::{
-    TaskSourceBoardSelection, TaskSourceConfiguration, TaskSourceImportPolicy, TaskSourceProvider,
+    TaskSourceBoardSelection, TaskSourceConfiguration, TaskSourceImportPolicy,
     TaskSourceStatusSelection,
 };
 
-mod change_path_watch;
-mod change_pull_requests;
-pub(crate) mod developer_contacts;
-pub(crate) mod developers;
-mod direct_merge_landing;
 mod observer;
 mod projection;
 mod proposal;
-mod pull_request;
-pub(crate) mod pull_request_actions;
-mod pull_request_landing;
-pub(crate) mod pull_request_verdicts;
-mod pull_request_watch;
-pub(crate) use change_pull_requests::LaterPullRequest;
-pub use change_pull_requests::{
-    ChangeHistoryCount, ChangePair, ChangePullRequestObservation, ReleasePullRequest,
-    ReleasePullRequestObservation,
-};
 pub use observer::{
     JiraTaskSourceRefreshObserver, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
     TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceRefreshObserver, TaskSourceStatus,
     TaskSourceStatusList, UnavailableTaskSourceRefreshObserver,
 };
-pub use projection::{
-    task_source_candidate_json, task_source_failure_wire, task_source_pull_request_candidate_json,
-    task_source_pull_request_view_json, task_source_view_json,
-};
+pub use projection::{task_source_candidate_json, task_source_failure_wire, task_source_view_json};
 pub(crate) use proposal::JiraTaskProposal;
 pub use proposal::JiraTaskProposalCreatePlan;
-pub(crate) use pull_request::OwnPullRequest;
-pub use pull_request::{
-    TaskSourceObservation, TaskSourcePullRequestFacts, TaskSourcePullRequestRefresh,
-    TaskSourceRefreshRequest,
-};
-pub(crate) use pull_request_actions::outside_action_tickets;
-pub use pull_request_actions::{
-    PLAYBOOK_ACTIONS_PER_ROUND_MAX, PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan,
-};
-pub use pull_request_landing::{FollowedTaskChange, PullRequestLandingObservation};
-pub(crate) use pull_request_verdicts::link_pull_request;
-pub use pull_request_verdicts::{
-    PullRequestVerdictHost, VERDICT_PUBLICATION_ATTEMPTS_MAX,
-    VERDICT_PUBLICATION_WRITES_PER_PASS_MAX, VerdictPublicationFailure, VerdictPublicationOutcome,
-    VerdictPublicationPass, VerdictPublicationView, verdict_publication_failure_wire,
-};
-pub use pull_request_watch::PullRequestWatchObservation;
-pub use termloop_providers::PullRequestOpener;
 
 use crate::task_worktree::{BRIEF_LIMIT, TITLE_LIMIT};
 use crate::{CoreError, CoreRuntime, store_error};
@@ -115,7 +79,6 @@ pub struct TaskSourceCandidateSnapshot {
     pub issue_type_name: Option<String>,
     pub epic_key: Option<String>,
     pub epic_summary: Option<String>,
-    pub pull_request: Option<TaskSourcePullRequestFacts>,
 }
 
 impl From<JiraIssueSnapshot> for TaskSourceCandidateSnapshot {
@@ -132,7 +95,6 @@ impl From<JiraIssueSnapshot> for TaskSourceCandidateSnapshot {
             issue_type_name: issue.issue_type_name,
             epic_key: issue.epic.as_ref().map(|epic| epic.key.clone()),
             epic_summary: issue.epic.and_then(|epic| epic.summary),
-            pull_request: None,
         }
     }
 }
@@ -148,20 +110,11 @@ struct TaskSourceRuntimeEntry {
     truncated: bool,
     observation_sequence: u64,
     candidates: Vec<TaskSourceCandidateObservation>,
-    /// Pull requests that may be a later one of a change; they wait for a
-    /// refresh that can tell before they are imported on their own.
-    undecided_changes: HashSet<u64>,
-    releases: Vec<ReleasePullRequest>,
 }
 
 #[derive(Debug, Default)]
 pub(crate) struct TaskSourceRuntimeState {
     entries: HashMap<String, TaskSourceRuntimeEntry>,
-    /// Per-Task retry state of verdict publication, keyed by Task id.
-    verdict_publications: pull_request_verdicts::VerdictPublicationRuntimes,
-    change_reads: change_pull_requests::ChangeReadCache,
-    /// By Project; see `change_path_watch`.
-    change_path_mismatches: HashMap<String, change_path_watch::ChangePathMismatch>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -175,12 +128,6 @@ pub struct TaskSourceView {
     pub candidate_count: usize,
     pub truncated: bool,
     pub observation_sequence: u64,
-    /// The open release pull requests last seen.
-    pub releases: Vec<ReleasePullRequest>,
-    /// Pull requests that could be several Tasks' change and joined none.
-    pub unmatched_changes: Vec<termloop_domain::UnmatchedChangePullRequest>,
-    /// Present only for a pull-request source that publishes verdicts.
-    pub verdict_publication: Option<VerdictPublicationView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -191,21 +138,18 @@ pub struct TaskSourceCandidateView {
     pub task_id: Option<String>,
     pub observed_generation: u64,
     pub observation_sequence: u64,
-    /// It may still turn out to be another Task's change.
-    pub undecided_change: bool,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSourceRefreshPlan {
     pub source_id: String,
     pub generation: u64,
-    pub request: TaskSourceRefreshRequest,
+    pub request: JiraSearchRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TaskSourceRefreshOutcome {
     Success(JiraSearchResult),
-    Observed(Box<TaskSourceObservation>),
     Failure {
         reason: TaskSourceFailure,
         retry_after_seconds: Option<u64>,
@@ -218,8 +162,6 @@ pub struct TaskSourceRefreshApply {
     pub candidate_count: usize,
     pub truncated: bool,
     pub observation_sequence: u64,
-    /// Whether the list of the Project's developers or their changes grew.
-    pub developers_changed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -230,7 +172,6 @@ pub struct TaskSourceMutation {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskSourceDelete {
-    pub only_enabled_developers: bool,
     pub source_id: String,
     pub state_revision: u64,
 }
@@ -270,7 +211,7 @@ impl CoreRuntime {
             id: source_id,
             project_id: project_id.to_owned(),
             provider: TaskSourceProvider::Jira,
-            name: normalized_name(name, None)?,
+            name: normalized_name(name)?,
             enabled: true,
             generation: 1,
             site_base_url: termloop_providers::normalize_jira_site_base_url(&site_base_url)
@@ -286,9 +227,6 @@ impl CoreRuntime {
                 .map(source_branch_naming)
                 .transpose()?
                 .unwrap_or_default(),
-            tracked_branches: vec![],
-            publish_verdicts: false,
-            only_enabled_developers: false,
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
@@ -336,9 +274,6 @@ impl CoreRuntime {
         if !self.project_exists(&source.project_id) {
             return Err(CoreError::NotFound);
         }
-        if source.provider != TaskSourceProvider::Jira {
-            return Err(CoreError::InvalidParams("sourceId".into()));
-        }
         if source.generation != expected_generation {
             return Err(CoreError::RevisionConflict);
         }
@@ -347,7 +282,7 @@ impl CoreRuntime {
         let next_scope = source_scope(scope_kind, jql)?;
         let next_boards = source_boards(boards)?;
         let next_statuses = source_statuses(statuses)?;
-        let next_name = normalized_name(name, Some(&source.name))?;
+        let next_name = normalized_name(name)?;
         let next_import_policy = source_import_policy(import_policy)?;
         let next_branch_naming = branch_naming
             .map(source_branch_naming)
@@ -443,17 +378,11 @@ impl CoreRuntime {
         if source.generation != expected_generation {
             return Err(CoreError::RevisionConflict);
         }
-        let only_enabled_developers = source.only_enabled_developers;
         self.store
-            .delete_task_source_configuration(
-                &self.write_authority,
-                source_id,
-                termloop_platform::current_epoch_ms(),
-            )
+            .delete_task_source_configuration(&self.write_authority, source_id)
             .map_err(store_error)?;
         self.task_source_runtime.entries.remove(source_id);
         Ok(TaskSourceDelete {
-            only_enabled_developers,
             source_id: source_id.to_owned(),
             state_revision: self.store.revision(),
         })
@@ -489,7 +418,7 @@ impl CoreRuntime {
         self.store
             .task_source_configurations()
             .iter()
-            .filter(|source| source.enabled && self.follows_task_source(source.provider))
+            .filter(|source| source.enabled)
             .filter(|source| self.project_exists(&source.project_id))
             .filter(|source| {
                 let runtime = self.task_source_runtime.entries.get(&source.id);
@@ -625,15 +554,6 @@ impl CoreRuntime {
             candidate_count: runtime.map_or(0, |runtime| runtime.candidates.len()),
             truncated: runtime.is_some_and(|runtime| runtime.truncated),
             observation_sequence: runtime.map_or(0, |runtime| runtime.observation_sequence),
-            releases: runtime.map_or_else(Vec::new, |runtime| runtime.releases.clone()),
-            unmatched_changes: self
-                .store
-                .unmatched_change_pull_requests()
-                .iter()
-                .filter(|record| record.source_id == source.id)
-                .cloned()
-                .collect(),
-            verdict_publication: self.verdict_publication_view(&source),
             configuration: source,
         }
     }
@@ -654,9 +574,6 @@ impl CoreRuntime {
         if !self.project_exists(&source.project_id) {
             return Err(CoreError::NotFound);
         }
-        if !self.follows_task_source(source.provider) {
-            return Err(CoreError::NeedsTeams);
-        }
         if source.generation != expected_generation {
             return Err(CoreError::RevisionConflict);
         }
@@ -671,15 +588,10 @@ impl CoreRuntime {
         if refresh_is_active(entry, now_epoch_ms) {
             return Err(CoreError::InvalidParams("refreshInProgress".into()));
         }
-        let request = self.task_source_refresh_request(&source)?;
-        let entry = self
-            .task_source_runtime
-            .entries
-            .entry(source.id.clone())
-            .or_default();
         entry.refreshing = true;
         entry.refresh_started_at_epoch_ms = Some(now_epoch_ms);
         entry.last_attempt_at_epoch_ms = Some(now_epoch_ms);
+        let request = refresh_request(&source);
         Ok(TaskSourceRefreshPlan {
             source_id: source.id,
             generation: source.generation,
@@ -717,35 +629,13 @@ impl CoreRuntime {
         entry.refresh_started_at_epoch_ms = None;
         entry.last_attempt_at_epoch_ms = Some(now_epoch_ms);
         entry.observation_sequence = sequence;
-        let mut landings = None;
-        let mut watched = None;
-        let mut changes = None;
-        let mut release_failure = None;
-        let mut opened = Vec::new();
-        let mut opened_failure = None;
-        match outcome.into_observation() {
-            Ok(result) => {
-                landings = result.landings;
-                watched = result.watched;
-                changes = result.changes;
-                opened = result.opened;
-                opened_failure = result.opened_failure;
-                entry.undecided_changes = changes
-                    .as_ref()
-                    .map(|changes| changes.undecided.clone())
-                    .unwrap_or_default();
-                release_failure = result
-                    .releases
-                    .as_ref()
-                    .and_then(|releases| releases.failure);
-                entry.releases = result
-                    .releases
-                    .map(|releases| releases.releases)
-                    .unwrap_or_default();
-                let mut truncated = result.truncated || result.candidates.len() > 50;
+        match outcome {
+            TaskSourceRefreshOutcome::Success(result) => {
+                let mut truncated = result.truncated || result.issues.len() > 50;
                 let mut current_ids = HashSet::new();
-                let mut candidates = Vec::with_capacity(result.candidates.len().min(50));
-                for candidate in result.candidates.into_iter().take(50) {
+                let mut candidates = Vec::with_capacity(result.issues.len().min(50));
+                for issue in result.issues.into_iter().take(50) {
+                    let candidate = TaskSourceCandidateSnapshot::from(issue);
                     if !current_ids.insert(candidate.external_id.clone()) {
                         truncated = true;
                         continue;
@@ -775,7 +665,10 @@ impl CoreRuntime {
                 entry.truncated = truncated;
                 entry.last_successful_at_epoch_ms = Some(now_epoch_ms);
             }
-            Err((reason, retry_after_seconds)) => {
+            TaskSourceRefreshOutcome::Failure {
+                reason,
+                retry_after_seconds,
+            } => {
                 entry.failure = Some(reason);
                 entry.retry_after_epoch_ms = retry_after_seconds
                     .and_then(|seconds| seconds.checked_mul(1_000))
@@ -785,73 +678,11 @@ impl CoreRuntime {
         let candidate_count = entry.candidates.len();
         let truncated = entry.truncated;
         self.apply_remote_task_updates(&source, sequence, now_epoch_ms)?;
-        let open_external_ids = self
-            .task_source_runtime
-            .entries
-            .get(&source.id)
-            .map(|entry| {
-                entry
-                    .candidates
-                    .iter()
-                    .filter(|observation| {
-                        observation.matches_scope && observation.observation_sequence == sequence
-                    })
-                    .map(|observation| observation.candidate.external_id.clone())
-                    .collect::<HashSet<_>>()
-            })
-            .unwrap_or_default();
-        let mut developers_changed = false;
-        // A failed refresh observed nothing open, so it clears no marker.
-        let refreshed = self
-            .task_source_runtime
-            .entries
-            .get(&source.id)
-            .is_some_and(|entry| entry.failure.is_none());
-        if refreshed {
-            let read_failure = landings
-                .as_ref()
-                .and_then(|landings| landings.failure)
-                .or_else(|| watched.as_ref().and_then(|watched| watched.failure))
-                .or_else(|| changes.as_ref().and_then(|changes| changes.failure))
-                .or(release_failure)
-                .or(opened_failure);
-            if let Some(landings) = landings.as_ref().filter(|seen| seen.failure.is_none()) {
-                self.watch_change_path(&source, &landings.merges, now_epoch_ms)?;
-            }
-            let merged = landings
-                .as_mut()
-                .map(|landings| std::mem::take(&mut landings.opened_by))
-                .unwrap_or_default();
-            developers_changed = self.record_seen_developers(&source, sequence, merged)?;
-            // What the pass did learn is kept even when part of it failed.
-            self.apply_pull_request_landings(&source, landings, &open_external_ids, now_epoch_ms)?;
-            // After the landings and new head commits: a merged change is not
-            // watched, and an answer about an older commit no longer counts.
-            if let Some(watched) = watched {
-                self.apply_pull_request_watch(&source, watched, now_epoch_ms)?;
-            }
-            // After the landings: a change reaches its next branch only once it
-            // is on its first.
-            if let Some(changes) = changes {
-                self.apply_change_pull_requests(&source, changes, now_epoch_ms)?;
-            }
-            // Last, so that a change that goes on is asked where it is now.
-            self.note_workflow_pull_requests(opened, now_epoch_ms);
-            // Candidates were observed; what else was asked was not complete.
-            // The source asks for attention until a pass has no such
-            // failure, and it never delays the next candidate refresh.
-            if let Some(failure) = read_failure
-                && let Some(entry) = self.task_source_runtime.entries.get_mut(&source.id)
-            {
-                entry.failure = Some(failure);
-            }
-        }
         Ok(TaskSourceRefreshApply {
             source_id: plan.source_id,
             candidate_count,
             truncated,
             observation_sequence: sequence,
-            developers_changed,
         })
     }
 
@@ -877,14 +708,8 @@ impl CoreRuntime {
             .filter_map(|observation| {
                 let candidate = &observation.candidate;
                 let (link, task) = self.find_linked_issue(source, &candidate.external_id)?;
-                let head_oid = self.head_unless_just_replaced(
-                    &task.id,
-                    pull_request::candidate_head_oid(candidate),
-                    now_epoch_ms,
-                );
                 if link.source_id.is_none()
-                    || (link.external_updated_at.as_deref() == Some(candidate.updated_at.as_str())
-                        && link.head_oid == head_oid)
+                    || link.external_updated_at.as_deref() == Some(candidate.updated_at.as_str())
                 {
                     return None;
                 }
@@ -896,18 +721,18 @@ impl CoreRuntime {
                     } else {
                         title
                     },
-                    brief: pull_request::remote_brief(source, candidate, task),
+                    brief: imported_brief(candidate),
                     external_updated_at: candidate.updated_at.clone(),
-                    head_oid,
                 })
             })
             .collect::<Vec<_>>();
-        if !updates.is_empty() {
-            self.store
-                .apply_task_source_remote_updates(&self.write_authority, updates, now_epoch_ms)
-                .map_err(store_error)?;
+        if updates.is_empty() {
+            return Ok(());
         }
-        self.release_superseded_pull_request_verdicts(source, now_epoch_ms)
+        self.store
+            .apply_task_source_remote_updates(&self.write_authority, updates, now_epoch_ms)
+            .map_err(store_error)?;
+        Ok(())
     }
 
     pub fn task_source_candidates(
@@ -1060,11 +885,7 @@ impl CoreRuntime {
             developer_notes: Vec::new(),
             status: TaskStatus::Open,
             archived_at_epoch_ms: None,
-            branch: candidate
-                .candidate
-                .pull_request
-                .as_ref()
-                .map(|facts| facts.head.clone()),
+            branch: None,
             worktree: None,
             worktree_generation: 0,
             steward_brief_markdown: String::new(),
@@ -1073,26 +894,19 @@ impl CoreRuntime {
             created_at_epoch_ms: now_epoch_ms,
             updated_at_epoch_ms: now_epoch_ms,
         };
-        let head_oid = pull_request::candidate_head_oid(&candidate.candidate);
-        let opened = candidate.candidate.pull_request.clone();
         let link = IssueLink {
             task_id: task.id.clone(),
-            provider: pull_request::issue_link_provider(source.provider),
+            provider: IssueLinkProvider::Jira,
             external_ref: candidate.candidate.external_ref,
             source_id: Some(source.id),
             external_id: Some(candidate.candidate.external_id),
             external_updated_at: Some(candidate.candidate.updated_at),
             url: Some(candidate.candidate.url),
             sync_authority: IssueLinkSyncAuthority::None,
-            head_oid,
-            pull_request_closed_unmerged: false,
         };
         self.store
             .insert_task_from_source(&self.write_authority, task.clone(), link)
             .map_err(store_error)?;
-        if let Some(facts) = &opened {
-            self.record_imported_developer(&task.project_id, &task.id, facts)?;
-        }
         Ok(TaskSourceImport {
             task: self.task_projection(&task)?,
             state_revision: self.store.revision(),
@@ -1176,12 +990,8 @@ impl CoreRuntime {
         candidate: &TaskSourceCandidateObservation,
     ) -> TaskSourceCandidateView {
         let linked = self.find_linked_issue(source, &candidate.candidate.external_id);
-        // A later pull request of a change is on its Task's board already.
-        let joined = linked
+        let possible_duplicate = linked
             .is_none()
-            .then(|| self.task_of_change_pull_request(source, &candidate.candidate.external_id))
-            .flatten();
-        let possible_duplicate = (linked.is_none() && joined.is_none())
             .then(|| self.find_possible_legacy_task(source, &candidate.candidate))
             .flatten();
         let state = if let Some((link, _)) = linked {
@@ -1194,8 +1004,6 @@ impl CoreRuntime {
             } else {
                 "added"
             }
-        } else if joined.is_some() {
-            "added"
         } else if possible_duplicate.is_some() {
             "possibleDuplicate"
         } else if source
@@ -1215,20 +1023,9 @@ impl CoreRuntime {
             state,
             task_id: linked
                 .map(|(_, task)| task.id.clone())
-                .or_else(|| joined.map(|task| task.id.clone()))
                 .or_else(|| possible_duplicate.map(|task| task.id.clone())),
             observed_generation: candidate.observed_generation,
             observation_sequence: candidate.observation_sequence,
-            undecided_change: candidate
-                .candidate
-                .pull_request
-                .as_ref()
-                .is_some_and(|facts| {
-                    self.task_source_runtime
-                        .entries
-                        .get(&source.id)
-                        .is_some_and(|entry| entry.undecided_changes.contains(&facts.number))
-                }),
         }
     }
 
@@ -1239,7 +1036,6 @@ impl CoreRuntime {
     ) -> Option<&'a TaskRecord> {
         self.find_linked_issue(source, external_id)
             .map(|(_, task)| task)
-            .or_else(|| self.task_of_change_pull_request(source, external_id))
     }
 
     fn find_linked_issue<'a>(
@@ -1250,7 +1046,14 @@ impl CoreRuntime {
         self.store
             .issue_links()
             .iter()
-            .filter(|link| self.link_matches_source(source, link, external_id))
+            .filter(|link| {
+                link.provider == IssueLinkProvider::Jira
+                    && link.external_id.as_deref() == Some(external_id)
+                    && link
+                        .url
+                        .as_deref()
+                        .is_some_and(|url| same_jira_site(url, &source.site_base_url))
+            })
             .find_map(|link| {
                 self.source_project_task(source, &link.task_id)
                     .map(|task| (link, task))
@@ -1262,9 +1065,6 @@ impl CoreRuntime {
         source: &TaskSourceConfiguration,
         candidate: &TaskSourceCandidateSnapshot,
     ) -> Option<&'a TaskRecord> {
-        if source.provider == TaskSourceProvider::GithubPullRequests {
-            return self.pull_request_branch_holder(source, candidate);
-        }
         if !same_jira_site(&candidate.url, &source.site_base_url) {
             return None;
         }
@@ -1410,8 +1210,7 @@ fn refresh_request(source: &TaskSourceConfiguration) -> JiraSearchRequest {
     }
 }
 
-fn normalized_name(value: String, stored: Option<&str>) -> Result<String, CoreError> {
-    let value = crate::kept_or_display_name("name", &value, stored)?;
+fn normalized_name(value: String) -> Result<String, CoreError> {
     let value = value.trim();
     if value.is_empty() || value.len() > termloop_domain::TASK_SOURCE_NAME_MAX_BYTES {
         return Err(CoreError::InvalidParams("name".into()));
@@ -1444,16 +1243,8 @@ fn truncate_utf8(value: &str, max_bytes: usize) -> String {
     value[..end].to_owned()
 }
 
-/// A Jira summary or pull request title is cleaned, never refused. One that
-/// cleans to nothing falls back to the issue or pull request reference.
 fn imported_title(candidate: &TaskSourceCandidateSnapshot) -> String {
-    let title = termloop_domain::clean_display_text(&candidate.title);
-    let title = if title.is_empty() {
-        termloop_domain::clean_display_text(&candidate.external_ref)
-    } else {
-        title
-    };
-    truncate_utf8(&title, TITLE_LIMIT)
+    truncate_utf8(candidate.title.trim(), TITLE_LIMIT)
 }
 
 fn imported_brief(candidate: &TaskSourceCandidateSnapshot) -> Option<String> {
@@ -1470,13 +1261,6 @@ mod tests {
     use super::*;
     use serde_json::json;
     use termloop_terminal::TerminalService;
-
-    fn jira_request(plan: &TaskSourceRefreshPlan) -> &JiraSearchRequest {
-        match &plan.request {
-            TaskSourceRefreshRequest::Jira(request) => request,
-            TaskSourceRefreshRequest::PullRequests(_) => panic!("expected a Jira request"),
-        }
-    }
 
     struct Fixture {
         runtime: CoreRuntime,
@@ -1882,78 +1666,6 @@ mod tests {
     }
 
     #[test]
-    fn imported_titles_are_cleaned_and_source_names_refuse_unsafe_characters() {
-        let mut fixture = Fixture::new();
-        fixture.create_source();
-        let refresh = fixture.refresh("Fix\u{1b}[2J the\u{202e} build\nnow 🚀 Çağrı", "body");
-        let revision = fixture.runtime.state_revision();
-        let imported = fixture
-            .runtime
-            .import_task_source_candidate(
-                "source-1",
-                "10042",
-                1,
-                refresh.observation_sequence,
-                revision,
-                "task-imported".into(),
-                30,
-            )
-            .unwrap();
-        assert_eq!(imported.task["title"], "Fix[2J the build now 🚀 Çağrı");
-        let rename = |runtime: &mut CoreRuntime, name: &str| {
-            let view = runtime.task_source_view_by_id("source-1").unwrap();
-            let revision = runtime.state_revision();
-            runtime.update_task_source(
-                "source-1",
-                name.into(),
-                false,
-                view.configuration.site_base_url.clone(),
-                "assignedToMe",
-                vec![],
-                vec![],
-                None,
-                "review",
-                5,
-                300,
-                None,
-                view.configuration.generation,
-                revision,
-                40,
-            )
-        };
-        for name in ["Jira\u{1b}[31m", "Jira \u{202e}evil", "Jira\n\u{200b}"] {
-            let error = rename(&mut fixture.runtime, name).unwrap_err();
-            assert!(
-                matches!(&error, CoreError::InvalidParams(message) if message.starts_with("name contains U+")),
-                "{error:?}"
-            );
-        }
-        assert_eq!(
-            rename(&mut fixture.runtime, "Jira\r\n\tboard\n")
-                .unwrap()
-                .source
-                .name,
-            "Jira board"
-        );
-        assert_eq!(
-            rename(&mut fixture.runtime, "Çalışma 项目 👨\u{200d}👩\u{200d}👧")
-                .unwrap()
-                .source
-                .name,
-            "Çalışma 项目 👨\u{200d}👩\u{200d}👧"
-        );
-    }
-
-    #[test]
-    fn a_source_name_from_before_the_rule_stays_as_it_is() {
-        let old = "Jira \u{202e}board";
-        let kept = normalized_name(old.into(), Some(old)).unwrap();
-        assert_eq!(kept, old);
-        assert!(normalized_name(old.into(), None).is_err());
-        assert!(normalized_name(old.into(), Some("Jira board")).is_err());
-    }
-
-    #[test]
     fn jira_link_in_another_project_neither_duplicates_nor_blocks_import() {
         let mut fixture = Fixture::new();
         fixture.create_source();
@@ -1981,8 +1693,6 @@ mod tests {
             .insert_task_jira_issue_link(
                 &fixture.runtime.write_authority,
                 IssueLink {
-                    head_oid: None,
-                    pull_request_closed_unmerged: false,
                     task_id: other_task["id"].as_str().unwrap().to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: "TERM-42".into(),
@@ -2041,8 +1751,6 @@ mod tests {
             .insert_task_jira_issue_link(
                 &fixture.runtime.write_authority,
                 IssueLink {
-                    head_oid: None,
-                    pull_request_closed_unmerged: false,
                     task_id: task_id.clone(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: "term-42".into(),
@@ -2240,7 +1948,7 @@ mod tests {
             .prepare_task_source_refresh("source-board", 1, 20)
             .unwrap();
         assert_eq!(
-            jira_request(&plan).scope,
+            plan.request.scope,
             JiraSearchScope::Boards {
                 board_ids: vec!["84".into(), "17".into()],
                 jql: Some(ASSIGNED_TO_ME_JQL.into()),
@@ -2302,7 +2010,7 @@ mod tests {
             .prepare_task_source_refresh("source-1", mutation.source.generation, 40)
             .unwrap();
         assert_eq!(
-            jira_request(&plan).scope,
+            plan.request.scope,
             JiraSearchScope::Boards {
                 board_ids: vec!["84".into()],
                 jql: Some(ASSIGNED_TO_ME_JQL.into()),

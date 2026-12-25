@@ -3,23 +3,10 @@ use termloop_domain::{
     ResumeProvider, SessionKind, SessionRelocationTarget, TaskStatus,
 };
 
-use super::schema_version::{self, CURRENT_SCHEMA_VERSION, TEAMS_SCHEMA_VERSION};
 use super::validation::validate_current_state;
-use super::{CurrentState, StoreError};
+use super::{CURRENT_SCHEMA_VERSION, CurrentState, StoreError};
 
 pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bool), StoreError> {
-    let (mut state, migrated) = decode_and_migrate_schema(bytes)?;
-    if state.runs_know_the_internet || state.project_run_environments.is_empty() {
-        return Ok((state, migrated));
-    }
-    for environment in &mut state.project_run_environments {
-        environment.open_to_the_internet();
-    }
-    state.runs_know_the_internet = true;
-    Ok((state, true))
-}
-
-fn decode_and_migrate_schema(bytes: &[u8]) -> Result<(CurrentState, bool), StoreError> {
     let mut value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| StoreError::Io(error.to_string()))?;
     let removed_retired_session_topics = remove_retired_session_topics(&mut value)?;
@@ -588,7 +575,7 @@ fn decode_and_migrate_schema(bytes: &[u8]) -> Result<(CurrentState, bool), Store
             validate_current_state(&state)?;
             Ok((state, true))
         }
-        CURRENT_SCHEMA_VERSION | TEAMS_SCHEMA_VERSION => {
+        CURRENT_SCHEMA_VERSION => {
             let mut state: CurrentState =
                 serde_json::from_value(value).map_err(|error| StoreError::Io(error.to_string()))?;
             let released_targets = release_deleted_task_archive_targets(&mut state);
@@ -601,9 +588,7 @@ fn decode_and_migrate_schema(bytes: &[u8]) -> Result<(CurrentState, bool), Store
                 | closed_archived
                 | removed_inactive_configuration_versions;
             validate_current_state(&state)?;
-            // Teams data in a 67 file is one write of an older daemon from lost.
-            let renumbered = state.schema_version != schema_version::to_write(&state);
-            Ok((state, sanitized || renumbered))
+            Ok((state, sanitized))
         }
         unsupported => Err(StoreError::UnsupportedSchema(unsupported)),
     }
@@ -662,8 +647,8 @@ fn release_stale_relocation_receipts(state: &mut CurrentState) -> bool {
     state.session_relocation_receipts.len() != before
 }
 
-/// Only the snapshot each target's selection names survives, and those kept in
-/// a history an admin can go back to. State written before the selections existed has
+/// Configuration history is no longer kept: only the snapshot each target's
+/// selection names survives. State written before the selections existed has
 /// no selection array and is left to the ordered migrations, which record a
 /// single snapshot per target.
 fn remove_inactive_configuration_versions(value: &mut serde_json::Value) -> bool {
@@ -697,7 +682,6 @@ fn remove_inactive_configuration_versions(value: &mut serde_json::Value) -> bool
             .get("id")
             .and_then(serde_json::Value::as_str)
             .is_some_and(|id| active_ids.contains(id))
-            || version.get("inHistory") == Some(&serde_json::Value::Bool(true))
     });
     versions.len() != before
 }

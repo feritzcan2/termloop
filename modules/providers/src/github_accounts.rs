@@ -107,14 +107,6 @@ fn credentials_rejected(outcome: &CommandOutcome) -> bool {
     stderr.contains("bad credentials") || stderr.contains("(http 401)")
 }
 
-/// GitHub's own words for a token without the permission a call needs.
-fn permission_refused(outcome: &CommandOutcome) -> bool {
-    outcome.termination != (CommandTermination::Exited { code: 0 })
-        && String::from_utf8_lossy(&outcome.stderr)
-            .to_ascii_lowercase()
-            .contains("resource not accessible by personal access token")
-}
-
 /// Logged-in `github.com` accounts from `gh auth status --json hosts`, active
 /// account first. Only healthy entries with a valid login are returned.
 pub(crate) fn parse_logged_in_accounts(bytes: &[u8]) -> Vec<(String, bool)> {
@@ -155,9 +147,8 @@ fn parse_token(bytes: &[u8]) -> Option<SecureSecret> {
     .flatten()
 }
 
-/// Every token reaches `gh` this way: its own environment, never argv.
-fn apply_token(request: CommandRequest, token: Option<&SecureSecret>) -> CommandRequest {
-    match token.and_then(|token| std::str::from_utf8(token.expose()).ok()) {
+fn apply_account(request: CommandRequest, account: Option<&PinnedAccount>) -> CommandRequest {
+    match account.and_then(|account| std::str::from_utf8(account.token.expose()).ok()) {
         Some(token) => request.environment("GH_TOKEN", token),
         None => request,
     }
@@ -174,19 +165,6 @@ impl GitHubClient {
         build: impl Fn(CommandRequest) -> CommandRequest,
     ) -> Result<CommandOutcome, ProviderFailure> {
         let deadline = MonotonicDeadline::after(timeout).map_err(|_| ProviderFailure::Timeout)?;
-        if let Some(token) = &self.repository_token {
-            // Acting as the App or with the owner's stored token: the answer
-            // stands, whatever it is.
-            let outcome = self.run_with(Some(token.secret()), deadline, &build)?;
-            if credentials_rejected(&outcome) {
-                token.forget();
-            } else if permission_refused(&outcome) {
-                token.refused();
-            } else if outcome.termination == (CommandTermination::Exited { code: 0 }) {
-                token.worked();
-            }
-            return Ok(outcome);
-        }
         let pinned = self.accounts.pinned(owner);
         let outcome = self.run_as(pinned.as_ref(), deadline, &build)?;
         if pinned.is_some() && credentials_rejected(&outcome) {
@@ -236,17 +214,8 @@ impl GitHubClient {
         deadline: MonotonicDeadline,
         build: &impl Fn(CommandRequest) -> CommandRequest,
     ) -> Result<CommandOutcome, ProviderFailure> {
-        self.run_with(account.map(|account| &*account.token), deadline, build)
-    }
-
-    fn run_with(
-        &self,
-        token: Option<&SecureSecret>,
-        deadline: MonotonicDeadline,
-        build: &impl Fn(CommandRequest) -> CommandRequest,
-    ) -> Result<CommandOutcome, ProviderFailure> {
         let remaining = deadline.remaining().ok_or(ProviderFailure::Timeout)?;
-        let request = build(apply_token(self.base_request(remaining)?, token));
+        let request = build(apply_account(self.base_request(remaining)?, account));
         termloop_platform::run_command(request).map_err(|_| ProviderFailure::ProviderUnavailable)
     }
 

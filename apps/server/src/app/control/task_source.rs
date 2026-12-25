@@ -3,14 +3,10 @@ use std::sync::{Arc, Weak, atomic::Ordering};
 use serde_json::{Value, json};
 use termloop_contract::current as protocol;
 use termloop_core::{
-    CoreError, TaskSourceBoardList, TaskSourceFailure, TaskSourceProvider,
-    TaskSourceRefreshOutcome, TaskSourceStatusList, TaskSourceView, task_source_candidate_json,
-    task_source_pull_request_candidate_json, task_source_pull_request_view_json,
-    task_source_view_json,
+    CoreError, TaskSourceBoardList, TaskSourceFailure, TaskSourceRefreshOutcome,
+    TaskSourceStatusList, TaskSourceView, task_source_candidate_json, task_source_view_json,
 };
-use termloop_platform::{
-    SecureCredentialError, SecureCredentialKey, SecureCredentialStore, SecureSecret,
-};
+use termloop_platform::{SecureCredentialError, SecureCredentialKey, SecureSecret};
 use tokio::sync::Mutex;
 
 use super::super::AppState;
@@ -52,64 +48,48 @@ pub(in crate::app::control) async fn take_credentials(
     state: &AppState,
     source_ids: &[String],
 ) -> Result<CredentialEscrow, CoreError> {
-    // Pull-request sources never store a credential: deleting them must not
-    // depend on a secure store a headless host may not have.
-    let credential_source_ids = state
-        .core
-        .lock()
-        .await
-        .task_sources_with_possible_credentials(source_ids);
-    let keys = credential_source_ids
+    let keys = source_ids
         .iter()
         .map(|source_id| credential_key(source_id))
         .collect::<Result<Vec<_>, _>>()?;
     let store = state.secure_credentials.clone();
-    let values = tokio::task::spawn_blocking(move || escrow_credentials(store.as_ref(), keys))
-        .await
-        .map_err(|_| CoreError::Store("secure credential worker failed".into()))??;
+    let values = tokio::task::spawn_blocking(move || {
+        let mut values = Vec::new();
+        for key in keys {
+            match store.get(&key) {
+                Ok(secret) => values.push((key, secret)),
+                Err(SecureCredentialError::NotFound) => {}
+                Err(error) => return Err(credential_error(error)),
+            }
+        }
+        let mut deleted = 0;
+        for (key, _) in &values {
+            match store.delete(key) {
+                Ok(()) | Err(SecureCredentialError::NotFound) => deleted += 1,
+                Err(error) => {
+                    let mut rollback_error = None;
+                    for (key, secret) in values.iter().take(deleted) {
+                        if let Err(error) = store.set(key, secret) {
+                            rollback_error.get_or_insert(error);
+                        }
+                    }
+                    if let Some(error) = rollback_error {
+                        return Err(credential_error(error));
+                    }
+                    return Err(credential_error(error));
+                }
+            }
+        }
+        Ok(values)
+    })
+    .await
+    .map_err(|_| CoreError::Store("secure credential worker failed".into()))??;
     let previous_states =
         replace_credential_states(state, source_ids, TaskSourceCredentialPresence::None);
     Ok(CredentialEscrow {
         values,
         previous_states,
     })
-}
-
-/// Reads then deletes every stored credential for `keys`, rolling deletions
-/// back on failure. A key without a credential is skipped; any other store
-/// failure, including an unavailable store, refuses so no secret is orphaned.
-/// With no keys the store is never touched.
-fn escrow_credentials(
-    store: &dyn SecureCredentialStore,
-    keys: Vec<SecureCredentialKey>,
-) -> Result<Vec<(SecureCredentialKey, SecureSecret)>, CoreError> {
-    let mut values = Vec::new();
-    for key in keys {
-        match store.get(&key) {
-            Ok(secret) => values.push((key, secret)),
-            Err(SecureCredentialError::NotFound) => {}
-            Err(error) => return Err(credential_error(error)),
-        }
-    }
-    let mut deleted = 0;
-    for (key, _) in &values {
-        match store.delete(key) {
-            Ok(()) | Err(SecureCredentialError::NotFound) => deleted += 1,
-            Err(error) => {
-                let mut rollback_error = None;
-                for (key, secret) in values.iter().take(deleted) {
-                    if let Err(error) = store.set(key, secret) {
-                        rollback_error.get_or_insert(error);
-                    }
-                }
-                if let Some(error) = rollback_error {
-                    return Err(credential_error(error));
-                }
-                return Err(credential_error(error));
-            }
-        }
-    }
-    Ok(values)
 }
 
 pub(in crate::app::control) async fn restore_credentials(
@@ -192,15 +172,6 @@ pub(super) async fn list(params: Value, state: &AppState) -> Result<Value, CoreE
         .lock()
         .ok()
         .map(|states| states.clone());
-    // Jira sources keep the released `sources` shape; pull-request sources
-    // appear only in the optional field newer clients read.
-    let (pull_request_views, views): (Vec<_>, Vec<_>) = views
-        .into_iter()
-        .partition(|view| view.configuration.provider == TaskSourceProvider::GithubPullRequests);
-    let pull_request_sources = pull_request_views
-        .iter()
-        .map(task_source_pull_request_view_json)
-        .collect::<Vec<_>>();
     let sources = views
         .iter()
         .map(|view| {
@@ -211,15 +182,11 @@ pub(super) async fn list(params: Value, state: &AppState) -> Result<Value, CoreE
             task_source_view_json(view, credential_state_wire(presence))
         })
         .collect::<Vec<_>>();
-    let mut result = json!({
+    Ok(json!({
         "sources": sources,
         "stateRevision": state_revision,
         "observationSequence": observation_sequence,
-    });
-    if !pull_request_sources.is_empty() {
-        result["pullRequestSources"] = Value::Array(pull_request_sources);
-    }
-    Ok(result)
+    }))
 }
 
 pub(super) async fn board_list(params: Value, state: &AppState) -> Result<Value, CoreError> {
@@ -243,7 +210,6 @@ pub(super) async fn board_list(params: Value, state: &AppState) -> Result<Value,
 pub(super) async fn board_list_stored(params: Value, state: &AppState) -> Result<Value, CoreError> {
     let params = serde_json::from_value::<protocol::TaskSourceStoredBoardListParams>(params)
         .expect("validated stored Task Source board list params");
-    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     {
@@ -319,7 +285,6 @@ pub(super) async fn status_list_stored(
 ) -> Result<Value, CoreError> {
     let params = serde_json::from_value::<protocol::TaskSourceStoredStatusListParams>(params)
         .expect("validated stored Task Source status list params");
-    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     {
@@ -456,7 +421,6 @@ pub(super) async fn credentials_set(params: Value, state: &AppState) -> Result<V
     let params = serde_json::from_value::<protocol::TaskSourceCredentialsSetParams>(params)
         .expect("validated Task Source credential params");
     validate_credential_parts(&params.email, &params.api_token)?;
-    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     {
@@ -521,9 +485,6 @@ pub(super) async fn delete(params: Value, state: &AppState) -> Result<Value, Cor
     drop(escrow);
     forget_credential_state(state, &params.source_id);
     publish(state, deleted.state_revision, 0).await;
-    if deleted.only_enabled_developers {
-        super::task_source_pull_request::publish_developers(state, deleted.state_revision, 0).await;
-    }
     Ok(json!({
         "sourceId": deleted.source_id,
         "deleted": true,
@@ -571,12 +532,9 @@ pub(super) async fn refresh(params: Value, state: &AppState) -> Result<Value, Co
         params.expected_generation,
         now_epoch_ms,
     )?;
-    let outcome = match super::task_source_pull_request::observe(&plan).await {
-        Some(outcome) => outcome,
-        None => observe_refresh(state, &plan).await,
-    };
+    let outcome = observe_refresh(state, &plan).await;
     let failure = match &outcome {
-        TaskSourceRefreshOutcome::Success(_) | TaskSourceRefreshOutcome::Observed(_) => None,
+        TaskSourceRefreshOutcome::Success(_) => None,
         TaskSourceRefreshOutcome::Failure { reason, .. } => Some(*reason),
     };
     let applied = state.core.lock().await.apply_task_source_refresh(
@@ -589,14 +547,6 @@ pub(super) async fn refresh(params: Value, state: &AppState) -> Result<Value, Co
         .fetch_max(applied.observation_sequence, Ordering::Relaxed);
     let state_revision = state.core.lock().await.state_revision();
     publish(state, state_revision, applied.observation_sequence).await;
-    if applied.developers_changed {
-        super::task_source_pull_request::publish_developers(
-            state,
-            state_revision,
-            applied.observation_sequence,
-        )
-        .await;
-    }
     let imported = if failure.is_none() {
         let mut core = state.core.lock().await;
         Some(super::super::task_automation::auto_import_after_refresh(
@@ -637,26 +587,18 @@ pub(super) async fn candidate_list(params: Value, state: &AppState) -> Result<Va
         .expect("validated Task Source candidate list params");
     let core = state.core.lock().await;
     let view = core.task_source_view_by_id(&params.source_id)?;
-    let candidates = core.task_source_candidates(&params.source_id)?;
-    let pull_requests = view.configuration.provider == TaskSourceProvider::GithubPullRequests;
-    let mut result = json!({
+    let candidates = core
+        .task_source_candidates(&params.source_id)?
+        .iter()
+        .map(task_source_candidate_json)
+        .collect::<Vec<_>>();
+    Ok(json!({
         "sourceId": params.source_id,
-        "candidates": if pull_requests {
-            Vec::new()
-        } else {
-            candidates.iter().map(task_source_candidate_json).collect::<Vec<_>>()
-        },
+        "candidates": candidates,
         "lastSuccessfulAtEpochMs": view.last_successful_at_epoch_ms,
         "stateRevision": core.state_revision(),
         "observationSequence": view.observation_sequence,
-    });
-    if pull_requests {
-        result["pullRequestCandidates"] = candidates
-            .iter()
-            .filter_map(task_source_pull_request_candidate_json)
-            .collect();
-    }
-    Ok(result)
+    }))
 }
 
 pub(super) async fn candidate_import(params: Value, state: &AppState) -> Result<Value, CoreError> {
@@ -680,9 +622,6 @@ pub(super) async fn candidate_ignore(
     ignored: bool,
 ) -> Result<Value, CoreError> {
     let params = candidate_params(params);
-    // The result's `candidate` has the Jira shape, which a pull request
-    // cannot fill; ignoring is a Jira-source command.
-    super::task_source_pull_request::reject_pull_request_source(state, &params.source_id).await?;
     let lock = refresh_lock(state, &params.source_id);
     let _guard = lock.lock().await;
     let (candidate, source_generation, state_revision) =
@@ -740,7 +679,7 @@ async fn observe_refresh(
     };
     let failure = match &outcome {
         TaskSourceRefreshOutcome::Failure { reason, .. } => Some(*reason),
-        TaskSourceRefreshOutcome::Success(_) | TaskSourceRefreshOutcome::Observed(_) => None,
+        TaskSourceRefreshOutcome::Success(_) => None,
     };
     set_credential_state(state, &source_id, credential_presence_for_failure(failure));
     outcome
@@ -935,7 +874,7 @@ fn scope_kind(value: protocol::TaskSourceScopeKind) -> &'static str {
     }
 }
 
-pub(super) fn import_policy(value: protocol::TaskSourceImportPolicy) -> &'static str {
+fn import_policy(value: protocol::TaskSourceImportPolicy) -> &'static str {
     match value {
         protocol::TaskSourceImportPolicy::Review => "review",
         protocol::TaskSourceImportPolicy::AutoAdd => "autoAdd",
@@ -973,7 +912,7 @@ fn selected_statuses(
         .collect()
 }
 
-pub(super) fn refresh_lock(state: &AppState, source_id: &str) -> Arc<Mutex<()>> {
+fn refresh_lock(state: &AppState, source_id: &str) -> Arc<Mutex<()>> {
     let mut locks = state
         .task_source_refresh_locks
         .lock()
@@ -987,7 +926,7 @@ pub(super) fn refresh_lock(state: &AppState, source_id: &str) -> Arc<Mutex<()>> 
     lock
 }
 
-pub(super) async fn publish(state: &AppState, state_revision: u64, observation_sequence: u64) {
+async fn publish(state: &AppState, state_revision: u64, observation_sequence: u64) {
     queue_commit_invalidation(
         state,
         CommitImpact::TaskSource,
@@ -1027,89 +966,5 @@ mod tests {
         assert!(validate_credential_parts("invalid", "token").is_err());
         assert!(validate_credential_parts("ada@example.com", "").is_err());
         assert!(validate_credential_parts("ada@example.com", "line\nbreak").is_err());
-    }
-
-    /// A store with no usable backend that counts every access.
-    #[derive(Default)]
-    struct UnavailableStore {
-        accesses: std::sync::atomic::AtomicUsize,
-    }
-
-    impl SecureCredentialStore for UnavailableStore {
-        fn set(
-            &self,
-            _: &SecureCredentialKey,
-            _: &SecureSecret,
-        ) -> Result<(), SecureCredentialError> {
-            self.accesses.fetch_add(1, Ordering::Relaxed);
-            Err(SecureCredentialError::Unavailable)
-        }
-        fn get(&self, _: &SecureCredentialKey) -> Result<SecureSecret, SecureCredentialError> {
-            self.accesses.fetch_add(1, Ordering::Relaxed);
-            Err(SecureCredentialError::Unavailable)
-        }
-        fn delete(&self, _: &SecureCredentialKey) -> Result<(), SecureCredentialError> {
-            self.accesses.fetch_add(1, Ordering::Relaxed);
-            Err(SecureCredentialError::Unavailable)
-        }
-    }
-
-    #[test]
-    fn escrow_without_credential_keys_never_needs_the_secure_store() {
-        let store = UnavailableStore::default();
-        let values = escrow_credentials(&store, Vec::new()).unwrap();
-        assert!(values.is_empty());
-        assert_eq!(store.accesses.load(Ordering::Relaxed), 0);
-    }
-
-    #[test]
-    fn escrow_of_a_possible_jira_credential_refuses_when_the_store_is_unavailable() {
-        let store = UnavailableStore::default();
-        let error =
-            escrow_credentials(&store, vec![credential_key("jira-source").unwrap()]).unwrap_err();
-        assert!(
-            matches!(&error, CoreError::Store(message) if message.contains("unavailable")),
-            "{error:?}"
-        );
-    }
-
-    /// A store holding one credential whose delete fails: the escrow must
-    /// refuse and leave the credential in place.
-    struct UndeletableStore {
-        secret: std::sync::Mutex<Option<Vec<u8>>>,
-    }
-
-    impl SecureCredentialStore for UndeletableStore {
-        fn set(
-            &self,
-            _: &SecureCredentialKey,
-            secret: &SecureSecret,
-        ) -> Result<(), SecureCredentialError> {
-            *self.secret.lock().unwrap() = Some(secret.expose().to_vec());
-            Ok(())
-        }
-        fn get(&self, _: &SecureCredentialKey) -> Result<SecureSecret, SecureCredentialError> {
-            self.secret
-                .lock()
-                .unwrap()
-                .clone()
-                .and_then(SecureSecret::new)
-                .ok_or(SecureCredentialError::NotFound)
-        }
-        fn delete(&self, _: &SecureCredentialKey) -> Result<(), SecureCredentialError> {
-            Err(SecureCredentialError::Unavailable)
-        }
-    }
-
-    #[test]
-    fn escrow_of_a_stored_jira_credential_refuses_and_keeps_it_when_delete_fails() {
-        let store = UndeletableStore {
-            secret: std::sync::Mutex::new(Some(b"secret".to_vec())),
-        };
-        assert!(escrow_credentials(&store, vec![credential_key("jira-source").unwrap()]).is_err());
-        assert_eq!(
-            store.secret.lock().unwrap().as_deref(),
-            Some(b"secret".as_slice())
-        );
     }
 }

@@ -101,7 +101,7 @@ async fn schema_valid_but_invalid_automation_never_commits_a_task() {
             commit_created_task(&mut fixture.core, serde_json::from_value(params).unwrap());
         let (sender, mut receiver) = mpsc::channel(1);
         let result = outcome
-            .finish_with_dispatch(&sender, None, 7, |_| panic!("rejected creation dispatched"))
+            .finish_with_dispatch(&sender, 7, |_| panic!("rejected creation dispatched"))
             .await;
         assert!(
             matches!(result, Err(CoreError::InvalidParams(field)) if field == "taskAutomation")
@@ -132,10 +132,7 @@ async fn full_queue_defers_dispatch_and_response_and_keeps_the_committed_snapsho
         .await
         .unwrap();
     let (dispatched, mut actions) = mpsc::unbounded_channel();
-    let wake = tokio::sync::Notify::new();
-    let finish = outcome.finish_with_dispatch(&sender, Some(&wake), 7, |batch| {
-        dispatched.send(batch).unwrap()
-    });
+    let finish = outcome.finish_with_dispatch(&sender, 7, |batch| dispatched.send(batch).unwrap());
     tokio::pin!(finish);
     tokio::select! {
         biased;
@@ -206,10 +203,7 @@ async fn later_batch_failure_still_publishes_and_dispatches_every_earlier_commit
         .await
         .unwrap();
     let (dispatched, mut actions) = mpsc::unbounded_channel();
-    let wake = tokio::sync::Notify::new();
-    let finish = outcome.finish_with_dispatch(&sender, Some(&wake), 7, |batch| {
-        dispatched.send(batch).unwrap()
-    });
+    let finish = outcome.finish_with_dispatch(&sender, 7, |batch| dispatched.send(batch).unwrap());
     tokio::pin!(finish);
     tokio::select! {
         biased;
@@ -268,7 +262,7 @@ async fn unchanged_import_receipt_does_not_dispatch_automation_again() {
     let (sender, mut receiver) = mpsc::channel(1);
     assert_eq!(
         outcome
-            .finish_with_dispatch(&sender, None, 7, |_| panic!("unchanged import dispatched"))
+            .finish_with_dispatch(&sender, 7, |_| panic!("unchanged import dispatched"))
             .await
             .unwrap(),
         task
@@ -298,10 +292,7 @@ async fn steward_creation_waits_for_all_of_its_topics_before_dispatch() {
         Ok(task)
     });
     let (dispatched, mut actions) = mpsc::unbounded_channel();
-    let wake = tokio::sync::Notify::new();
-    let finish = outcome.finish_with_dispatch(&sender, Some(&wake), 7, |batch| {
-        dispatched.send(batch).unwrap()
-    });
+    let finish = outcome.finish_with_dispatch(&sender, 7, |batch| dispatched.send(batch).unwrap());
     tokio::pin!(finish);
     tokio::select! {
         biased;
@@ -344,9 +335,7 @@ async fn post_commit_projection_failure_keeps_the_success_and_publication() {
     });
     let (sender, mut receiver) = mpsc::channel(1);
     let task = outcome
-        .finish_with_dispatch(&sender, None, 7, |_| {
-            panic!("invalid projection dispatched")
-        })
+        .finish_with_dispatch(&sender, 7, |_| panic!("invalid projection dispatched"))
         .await
         .unwrap();
     assert_eq!(task["title"], "Durable Task");
@@ -357,56 +346,22 @@ async fn post_commit_projection_failure_keeps_the_success_and_publication() {
     assert_eq!(fixture.task_count(), 1);
 }
 
-/// Whether `wake` holds a notification the parked Routine loop would take.
-async fn wake_signalled(wake: &tokio::sync::Notify) -> bool {
-    tokio::time::timeout(Duration::from_millis(10), wake.notified())
-        .await
-        .is_ok()
-}
-
 #[tokio::test]
 async fn failed_or_empty_collection_has_no_publication_or_dispatch() {
     let (sender, mut receiver) = mpsc::channel(1);
-    let wake = tokio::sync::Notify::new();
     let outcome = TaskCreationOutcome::<()>::collect(CommitImpact::Task, |_| {
         Err(CoreError::RevisionConflict)
     });
     assert!(matches!(
         outcome
-            .finish_with_dispatch(&sender, Some(&wake), 7, |_| panic!(
-                "failed write dispatched"
-            ))
+            .finish_with_dispatch(&sender, 7, |_| panic!("failed write dispatched"))
             .await,
         Err(CoreError::RevisionConflict)
     ));
     let outcome = TaskCreationOutcome::collect(CommitImpact::TaskSourceImport, |_| Ok(()));
     outcome
-        .finish_with_dispatch(&sender, Some(&wake), 7, |_| {
-            panic!("empty batch dispatched")
-        })
+        .finish_with_dispatch(&sender, 7, |_| panic!("empty batch dispatched"))
         .await
         .unwrap();
     assert!(receiver.try_recv().is_err());
-    assert!(!wake_signalled(&wake).await);
-}
-
-#[tokio::test]
-async fn a_committed_import_wakes_the_parked_routine_loop() {
-    let mut fixture = Fixture::new();
-    let params = fixture.params("Imported Task");
-    let outcome = TaskCreationOutcome::collect(CommitImpact::TaskSourceImport, |committed| {
-        let task = fixture.core.handle("task.create", params)?;
-        committed.record(&task, fixture.core.state_revision(), None);
-        Ok(())
-    });
-    let (sender, mut receiver) = mpsc::channel(1);
-    let wake = tokio::sync::Notify::new();
-    outcome
-        .finish_with_dispatch(&sender, Some(&wake), 7, |_| {
-            panic!("no automation was prepared")
-        })
-        .await
-        .unwrap();
-    assert!(receiver.try_recv().is_ok());
-    assert!(wake_signalled(&wake).await);
 }

@@ -18,7 +18,8 @@ use super::{
     GitHostProjectionReason, LocalObservation, ProviderQuery, TaskSnapshot, map_git_error,
     normalize_candidate_sets, snapshot, worktree_branches,
 };
-use crate::companion_integrations::playbook_runtime::{RestartWatch, StewardStepVerdict};
+use crate::companion_integrations::playbook_runtime::RestartWatch;
+use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::task_worktree::TaskBranchCommitProbe;
 use crate::{CoreError, CoreRuntime};
 use serde_json::Value;
@@ -51,7 +52,6 @@ pub struct DeterministicStepPlan {
     azure: Option<AzureDevOpsClient>,
     /// Set only for a commit check, whose read is local Git alone.
     commits: Option<TaskBranchCommitProbe>,
-    landing_only: bool, // Answered from the landings core holds.
 }
 
 /// What the fresh read observed, waiting to be revalidated and applied.
@@ -69,9 +69,6 @@ pub struct DeterministicStepObservation {
 pub(crate) enum StepRead {
     PullRequests(PullRequestRead),
     Commits(CommitRead),
-    /// Nothing was read from outside: the check is answered from the
-    /// landings Core already holds.
-    Landings,
 }
 
 /// The Task branch's own commits, as one fresh local Git read counted them.
@@ -121,16 +118,6 @@ pub(crate) enum WatchDecision {
 pub(crate) enum DeterministicDecision {
     Passed(String),
     Waiting(String),
-    /// The host reports a result that waiting does not change. A no at a step
-    /// whose no exit leads somewhere, and a wait everywhere else.
-    No(String),
-    /// Recorded exactly like this, whatever the step's Routine may do while
-    /// it waits. `answered` is false when a person has to decide.
-    Settled {
-        verdict: PlaybookStepVerdict,
-        evidence: String,
-        answered: bool,
-    },
     Fallback(Fallback),
 }
 
@@ -155,7 +142,6 @@ impl CoreRuntime {
             .playbook_evaluation
             .evaluations
             .contains_key(&capability.check_id)
-            || self.is_step_trial(&capability.check_id)
         {
             return None;
         }
@@ -164,23 +150,15 @@ impl CoreRuntime {
         // Any step, a human gate included, watches for the newer pull request
         // an earlier step opted to restart on.
         let watch = self.restart_watch(capability);
-        let task_id = self.claimed_step_task_id(capability)?;
-        if !self.change_is_on(&task_id) {
-            return None;
-        }
-        let passed_over = self.pull_request_past_step(&capability.project_id, &task_id, milestone);
-        if check.is_none() && watch.is_none() && passed_over.is_none() {
+        if check.is_none() && watch.is_none() {
             return None;
         }
         let milestone_id = milestone.id.clone();
+        let task_id = self.claimed_step_task_id(capability)?;
         let task = self.store.tasks().iter().find(|task| task.id == task_id)?;
         let commit_check = check
             .as_ref()
             .is_some_and(|check| check.kind == PlaybookDeterministicCheckKind::BranchCommitted);
-        // Reads nothing from the host, unless a restart watch needs it.
-        let from_landings = landing_check(check.as_ref()) || passed_over.is_some();
-        let landing_only = from_landings && watch.is_none();
-        let host_read = !(commit_check || landing_only);
         Some(DeterministicStepPlan {
             capability: capability.clone(),
             milestone_id,
@@ -189,14 +167,15 @@ impl CoreRuntime {
                 .flatten(),
             check,
             watch,
-            landing_only,
             snapshot: {
                 let mut snapshot = snapshot(task);
                 snapshot.recorded_branches = self.recorded_task_branches(task);
                 snapshot
             },
-            github: host_read.then(|| self.github_client.clone()).flatten(),
-            azure: host_read
+            github: (!commit_check)
+                .then(|| self.github_client.clone())
+                .flatten(),
+            azure: (!commit_check)
                 .then(|| self.azure_devops_client.clone())
                 .flatten(),
         })
@@ -262,35 +241,10 @@ impl CoreRuntime {
                 WatchDecision::Quiet | WatchDecision::Unknown => {}
             }
         }
-        let passed_over = current_step
-            .as_ref()
-            .and_then(|step| self.passed_over_decision(&capability.project_id, &task_id, step));
-        let decision = match (passed_over, observation.check) {
-            (Some(decision), _) => decision,
-            (None, None) => return Ok(DeterministicStepOutcome::Routine),
-            (None, Some(check)) if landing_check(Some(&check)) => {
-                self.change_reached_decision(&task_id, check.base_branch.as_deref())
-            }
-            (None, Some(check)) => decide_step(&check, &observation.read, focus),
+        let Some(check) = observation.check else {
+            return Ok(DeterministicStepOutcome::Routine);
         };
-        let decision = match decision {
-            DeterministicDecision::No(evidence)
-                if current_step.is_none_or(|step| step.on_no.is_default()) =>
-            {
-                DeterministicDecision::Waiting(evidence)
-            }
-            decision => decision,
-        };
-        let mut is_answer = true;
-        let (verdict, evidence) = match decision {
-            DeterministicDecision::Settled {
-                verdict,
-                evidence,
-                answered,
-            } => {
-                is_answer = answered;
-                (verdict, evidence)
-            }
+        let (verdict, evidence) = match decide_step(&check, &observation.read, focus) {
             DeterministicDecision::Fallback(reason) => {
                 self.mark_step_evaluation(
                     &capability,
@@ -308,19 +262,18 @@ impl CoreRuntime {
             }
             DeterministicDecision::Waiting(evidence) => (PlaybookStepVerdict::Waiting, evidence),
             DeterministicDecision::Passed(evidence) => (PlaybookStepVerdict::Passed, evidence),
-            DeterministicDecision::No(evidence) => (PlaybookStepVerdict::Blocked, evidence),
         };
         self.mark_step_evaluation(&capability, PlaybookStepEvaluator::Deterministic, None);
-        let recorded = self.record_decided_step(
+        let recorded = self.apply_playbook_step_verdicts(
             &capability,
-            StewardStepVerdict {
+            vec![StewardStepVerdict {
                 task_id,
                 verdict,
                 evidence,
                 due_in_seconds: None,
                 waiting_on: None,
-            },
-            is_answer,
+            }],
+            termloop_platform::generate_opaque_id(),
             now_epoch_ms,
         );
         match recorded {
@@ -336,21 +289,6 @@ impl CoreRuntime {
             }
         }
     }
-
-    fn record_decided_step(
-        &mut self,
-        capability: &TrackerCheckCapability,
-        verdict: StewardStepVerdict,
-        answered: bool,
-        now_epoch_ms: u64,
-    ) -> Result<Value, CoreError> {
-        let report_id = termloop_platform::generate_opaque_id();
-        if answered {
-            self.apply_playbook_step_verdicts(capability, vec![verdict], report_id, now_epoch_ms)
-        } else {
-            self.block_unanswered_playbook_step(capability, verdict, report_id, now_epoch_ms)
-        }
-    }
 }
 
 impl DeterministicStepPlan {
@@ -362,9 +300,6 @@ impl DeterministicStepPlan {
     /// Runs the fresh Git and provider read. Blocking; call without the core
     /// lock.
     pub fn observe(self) -> DeterministicStepObservation {
-        if self.landing_only {
-            return self.observed(StepRead::Landings);
-        }
         let read = if self.is_commit_check() {
             StepRead::Commits(read_task_branch_commits(
                 &self.snapshot,
@@ -405,9 +340,6 @@ impl DeterministicStepPlan {
     }
 
     fn unavailable(self, reason: Fallback) -> DeterministicStepObservation {
-        if self.landing_only {
-            return self.observed(StepRead::Landings);
-        }
         let read = if self.is_commit_check() {
             StepRead::Commits(CommitRead::Unavailable(reason))
         } else {
@@ -758,13 +690,7 @@ fn decide_step(
     match read {
         StepRead::PullRequests(read) => decide_focused(check, read, focus),
         StepRead::Commits(read) => decide_commits(read),
-        // A landing check is decided from Core's landings, never a read.
-        StepRead::Landings => DeterministicDecision::Fallback(Fallback::ProviderFailure),
     }
-}
-
-fn landing_check(check: Option<&PlaybookDeterministicCheck>) -> bool {
-    check.is_some_and(|check| check.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch)
 }
 
 /// A commit check passes on the first commit of the Task branch's own. Pure.
@@ -851,10 +777,6 @@ pub(crate) fn decide_focused(
         // Never planned as a pull request read.
         PlaybookDeterministicCheckKind::BranchCommitted => {
             return DeterministicDecision::Fallback(Fallback::CommitsUnavailable);
-        }
-        // Decided from Core's landings, never from a pull request read.
-        PlaybookDeterministicCheckKind::ChangeReachedBranch => {
-            return DeterministicDecision::Fallback(Fallback::ProviderFailure);
         }
     };
     let matching = in_state(wanted);
@@ -964,16 +886,13 @@ pub(crate) fn decide_focused(
         PlaybookDeterministicCheckKind::BranchCommitted => {
             DeterministicDecision::Fallback(Fallback::CommitsUnavailable)
         }
-        PlaybookDeterministicCheckKind::ChangeReachedBranch => {
-            DeterministicDecision::Fallback(Fallback::ProviderFailure)
-        }
         PlaybookDeterministicCheckKind::PullRequestChecksPassing => match found.checks {
             CheckState::Passing => DeterministicDecision::Passed(bounded_evidence(format!(
                 "{described}, checks passing."
             ))),
-            CheckState::Failing => {
-                DeterministicDecision::No(bounded_evidence(format!("{described}, checks failing.")))
-            }
+            CheckState::Failing => DeterministicDecision::Waiting(bounded_evidence(format!(
+                "{described}, checks failing."
+            ))),
             CheckState::Pending => DeterministicDecision::Waiting(bounded_evidence(format!(
                 "{described}, checks pending."
             ))),
@@ -999,6 +918,5 @@ fn bounded_evidence(mut evidence: String) -> String {
     evidence
 }
 
-mod change_reached;
 #[cfg(test)]
 mod tests;

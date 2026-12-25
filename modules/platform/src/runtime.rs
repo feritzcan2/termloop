@@ -79,12 +79,6 @@ pub fn generate_capability_token() -> String {
     token
 }
 
-/// Between half of `wait` and all of it, so that many who wait for the same
-/// thing do not come back at once.
-pub fn with_jitter(wait: Duration) -> Duration {
-    wait.mul_f64(0.5 + rand::random::<f64>() / 2.0)
-}
-
 pub fn default_shell() -> (String, Vec<String>) {
     #[cfg(target_os = "windows")]
     {

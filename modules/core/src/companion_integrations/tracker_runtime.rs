@@ -7,12 +7,10 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 mod agent_step_report;
-mod check_again;
-pub(crate) mod pull_request_nudge;
+mod pull_request_nudge;
 mod report;
 mod run_now;
 mod step_claims;
-pub(crate) mod step_trials;
 mod steward_claims;
 mod steward_disposal_nudge;
 
@@ -50,10 +48,6 @@ struct ActiveTrackerCheck {
     /// the same question current while changing which Task has focus; both
     /// values must still match before a claim can be reused or reported.
     step_task_id: Option<String>,
-    /// The pull request head commit this step claim checks, for a Task
-    /// imported from a pull request whose head is known. The evaluator is
-    /// given exactly this commit, and its verdict is recorded against it.
-    step_head_oid: Option<String>,
     /// Who will answer this step claim, and why a deterministic check did
     /// not. Lives and dies with the claim; never stored.
     step_evaluation: (
@@ -103,11 +97,6 @@ struct PendingStewardWake {
 #[derive(Default)]
 pub(crate) struct TrackerRuntimeState {
     health: HashMap<String, TrackerHealth>,
-    /// Trials that are only shown, by check. Never among the checks of their
-    /// Routine.
-    step_trials: HashMap<String, step_trials::StepTrial>,
-    /// Checks a person asked for as a trial, until the server starts them.
-    requested_trials: Vec<StewardRoutineClaim>,
     reports: VecDeque<TrackerReport>,
     next_due_epoch_ms: HashMap<String, u64>,
     pending_steward_wakes: HashMap<String, PendingStewardWake>,
@@ -141,17 +130,6 @@ struct StepRunNow {
 }
 
 impl TrackerRuntimeState {
-    /// Keeps the step from being asked by itself for this Task until then.
-    pub(crate) fn hold_step_task(&mut self, step: (String, String), until_epoch_ms: u64) {
-        let at = self.step_task_not_before.entry(step).or_default();
-        *at = (*at).max(until_epoch_ms);
-    }
-
-    pub(crate) fn release_step_task(&mut self, routine_id: &str, task_id: &str) {
-        self.step_task_not_before
-            .remove(&(routine_id.to_owned(), task_id.to_owned()));
-    }
-
     pub(crate) fn tracker_is_active(&self, routine_id: &str) -> bool {
         self.health
             .get(routine_id)
@@ -250,7 +228,7 @@ pub struct TrackerDeadlineAdvance {
 }
 
 impl CoreRuntime {
-    pub(crate) fn initialize_routine_schedules(&mut self) {
+    fn initialize_routine_schedules(&mut self) {
         let enabled = self
             .store
             .tracker_configurations()
@@ -329,12 +307,8 @@ impl CoreRuntime {
     fn claimed_check(&self, capability: &TrackerCheckCapability) -> Option<&ActiveTrackerCheck> {
         self.tracker_runtime
             .health
-            .get(&capability.tracker_id)
-            .and_then(|health| health.check(&capability.check_id))
-            .or_else(|| {
-                self.tracker_runtime
-                    .trial_check(&capability.tracker_id, &capability.check_id)
-            })
+            .get(&capability.tracker_id)?
+            .check(&capability.check_id)
     }
 
     /// The question this exact claim was issued for.
@@ -371,14 +345,6 @@ impl CoreRuntime {
         self.claimed_check(capability)?.step_task_id.clone()
     }
 
-    /// The pull request head commit this exact step claim checks.
-    pub(crate) fn claimed_step_head_oid(
-        &self,
-        capability: &TrackerCheckCapability,
-    ) -> Option<String> {
-        self.claimed_check(capability)?.step_head_oid.clone()
-    }
-
     pub(crate) fn step_task_is_checked(&self, routine_id: &str, task_id: &str) -> bool {
         self.tracker_runtime
             .step_task_is_checked(routine_id, task_id)
@@ -408,15 +374,6 @@ impl CoreRuntime {
             .step_run_now
             .get(routine_id)
             .and_then(|run_now| run_now.task_id.as_deref())
-    }
-
-    /// Whether a person's "Run now" is what this Task's check at the step runs
-    /// for.
-    pub(crate) fn step_run_now_covers(&self, routine_id: &str, task_id: &str) -> bool {
-        self.tracker_runtime
-            .step_run_now
-            .get(routine_id)
-            .is_some_and(|run_now| run_now.task_id.as_deref().is_none_or(|id| id == task_id))
     }
 
     /// Finishes one claim and decides when its Routine may be claimed again.
@@ -478,7 +435,12 @@ impl CoreRuntime {
     /// A "Run now" lasts one run: the run for its exact Task, or the next run
     /// at the step when no Task was named.
     fn end_step_run_now(&mut self, routine_id: &str, task_id: &str) {
-        if self.step_run_now_covers(routine_id, task_id) {
+        if self
+            .tracker_runtime
+            .step_run_now
+            .get(routine_id)
+            .is_some_and(|run_now| run_now.task_id.as_deref().is_none_or(|id| id == task_id))
+        {
             self.tracker_runtime.step_run_now.remove(routine_id);
         }
     }
@@ -498,14 +460,10 @@ impl CoreRuntime {
         let active = self
             .claimed_check(capability)
             .ok_or(CoreError::TrackerReportStale)?;
-        // A person asked for a trial, so it does not need the automation.
-        let trial = self.is_step_trial(&capability.check_id);
         // A step check belongs to its evaluator, not to the Steward session
         // that happened to be current when it was claimed.
-        let steward_current = if trial {
-            true
-        } else if let Some(task_id) = active.step_task_id.as_deref() {
-            self.playbook_automation_covers_task(&capability.project_id, task_id)
+        let steward_current = if active.step_task_id.is_some() {
+            self.playbook_automation_enabled(&capability.project_id)
         } else {
             self.store.steward_configurations().iter().any(|steward| {
                 steward.project_id == capability.project_id
@@ -515,7 +473,7 @@ impl CoreRuntime {
                         == Some(capability.steward_session_id.as_str())
             })
         };
-        if !(configuration.enabled || trial)
+        if !configuration.enabled
             || configuration.project_id != capability.project_id
             || configuration.generation != capability.generation
             || active.check_id != capability.check_id
@@ -584,7 +542,6 @@ impl CoreRuntime {
         &mut self,
         now_epoch_ms: u64,
     ) -> Result<TrackerDeadlineAdvance, CoreError> {
-        self.give_back_waited_time();
         let mut changed = false;
         let mut expired = Vec::new();
         for (routine_id, health) in &mut self.tracker_runtime.health {
@@ -633,9 +590,6 @@ impl CoreRuntime {
         Ok(TrackerDeadlineAdvance { changed })
     }
 
-    /// The next check deadline, or the next start bound of an unattended
-    /// evaluator, whichever comes first: the deadline loop sweeps both. It
-    /// starts the trials that were asked for too.
     pub fn next_tracker_deadline_epoch_ms(&self) -> Option<u64> {
         self.tracker_runtime
             .health
@@ -650,43 +604,7 @@ impl CoreRuntime {
                     active.deadline_epoch_ms
                 }
             })
-            .chain(self.next_unattended_evaluator_start_bound_epoch_ms())
-            .chain(self.tracker_runtime.trial_due_epoch_ms())
             .min()
-    }
-
-    /// Moves when this claimed check is due, for work whose own time limit is
-    /// not the ordinary one. A claim that is gone stays gone.
-    pub(crate) fn set_check_deadline(
-        &mut self,
-        capability: &TrackerCheckCapability,
-        deadline_epoch_ms: u64,
-    ) {
-        if let Some(trial) = self.tracker_runtime.trial_check_mut(&capability.check_id) {
-            trial.deadline_epoch_ms = deadline_epoch_ms;
-        } else if let Some(active) = self
-            .tracker_runtime
-            .health
-            .get_mut(&capability.tracker_id)
-            .and_then(|health| {
-                health
-                    .checks
-                    .iter_mut()
-                    .find(|active| active.check_id == capability.check_id)
-            })
-        {
-            active.deadline_epoch_ms = deadline_epoch_ms;
-            active.ping_sent = false;
-        }
-    }
-
-    /// When this claimed check is due now.
-    pub(crate) fn check_deadline_epoch_ms(
-        &self,
-        capability: &TrackerCheckCapability,
-    ) -> Option<u64> {
-        self.claimed_check(capability)
-            .map(|active| active.deadline_epoch_ms)
     }
 
     pub fn tracker_check_is_current(&self, capability: &TrackerCheckCapability) -> bool {
@@ -706,12 +624,10 @@ impl CoreRuntime {
     }
 
     pub fn release_steward_routine_claim(&mut self, capability: &TrackerCheckCapability) -> bool {
-        if self.stop_changed_step_trial(&capability.check_id) {
-            return true;
-        }
         let Some(active) = self.claimed_check(capability).cloned().filter(|active| {
             active.generation == capability.generation
                 && active.claimed_at_epoch_ms == capability.claimed_at_epoch_ms
+                && active.deadline_epoch_ms == capability.deadline_epoch_ms
                 && active.project_id == capability.project_id
                 && active.steward_generation == capability.steward_generation
                 && active.steward_session_id == capability.steward_session_id
@@ -790,8 +706,6 @@ impl CoreRuntime {
         self.tracker_runtime
             .health
             .retain(|routine_id, _| routine_ids.contains(routine_id.as_str()));
-        self.tracker_runtime
-            .retain_trials(|routine_id| routine_ids.contains(routine_id));
         self.tracker_runtime
             .reports
             .retain(|report| routine_ids.contains(report.routine_id.as_str()));

@@ -114,16 +114,6 @@ fn observation_environment_conflicts(
     ) && termloop_platform::gemini_cli_system_defaults_source_present(environment)
 }
 
-/// How long Claude waits for one MCP tool answer, in milliseconds.
-const CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE: &str = "MCP_TOOL_TIMEOUT";
-/// How long one may stay silent, in milliseconds. Claude gives up after five
-/// minutes otherwise, and a build tells nothing before its end.
-const CLAUDE_MCP_TOOL_IDLE_TIMEOUT_VARIABLE: &str = "CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT";
-/// Without it Claude tells its model the name the person uses for Git.
-const CLAUDE_NO_GIT_SNAPSHOT_VARIABLE: &str = "CLAUDE_CODE_DISABLE_GIT_INSTRUCTIONS";
-/// `0` makes print mode wait for the MCP servers before it starts.
-const CLAUDE_MCP_NONBLOCKING_VARIABLE: &str = "MCP_CONNECTION_NONBLOCKING";
-
 /// Claude reads its auto-compaction window from this variable ahead of the
 /// user's `autoCompactWindow` setting, so it scopes the choice to one launch.
 const CLAUDE_AUTO_COMPACT_WINDOW_VARIABLE: &str = "CLAUDE_CODE_AUTO_COMPACT_WINDOW";

@@ -173,9 +173,6 @@ export function playbookMilestoneFieldIssues(
   if (milestone.gate === "human" && milestone.restartOnNewPullRequest) {
     gate.push("A human gate cannot restart its Task on a new pull request.");
   }
-  if (milestone.gate === "human" && milestone.keepWatching) {
-    gate.push("A human gate cannot keep watching the pull request.");
-  }
   if (milestone.gate === "human") {
     if (milestone.approver === null) approver = ["A human gate names its approver."];
     else approver = requiredTextIssues(milestone.approver, PLAYBOOK_APPROVER_MAX_BYTES, "Approver");
@@ -599,7 +596,6 @@ export function playbookCheckKindLabel(kind: PlaybookDeterministicCheckKind): st
     case "pullRequestChecksPassing": return "PR checks passing";
     case "pullRequestMerged": return "PR merged";
     case "branchCommitted": return "Committed";
-    case "changeReachedBranch": return "Change reached";
   }
 }
 
@@ -623,7 +619,6 @@ export function playbookCheckDescription(check: PlaybookDeterministicCheckDto): 
     case "pullRequestChecksPassing": return `Passes when the Task branch pull request${target} reports all build checks passing.`;
     case "pullRequestMerged": return `Passes when the Task branch pull request${target} is merged.`;
     case "branchCommitted": return "Passes when the Task branch has at least one commit of its own. Pushing is not required.";
-    case "changeReachedBranch": return `Passes when the Task's change has reached${check.baseBranch ? ` ${check.baseBranch}` : " the branch"}.`;
   }
 }
 
@@ -642,7 +637,6 @@ export function playbookMilestoneWithGate<T extends PlaybookMilestoneDraft>(
       deterministicCheck: null,
       agentReport: milestone.agentReport === "trusted" ? PLAYBOOK_DEFAULT_AGENT_REPORT : milestone.agentReport,
       ...(milestone.restartOnNewPullRequest ? { restartOnNewPullRequest: false } : {}),
-      ...(milestone.keepWatching ? { keepWatching: false } : {}),
     }
     : { ...milestone, gate, approver: null };
 }
@@ -933,7 +927,6 @@ export function playbookFallbackReasonCopy(
       case "multipleMatches": return "several pull requests match the Task branch";
       case "checksUnsupported": return `${host} does not report build checks for this pull request`;
       case "commitsUnavailable": return "the Task branch's commits could not be counted";
-      case "changeComparison": return "the code of the change's two pull requests differs";
     }
   })();
   return `Fell back to agent routine: ${detail}`;

@@ -11,7 +11,6 @@ pub(in crate::app::control) async fn delete_project(
     params: serde_json::Value,
     state: &AppState,
 ) -> Result<serde_json::Value, CoreError> {
-    let deleted_id = params["projectId"].as_str().unwrap_or_default().to_owned();
     let (plan, terminal) = {
         let mut core = state.core.lock().await;
         let plan = core.begin_project_delete(params)?;
@@ -73,10 +72,7 @@ pub(in crate::app::control) async fn delete_project(
         (commit, state_revision)
     };
     let commit = match commit {
-        Ok(commit) => {
-            crate::app::project_leftovers::clear(state, Some(deleted_id));
-            commit
-        }
+        Ok(commit) => commit,
         Err(error) => {
             super::super::task_source::restore_credentials(state, credential_escrow).await?;
             return Err(error);

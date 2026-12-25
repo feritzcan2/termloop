@@ -68,7 +68,6 @@ pub struct GitRunner {
     timeout: Duration,
     output_limit: usize,
     absolute_deadline: Option<termloop_platform::MonotonicDeadline>,
-    pub(crate) read_credential: Option<crate::GitHubReadCredential>,
 }
 
 impl std::fmt::Debug for GitRunner {
@@ -84,7 +83,6 @@ impl std::fmt::Debug for GitRunner {
                 "absolute_deadline",
                 &self.absolute_deadline.map(|_| "bounded"),
             )
-            .field("read_credential", &self.read_credential)
             .finish()
     }
 }
@@ -156,7 +154,6 @@ impl GitRunner {
             timeout: DEFAULT_TIMEOUT,
             output_limit: DEFAULT_OUTPUT_LIMIT,
             absolute_deadline: Some(deadline),
-            read_credential: None,
         })
     }
 
@@ -282,89 +279,6 @@ impl GitRunner {
             request = request.stdin(stdin);
         }
         self.run_request(operation, request)
-    }
-
-    /// Runs one network-bound command with extra environment entries (for
-    /// example a protocol allowlist). The values are fixed policy, never
-    /// secrets: those go through [`Self::execute_prepared`].
-    pub(crate) fn execute_with_environment<I, S>(
-        &self,
-        operation: GitOperation,
-        cwd: &Path,
-        args: I,
-        environment: &[(&str, &str)],
-        timeout: Duration,
-    ) -> Result<CommandOutcome, GitError>
-    where
-        I: IntoIterator<Item = S>,
-        S: Into<OsString>,
-    {
-        let timeout = self.remaining_timeout(operation, timeout)?;
-        let mut request = base_request(&self.program, Some(cwd), args)
-            .timeout(timeout)
-            .output_limit(self.output_limit);
-        for (key, value) in environment {
-            request = request.environment(*key, *value);
-        }
-        self.run_request(operation, request)
-    }
-
-    /// Runs one command with exactly `environment` added and `removed` taken
-    /// away on top of the common request. The values may be secrets: they
-    /// reach Git through its environment only, and neither a request nor an
-    /// outcome ever prints one.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn execute_prepared(
-        &self,
-        operation: GitOperation,
-        cwd: &Path,
-        args: Vec<OsString>,
-        environment: Vec<(OsString, OsString)>,
-        removed: &[&str],
-        stdin: Option<Vec<u8>>,
-        timeout: Duration,
-    ) -> Result<CommandOutcome, GitError> {
-        let outcome = self.execute_prepared_partial(
-            operation,
-            cwd,
-            args,
-            environment,
-            removed,
-            stdin,
-            timeout,
-        )?;
-        ensure_complete(&outcome, operation)?;
-        Ok(outcome)
-    }
-
-    /// The same for output somebody reads: what is over the limit is cut and
-    /// marked instead of an error.
-    #[allow(clippy::too_many_arguments)]
-    pub(crate) fn execute_prepared_partial(
-        &self,
-        operation: GitOperation,
-        cwd: &Path,
-        args: Vec<OsString>,
-        environment: Vec<(OsString, OsString)>,
-        removed: &[&str],
-        stdin: Option<Vec<u8>>,
-        timeout: Duration,
-    ) -> Result<CommandOutcome, GitError> {
-        let timeout = self.remaining_timeout(operation, timeout)?;
-        let mut request = base_request(&self.program, Some(cwd), args)
-            .timeout(timeout)
-            .output_limit(self.output_limit);
-        for key in removed {
-            request = request.remove_environment(*key);
-        }
-        for (key, value) in environment {
-            request = request.environment(key, value);
-        }
-        if let Some(stdin) = stdin {
-            request = request.stdin(stdin);
-        }
-        termloop_platform::run_command(request)
-            .map_err(|error| map_platform_error(error, operation))
     }
 
     fn remaining_timeout(

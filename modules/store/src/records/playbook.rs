@@ -1,6 +1,5 @@
 use termloop_domain::{
-    PlaybookConfiguration, PlaybookRouteMove, PlaybookStepProgress, PlaybookTaskRoute,
-    StewardConfiguration, TrackerConfiguration,
+    PlaybookConfiguration, PlaybookStepProgress, StewardConfiguration, TrackerConfiguration,
 };
 
 use super::super::{CoreWriteAuthority, CurrentState, Store, StoreError};
@@ -23,55 +22,6 @@ pub struct PlaybookApply {
     /// position. Each must be a pass for a step the next document asks, and
     /// that Task must not already have an answer for it.
     pub progress_inserts: Vec<PlaybookStepProgress>,
-    /// The paths of Tasks that keep one across this save.
-    pub route_updates: Vec<PlaybookTaskRoute>,
-    /// Answers, by Task and milestone, of steps this save moves a Task to:
-    /// the step is judged again.
-    pub progress_removals: Vec<(String, String)>,
-}
-
-/// Replaces every current answer of one Task in `next`, and drops every
-/// on-demand finding about it. With independent lines a finding stays when the
-/// answer it is about does: another line moved. The caller validates and
-/// commits.
-pub(crate) fn replace_task_answers(
-    next: &mut CurrentState,
-    project_id: &str,
-    task_id: &str,
-    answers: &[PlaybookStepProgress],
-) -> Result<(), StoreError> {
-    if !next
-        .tasks
-        .iter()
-        .any(|task| task.id == task_id && task.project_id == project_id)
-        || !next
-            .playbook_configurations
-            .iter()
-            .any(|configuration| configuration.project_id == project_id)
-        || answers.iter().any(|answer| answer.task_id != task_id)
-    {
-        return Err(StoreError::ConstraintViolation);
-    }
-    let untouched = if super::playbook_route::has_independent_lines(next, task_id) {
-        next.playbook_step_progress
-            .iter()
-            .filter(|known| known.task_id == task_id && answers.contains(known))
-            .map(|known| known.routine_id.clone())
-            .collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
-    next.playbook_step_progress
-        .retain(|progress| progress.task_id != task_id);
-    next.playbook_step_progress.extend(answers.iter().cloned());
-    for routine in &mut next.tracker_configurations {
-        if !routine.trigger_mode.is_scheduled() && !untouched.contains(&routine.id) {
-            routine
-                .pending_routine_findings
-                .retain(|finding| !finding.related_task_ids.iter().any(|id| id == task_id));
-        }
-    }
-    Ok(())
 }
 
 /// Whether one answer contradicts the state it is stored in.
@@ -223,23 +173,6 @@ impl Store {
             !project_task_ids.contains(progress.task_id.as_str())
                 || apply.configuration.progress_matches_current_step(progress)
         });
-        if apply
-            .route_updates
-            .iter()
-            .map(|route| &route.task_id)
-            .chain(apply.progress_removals.iter().map(|(task_id, _)| task_id))
-            .any(|task_id| !project_task_ids.contains(task_id.as_str()))
-        {
-            return Err(StoreError::ConstraintViolation);
-        }
-        next.playbook_step_progress.retain(|progress| {
-            !apply
-                .progress_removals
-                .iter()
-                .any(|(task_id, milestone_id)| {
-                    *task_id == progress.task_id && *milestone_id == progress.milestone_id
-                })
-        });
         for insert in apply.progress_inserts {
             if !project_task_ids.contains(insert.task_id.as_str())
                 || insert.verdict != termloop_domain::PlaybookStepVerdict::Passed
@@ -265,16 +198,6 @@ impl Store {
             };
             *current = update;
         }
-        for route in apply.route_updates {
-            let task_id = route.task_id.clone();
-            super::playbook_route::set_route(&mut next, &task_id, Some(route));
-        }
-        // Paths belong to lines: one whose line the document no longer has
-        // goes with it.
-        let project_task_ids = self.project_task_ids(&apply.configuration.project_id);
-        next.playbook_task_routes.retain(|route| {
-            !project_task_ids.contains(&route.task_id) || apply.configuration.has_line_of(route)
-        });
 
         // The snapshot helpers expect the Playbook-to-Routine relation to have
         // already passed validation. Validate the candidate before recording
@@ -397,10 +320,7 @@ impl Store {
     /// Records one pipeline verdict batch and the exact on-demand Routine
     /// state derived from that same batch in one durable commit. Waiting
     /// findings must never exist without their verdict, and a moved Task must
-    /// never retain a finding that the same run made stale. An answer that took
-    /// an exit moves its Task along `route_move` in the same commit, and
-    /// `actions` are what its step does about it.
-    #[allow(clippy::too_many_arguments)]
+    /// never retain a finding that the same run made stale.
     pub fn record_playbook_step_progress_with_routine(
         &mut self,
         _authority: &CoreWriteAuthority,
@@ -408,8 +328,6 @@ impl Store {
         answers: Vec<PlaybookStepProgress>,
         routine: TrackerConfiguration,
         evaluation: Option<termloop_domain::PlaybookEvaluationRecord>,
-        route_move: Option<PlaybookRouteMove>,
-        actions: Vec<termloop_domain::PlaybookActionRun>,
         expected_revision: u64,
     ) -> Result<Vec<PlaybookStepProgress>, StoreError> {
         if expected_revision != self.state.revision {
@@ -462,21 +380,10 @@ impl Store {
             {
                 return Err(StoreError::ConstraintViolation);
             }
-            super::playbook_watching::note_yes(&mut next, &record);
             super::playbook_evaluation::apply_finished(&mut next, record)?;
         }
-        if let Some(route_move) = route_move {
-            let task_id = route_move.route.task_id.clone();
-            if !answers.iter().any(|answer| answer.task_id == task_id) {
-                return Err(StoreError::ConstraintViolation);
-            }
-            super::playbook_route::apply_route_move(&mut next, &task_id, route_move)?;
-        }
-        super::playbook_action::add_runs(&mut next, actions);
-        // Named, so a refused verdict can say which records refused it.
-        if let Some(rule) = crate::validation::invalid_state_rule(&next) {
-            return Err(StoreError::InvalidState { rule });
-        }
+        crate::validation::validate_current_state(&next)
+            .map_err(|_| StoreError::ConstraintViolation)?;
         self.state = next;
         self.commit_or_restore(previous)?;
         Ok(answers)
@@ -533,8 +440,28 @@ impl Store {
         if expected_revision != self.state.revision {
             return Err(StoreError::RevisionConflict);
         }
+        if !self
+            .state
+            .tasks
+            .iter()
+            .any(|task| task.id == task_id && task.project_id == project_id)
+            || self.playbook_for_project(project_id).is_none()
+            || answers.iter().any(|answer| answer.task_id != task_id)
+        {
+            return Err(StoreError::ConstraintViolation);
+        }
+
         let mut next = self.state.clone();
-        replace_task_answers(&mut next, project_id, task_id, &answers)?;
+        next.playbook_step_progress
+            .retain(|progress| progress.task_id != task_id);
+        next.playbook_step_progress.extend(answers.iter().cloned());
+        for routine in &mut next.tracker_configurations {
+            if !routine.trigger_mode.is_scheduled() {
+                routine
+                    .pending_routine_findings
+                    .retain(|finding| !finding.related_task_ids.iter().any(|id| id == task_id));
+            }
+        }
         if crate::validation::validate_current_state(&next).is_err() {
             return Err(StoreError::ConstraintViolation);
         }
@@ -554,7 +481,6 @@ impl Store {
     /// Task is dropped because the question it described is no longer asked.
     /// Core owns which answers the send-back keeps; the Store proves they are
     /// this Task's answers to questions its Project is asking right now.
-    /// `route` replaces the path of a Task that has one.
     #[allow(clippy::too_many_arguments)]
     pub fn rewind_task_playbook_progress(
         &mut self,
@@ -564,7 +490,6 @@ impl Store {
         answers: Vec<PlaybookStepProgress>,
         routine: TrackerConfiguration,
         evaluation: Option<termloop_domain::PlaybookEvaluationRecord>,
-        route: Option<PlaybookTaskRoute>,
         expected_revision: u64,
     ) -> Result<Vec<PlaybookStepProgress>, StoreError> {
         if expected_revision != self.state.revision {
@@ -579,7 +504,6 @@ impl Store {
             || routine.project_id != project_id
             || routine.trigger_mode.is_scheduled()
             || answers.iter().any(|answer| answer.task_id != task_id)
-            || route.as_ref().is_some_and(|route| route.task_id != task_id)
         {
             return Err(StoreError::ConstraintViolation);
         }
@@ -597,9 +521,6 @@ impl Store {
         next.playbook_step_progress
             .retain(|progress| progress.task_id != task_id);
         next.playbook_step_progress.extend(answers.iter().cloned());
-        if route.is_some() {
-            super::playbook_route::set_route(&mut next, task_id, route);
-        }
         next.tracker_configurations[routine_index] = routine;
         for routine in &mut next.tracker_configurations {
             if !routine.trigger_mode.is_scheduled() {
@@ -623,10 +544,8 @@ impl Store {
             }
             super::playbook_evaluation::apply_finished(&mut next, record)?;
         }
-        // Named, so a refused verdict can say which records refused it.
-        if let Some(rule) = crate::validation::invalid_state_rule(&next) {
-            return Err(StoreError::InvalidState { rule });
-        }
+        crate::validation::validate_current_state(&next)
+            .map_err(|_| StoreError::ConstraintViolation)?;
         self.state = next;
         self.commit_or_restore(previous)?;
         Ok(answers)

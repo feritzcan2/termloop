@@ -50,7 +50,6 @@ impl CoreRuntime {
         {
             return Err(CoreError::InvalidParams("title".into()));
         }
-        crate::require_display_text("title", title)?;
         let agent_id = request.agent_id.unwrap_or(DEFAULT_AGENT_ID);
         if !matches!(agent_id, "claude" | "codex") {
             return Err(CoreError::InvalidParams("agentId".into()));

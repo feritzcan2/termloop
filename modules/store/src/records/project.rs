@@ -154,84 +154,8 @@ impl Store {
             .issue_links
             .retain(|link| !task_ids.contains(&link.task_id));
         self.state
-            .task_change_pull_requests
-            .retain(|record| !task_ids.contains(&record.task_id));
-        self.state
-            .task_landings
-            .retain(|landing| !task_ids.contains(&landing.task_id));
-        self.state
-            .pull_request_carrier_decisions
-            .retain(|decision| !task_ids.contains(&decision.task_id));
-        self.state
-            .direct_merge_absences
-            .retain(|absence| !task_ids.contains(&absence.task_id));
-        self.state
-            .pull_request_verdict_publications
-            .retain(|publication| !task_ids.contains(&publication.task_id));
-        self.state
-            .playbook_manual_moves
-            .retain(|manual_move| !task_ids.contains(&manual_move.task_id));
-        self.state
-            .playbook_task_routes
-            .retain(|route| !task_ids.contains(&route.task_id));
-        self.state
-            .playbook_pull_request_watches
-            .retain(|watch| !task_ids.contains(&watch.task_id));
-        self.state
-            .project_developers
-            .retain(|record| record.project_id != project_id);
-        self.state
             .task_source_configurations
             .retain(|source| source.project_id != project_id);
-        let sources = &self.state.task_source_configurations;
-        self.state
-            .unmatched_change_pull_requests
-            .retain(|record| sources.iter().any(|source| source.id == record.source_id));
-        self.state
-            .direct_merge_starts
-            .retain(|start| sources.iter().any(|source| source.id == start.source_id));
-        self.state
-            .project_run_environments
-            .retain(|environment| environment.project_id != project_id);
-        self.state
-            .project_run_caches
-            .retain(|cache| cache.project_id != project_id);
-        self.state
-            .environment_setups
-            .retain(|setup| setup.project_id != project_id);
-        self.state
-            .step_helps
-            .retain(|help| help.project_id != project_id);
-        self.state
-            .environment_automations
-            .retain(|automation| automation.project_id != project_id);
-        self.state
-            .playbook_fixer_runs
-            .retain(|run| run.project_id != project_id);
-        self.state
-            .playbook_action_runs
-            .retain(|run| run.project_id != project_id);
-        self.state
-            .playbook_step_conversations
-            .retain(|known| known.project_id != project_id);
-        self.state
-            .agent_work
-            .retain(|work| work.project_id != project_id);
-        self.state
-            .requests
-            .retain(|request| request.project_id != project_id);
-        self.state
-            .request_flows
-            .retain(|flow| flow.project_id != project_id);
-        self.state
-            .workflow_assistant_conversations
-            .retain(|conversation| conversation.project_id != project_id);
-        self.state
-            .project_change_histories
-            .retain(|record| record.project_id != project_id);
-        self.state
-            .slack_links
-            .retain(|link| link.project_id != project_id);
         self.state
             .project_task_automation_configurations
             .retain(|configuration| configuration.project_id != project_id);
@@ -287,9 +211,6 @@ impl Store {
             .playbook_configurations
             .retain(|value| value.project_id != project_id);
         self.state
-            .playbook_check_libraries
-            .retain(|library| library.project_id != project_id);
-        self.state
             .playbook_evaluations
             .retain(|value| value.project_id != project_id);
         self.state
@@ -313,7 +234,6 @@ impl Store {
         self.state
             .configuration_version_selections
             .retain(|value| value.project_id != project_id);
-        self.state.pending_runs.project_deleted(project_id);
         self.commit_or_restore(previous)?;
         Ok(deleted)
     }

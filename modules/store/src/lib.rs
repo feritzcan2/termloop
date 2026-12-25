@@ -4,24 +4,15 @@ mod journal;
 mod migration;
 mod provider_cache;
 mod records;
-mod run_history;
-pub use run_history::ProjectRunHistory;
 
-pub use records::{
-    AttributedApplication, ChangePullRequestUpdate, PlaybookApply, ProjectAssistantReset,
-    PullRequestLandingUpdate, TaskSourceRemoteUpdate,
-};
-mod schema_version;
-mod transaction;
+pub use records::{PlaybookApply, ProjectAssistantReset, TaskSourceRemoteUpdate};
 mod validation;
-pub use transaction::StoreTransaction;
 
 pub use provider_cache::{
     CachedPullRequest, ProviderCacheFailure, ProviderCacheHandle, ProviderCacheRow,
 };
 
 use migration::decode_and_migrate_state;
-use schema_version::CURRENT_SCHEMA_VERSION;
 
 use serde::{Deserialize, Serialize};
 use std::fs;
@@ -83,7 +74,7 @@ use termloop_domain::{
 // Version 66 adds the native fork source Session ID to Session descriptors.
 // Version 67 marks Agents whose provider ended without an explicit stop for
 // automatic resume on the next daemon start.
-// Version 68 is 67 holding data of TermLoop Teams; see `schema_version.rs`.
+const CURRENT_SCHEMA_VERSION: u32 = 67;
 
 pub struct CoreWriteAuthority {
     _private: (),
@@ -123,90 +114,8 @@ struct CurrentState {
     issue_links: Vec<IssueLink>,
     #[serde(default)]
     task_source_configurations: Vec<TaskSourceConfiguration>,
-    /// Where pull-request Tasks' changes landed. Omitted when empty, so
-    /// state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    task_landings: Vec<termloop_domain::TaskLanding>,
-    /// Whose changes a Project works on. Omitted when empty, so state without
-    /// any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    project_developers: Vec<termloop_domain::ProjectDevelopers>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pull_request_carrier_decisions: Vec<termloop_domain::PullRequestCarrierDecision>,
-    /// What is known about direct merges between tracked branches. Omitted
-    /// when empty, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    direct_merge_starts: Vec<termloop_domain::DirectMergeStart>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    direct_merge_absences: Vec<termloop_domain::DirectMergeAbsence>,
-    /// The later pull requests that take changes to the next branch. Omitted
-    /// when empty, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    task_change_pull_requests: Vec<termloop_domain::TaskChangePullRequest>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    unmatched_change_pull_requests: Vec<termloop_domain::UnmatchedChangePullRequest>,
-    /// What was last published back to each pull-request Task's pull request.
-    /// Omitted when empty, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pull_request_verdict_publications: Vec<termloop_domain::PullRequestVerdictPublication>,
     #[serde(default)]
     project_task_automation_configurations: Vec<ProjectTaskAutomationConfiguration>,
-    /// How each Project's agents run commands. Omitted when no Project set
-    /// one up, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    project_run_environments: Vec<termloop_domain::ProjectRunEnvironment>,
-    /// Their networks were chosen since runs can use the internet. Omitted
-    /// until one is saved, so earlier state stays as it was.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    runs_know_the_internet: bool,
-    /// Omitted until an admin chose any, so earlier state stays as it was.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    shared_run_limits: Option<termloop_domain::SharedRunLimits>,
-    /// Omitted while no Project had one, so earlier state stays as it was.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    environment_setups: Vec<termloop_domain::EnvironmentSetup>,
-    /// The newest run of each Project's step helper. Omitted when there was
-    /// none, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    step_helps: Vec<termloop_domain::StepHelpRecord>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    environment_automations: Vec<termloop_domain::EnvironmentAutomation>,
-    /// The dependency caches of Projects that warmed one. Omitted when there
-    /// is none, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    project_run_caches: Vec<termloop_domain::ProjectRunCache>,
-    /// Runs of steps' fixers. Omitted when there was none, so state without
-    /// any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    playbook_fixer_runs: Vec<termloop_domain::PlaybookFixerRunRecord>,
-    /// What steps did or have to do about their answers. Omitted when there
-    /// was none, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    playbook_action_runs: Vec<termloop_domain::PlaybookActionRun>,
-    /// What an agent action can go on with. Never sent to a client. Omitted
-    /// when there is none, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    playbook_step_conversations: Vec<termloop_domain::PlaybookStepConversation>,
-    /// Work people asked Team agents for, in the order it was asked. Omitted
-    /// when there was none, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    agent_work: Vec<termloop_domain::AgentWorkRecord>,
-    /// Admins' conversations about their Project's workflow. Omitted when
-    /// there is none, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    workflow_assistant_conversations: Vec<termloop_domain::WorkflowAssistantConversation>,
-    /// What people asked for in a thread. Omitted when there is none, so
-    /// state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    requests: Vec<termloop_domain::RequestRecord>,
-    /// Who builds Projects' approved requests. Omitted while no admin ever
-    /// said so, so earlier state serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    request_flows: Vec<termloop_domain::RequestFlow>,
-    /// How Projects' changes really travel, as counted. Omitted when nobody
-    /// asked, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    project_change_histories: Vec<termloop_domain::ProjectChangeHistory>,
     #[serde(default)]
     provisioning_operations: Vec<WorktreeProvisioningOperation>,
     #[serde(default)]
@@ -233,44 +142,10 @@ struct CurrentState {
     tracker_configurations: Vec<TrackerConfiguration>,
     #[serde(default)]
     playbook_configurations: Vec<PlaybookConfiguration>,
-    /// Projects' own Checks. Omitted when no Project saved one, so state
-    /// without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    playbook_check_libraries: Vec<termloop_domain::PlaybookCheckLibrary>,
     #[serde(default)]
     playbook_step_progress: Vec<PlaybookStepProgress>,
     #[serde(default)]
     playbook_evaluations: Vec<termloop_domain::PlaybookEvaluationRecord>,
-    /// Each Task's last hand-given pipeline move. Omitted when empty, so
-    /// state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    playbook_manual_moves: Vec<termloop_domain::PlaybookManualMove>,
-    /// Each Task's path through a Playbook with exits. Omitted when empty, so
-    /// state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    playbook_task_routes: Vec<termloop_domain::PlaybookTaskRoute>,
-    /// What the watch of each Task's pull request must remember. Omitted when
-    /// empty, so state without any serializes exactly as before.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    playbook_pull_request_watches: Vec<termloop_domain::PlaybookPullRequestWatch>,
-    /// The server's Team agents: added ones and edited built-ins. Omitted
-    /// until one is saved, so state without any serializes exactly as before.
-    #[serde(
-        default,
-        skip_serializing_if = "termloop_domain::TeamAgentLibrary::is_unused"
-    )]
-    team_agents: termloop_domain::TeamAgentLibrary,
-    /// The outside tools an admin lets agent actions use. Names only. Omitted
-    /// until one was allowed, so earlier state serializes exactly as before.
-    #[serde(
-        default,
-        skip_serializing_if = "termloop_domain::OutsideToolSettings::is_unused"
-    )]
-    outside_tools: termloop_domain::OutsideToolSettings,
-    /// Which Slack channels ask for work in which Project. Omitted when there
-    /// is none, so earlier state serializes exactly as before.
-    #[serde(default, skip_serializing_if = "termloop_domain::SlackLinks::is_empty")]
-    slack_links: termloop_domain::SlackLinks,
     /// Migration-only input. Schema 51 never writes persistent Worker state.
     #[serde(default, skip_serializing)]
     worker_configurations: Vec<serde_json::Value>,
@@ -303,9 +178,6 @@ struct CurrentState {
     sessions: Vec<SessionRecord>,
     #[serde(default)]
     deleted_sessions: Vec<DeletedSessionRecord>,
-    /// Runs this change takes out of the state. Never part of the document.
-    #[serde(skip)]
-    pending_runs: run_history::Pending,
 }
 
 impl Default for CurrentState {
@@ -326,30 +198,7 @@ impl Default for CurrentState {
             session_relocation_receipts: vec![],
             issue_links: vec![],
             task_source_configurations: vec![],
-            task_landings: vec![],
-            project_developers: vec![],
-            pull_request_carrier_decisions: vec![],
-            direct_merge_starts: vec![],
-            direct_merge_absences: vec![],
-            task_change_pull_requests: vec![],
-            unmatched_change_pull_requests: vec![],
-            pull_request_verdict_publications: vec![],
             project_task_automation_configurations: vec![],
-            project_run_environments: vec![],
-            runs_know_the_internet: false,
-            shared_run_limits: None,
-            environment_setups: vec![],
-            step_helps: vec![],
-            environment_automations: vec![],
-            project_run_caches: vec![],
-            playbook_fixer_runs: vec![],
-            playbook_action_runs: vec![],
-            playbook_step_conversations: vec![],
-            agent_work: vec![],
-            workflow_assistant_conversations: vec![],
-            requests: vec![],
-            request_flows: vec![],
-            project_change_histories: vec![],
             provisioning_operations: vec![],
             managed_worktrees: vec![],
             cleanup_operations: vec![],
@@ -363,15 +212,8 @@ impl Default for CurrentState {
             steward_conversation_refs: vec![],
             tracker_configurations: vec![],
             playbook_configurations: vec![],
-            playbook_check_libraries: vec![],
             playbook_step_progress: vec![],
             playbook_evaluations: vec![],
-            playbook_manual_moves: vec![],
-            playbook_task_routes: vec![],
-            playbook_pull_request_watches: vec![],
-            team_agents: Default::default(),
-            outside_tools: Default::default(),
-            slack_links: Default::default(),
             worker_configurations: vec![],
             run_configurations: vec![],
             workflow_configurations: vec![],
@@ -388,7 +230,6 @@ impl Default for CurrentState {
             agent_conversation_readiness: vec![],
             sessions: vec![],
             deleted_sessions: vec![],
-            pending_runs: Default::default(),
         }
     }
 }
@@ -397,9 +238,6 @@ pub struct Store {
     path: PathBuf,
     state: CurrentState,
     persisted_bytes: usize,
-    run_history: run_history::RunHistory,
-    /// Writes stay in memory until `commit_transaction`.
-    in_transaction: bool,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -513,30 +351,29 @@ impl Store {
             .ok()
             .and_then(|metadata| usize::try_from(metadata.len()).ok())
             .unwrap_or(0);
-        let run_history = run_history::RunHistory::new(state_directory_of(&path));
         let mut store = Self {
             path,
             state,
             persisted_bytes,
-            run_history,
-            in_transaction: false,
         };
         if migrated {
-            store.persist()?;
+            store.persisted_bytes =
+                persist_state(&store.path, &store.state, store.persisted_bytes)?;
         }
         Ok(store)
     }
 
     pub fn open_provider_cache(&self) -> Result<ProviderCacheHandle, StoreError> {
-        ProviderCacheHandle::open(self.state_directory().join("provider-cache.v1.json"))
+        let directory = self
+            .path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        ProviderCacheHandle::open(directory.join("provider-cache.v1.json"))
     }
 
     pub fn revision(&self) -> u64 {
         self.state.revision
-    }
-    /// Whether a daemon from before TermLoop Teams would lose anything here.
-    pub fn holds_teams_data(&self) -> bool {
-        schema_version::holds_teams_data(&self.state)
     }
     pub fn projects(&self) -> &[ProjectRecord] {
         &self.state.projects
@@ -616,7 +453,10 @@ impl Store {
     }
 
     pub fn state_directory(&self) -> &Path {
-        state_directory_of(&self.path)
+        self.path
+            .parent()
+            .filter(|path| !path.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."))
     }
 
     pub fn last_agent_launch_selection(&self) -> Option<&SavedAgentLaunchSelection> {
@@ -668,18 +508,9 @@ impl Store {
             return Err(StoreError::InvalidState { rule });
         }
         self.state.revision += 1;
-        if self.in_transaction {
-            return Ok(self.state.revision);
-        }
-        self.persist()?;
+        self.persisted_bytes = persist_state(&self.path, &self.state, self.persisted_bytes)?;
         Ok(self.state.revision)
     }
-}
-
-fn state_directory_of(path: &Path) -> &Path {
-    path.parent()
-        .filter(|path| !path.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
 }
 
 /// A missing state file is not proof of a first run: an interrupted atomic

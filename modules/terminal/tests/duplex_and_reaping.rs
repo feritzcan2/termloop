@@ -123,19 +123,3 @@ fn natural_exit_reaps_descendants_before_reporting_even_when_replay_is_retained(
         assert!(fixture.terminal.reap_exited().unwrap().is_empty());
     }
 }
-
-#[test]
-fn names_the_first_process_of_what_runs_and_of_nothing_that_ended() {
-    let fixture = Fixture::new();
-    fixture.spawn("runs", "echo $$ > runs.pid; exec sleep 60");
-    fixture.spawn("ends", "exit 0");
-    wait_until(|| {
-        !fixture.terminal.session_is_running("ends", 17).unwrap()
-            && fs::read_to_string(fixture.root.join("runs.pid"))
-                .is_ok_and(|process| process.ends_with('\n'))
-    });
-    let process = fs::read_to_string(fixture.root.join("runs.pid")).unwrap();
-    let found = fixture.terminal.root_processes();
-    assert_eq!(found.len(), 1);
-    assert_eq!(found["runs"].to_string(), process.trim());
-}

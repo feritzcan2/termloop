@@ -21,11 +21,8 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         workspace_network,
         approved_tools,
         approved_external_tools,
-        mcp_tool_timeout_seconds,
         read_only_workspace,
         auto_compaction,
-        claude_print,
-        claude_account_services,
     } = request;
     if let Some(settings) = auto_compaction
         && (!settings.is_valid() || !matches!(agent_id, "claude" | "codex"))
@@ -40,18 +37,6 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     {
         return Err(InvocationError::InvalidDeveloperInstructions);
     }
-    let (account, conversation) = match conversation {
-        AgentConversationLaunch::WithAccount {
-            account,
-            conversation,
-        } if account.agent_id == agent_id => (Some(account), *conversation),
-        AgentConversationLaunch::WithAccount { .. } => {
-            return Err(InvocationError::InvalidResumeReference);
-        }
-        conversation => (None, conversation),
-    };
-    // Checked on the conversation itself, so a run in a selected account
-    // qualifies as well.
     if execution.is_some()
         && (permission != "default"
             || !matches!(
@@ -62,26 +47,16 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
     {
         return Err(InvocationError::InvalidPromptBinding);
     }
-    // A fresh print run may carry the Session id Core assigned it
-    // (`--session-id`). It resumes a conversation only where its policy says
-    // so, and the same for a copy of one.
-    if let Some(print) = claude_print
-        && (agent_id != "claude"
-            || permission != "plan"
-            || read_only_workspace
-            || execution.is_some()
-            || !match conversation {
-                AgentConversationLaunch::Fresh { .. } => true,
-                AgentConversationLaunch::Resume { .. } => print.may_resume,
-                AgentConversationLaunch::Fork { .. } => print.may_fork,
-                _ => false,
-            })
-    {
-        return Err(InvocationError::InvalidPromptBinding);
-    }
-    if claude_account_services && claude_print.is_none() {
-        return Err(InvocationError::InvalidPromptBinding);
-    }
+    let (account, conversation) = match conversation {
+        AgentConversationLaunch::WithAccount {
+            account,
+            conversation,
+        } if account.agent_id == agent_id => (Some(account), *conversation),
+        AgentConversationLaunch::WithAccount { .. } => {
+            return Err(InvocationError::InvalidResumeReference);
+        }
+        conversation => (None, conversation),
+    };
     // `claude attach` takes only the conversation. The background process keeps
     // the configuration it started with, so nothing else may be requested here.
     if matches!(conversation, AgentConversationLaunch::Attach { .. })
@@ -126,18 +101,20 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             )
         });
     let interactive_template = mcp.as_ref().and_then(|mcp| mcp.instructions);
-    let interactive_provider_instructions = interactive_template.map(|template| template.body());
+    let interactive_provider_instructions =
+        interactive_template.map(|template| template.body());
     let base_provider_instructions =
         explicit_provider_instructions.or(interactive_provider_instructions);
     // A managed Task worktree adds its visible instructions after whatever the
     // launch already delivers, through the same provider channel.
     let task_worktree_instructions =
         task_worktree_instructions.filter(|_| matches!(agent_id, "claude" | "codex"));
-    let composed_instructions =
-        task_worktree_instructions.map(|task_worktree| match base_provider_instructions {
+    let composed_instructions = task_worktree_instructions.map(|task_worktree| {
+        match base_provider_instructions {
             Some(base) => format!("{}\n\n{}", base.trim_end(), task_worktree.body()),
             None => task_worktree.body().to_owned(),
-        });
+        }
+    });
     if composed_instructions
         .as_ref()
         .is_some_and(|instructions| instructions.len() > 64 * 1024)
@@ -198,8 +175,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         // selection through the App Server preparation carried by this payload.
         let permission_arguments =
             workspace_permission_args(agent_id, permission, read_only_workspace)?;
-        // A print-mode run replaces the selection with its own policy below.
-        if !inherits_codex_permissions && claude_print.is_none() {
+        if !inherits_codex_permissions {
             arguments.extend(
                 permission_arguments
                     .into_iter()
@@ -328,16 +304,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
                 .map(|argument| ResolvedArgument::exact(argument, "read-only workspace")),
         );
     }
-    if let Some(print) = claude_print {
-        apply_claude_print_policy(
-            &mut arguments,
-            print,
-            mcp.as_ref().map(|mcp| mcp.server_name),
-            approved_tools,
-            approved_external_tools,
-            claude_account_services,
-        )?;
-    } else if let Some(mcp) = mcp.as_ref() {
+    if let Some(mcp) = mcp.as_ref() {
         apply_tool_approvals(
             agent_id,
             &mut arguments,
@@ -347,22 +314,6 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         )?;
     } else if !approved_tools.is_empty() || !approved_external_tools.is_empty() {
         return Err(InvocationError::InvalidMcpEndpoint);
-    }
-
-    if let Some(seconds) = mcp_tool_timeout_seconds {
-        let server = mcp
-            .as_ref()
-            .ok_or(InvocationError::InvalidMcpEndpoint)?
-            .server_name;
-        if agent_id == "codex" {
-            arguments.extend([
-                ResolvedArgument::exact("-c", "wait for long TermLoop tool calls"),
-                ResolvedArgument::exact(
-                    format!("mcp_servers.{server}.tool_timeout_sec={seconds}"),
-                    "wait for long TermLoop tool calls",
-                ),
-            ]);
-        }
     }
 
     let cargo_shard_key = observation
@@ -398,7 +349,6 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             environment = environment.with_explicit(variable, path);
         }
     }
-    let mcp_is_present = mcp.is_some();
     if let Some(mcp) = mcp {
         environment = environment.with_explicit("TERMLOOP_MCP_TOKEN", mcp.token);
     }
@@ -408,28 +358,8 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
             settings.claude_window_tokens.to_string(),
         );
     }
-    if let Some(seconds) = mcp_tool_timeout_seconds.filter(|_| agent_id == "claude") {
-        let milliseconds = (u64::from(seconds) * 1_000).to_string();
-        environment = environment
-            .with_explicit(CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE, &milliseconds)
-            .with_explicit(CLAUDE_MCP_TOOL_IDLE_TIMEOUT_VARIABLE, &milliseconds);
-    }
-    // Print mode starts before a server is connected and may never see its
-    // tools. The launch's own is waited for with `sleep`, where there is a
-    // shell.
-    let cannot_wait =
-        claude_print.is_some_and(|print| mcp_is_present && !print.tools.contains(&"Bash"));
-    if claude_account_services || cannot_wait {
-        environment = environment.with_explicit(CLAUDE_MCP_NONBLOCKING_VARIABLE, "0");
-    }
-    if claude_print.is_some() && agent_id == "claude" {
-        environment = environment.with_explicit(CLAUDE_NO_GIT_SNAPSHOT_VARIABLE, "1");
-    }
     if let Some(context) = session_start_context {
-        environment = environment.with_explicit(
-            termloop_agents::CLAUDE_SESSION_START_CONTEXT_VARIABLE,
-            context,
-        );
+        environment = environment.with_explicit(termloop_agents::CLAUDE_SESSION_START_CONTEXT_VARIABLE, context);
     }
 
     // One resolution against the exact launch environment feeds both
@@ -449,28 +379,19 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         }
     }
     if agent_id == "opencode" {
-        configure_opencode_launch(
-            &target,
-            &mut arguments,
-            &mut environment,
-            model,
-            permission,
-            reasoning,
-        );
+        configure_opencode_launch(&target, &mut arguments, &mut environment, model, permission, reasoning);
     }
 
     // OpenCode accepts its first message through --prompt. Codex submits image
     // prompts through argv too. Neither should receive a second terminal turn.
-    let prompt_argument =
-        agent_id == "opencode" || (agent_id == "codex" && !attachments.is_empty());
+    let prompt_argument = agent_id == "opencode"
+        || (agent_id == "codex" && !attachments.is_empty());
     let prompt_delivery = if prompt_argument {
         "providerPromptArgument"
     } else {
         "terminalInput"
     };
-    if agent_id == "opencode"
-        && let Some(prompt) = prompt
-    {
+    if agent_id == "opencode" && let Some(prompt) = prompt {
         arguments.push(ResolvedArgument::exact(
             format!("--prompt={prompt}"),
             "initial prompt",
@@ -582,11 +503,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
         transport: if prompt.is_some() {
             transport(
                 prompt_delivery,
-                if prompt_argument {
-                    &delivered
-                } else {
-                    &terminal_delivery
-                },
+                if prompt_argument { &delivered } else { &terminal_delivery },
             )
         } else if let Some(instructions) = delivered_provider_instructions {
             transport(

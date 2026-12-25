@@ -8,21 +8,6 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   forkUnavailable: "The task agent fork could not start.",
   evaluatorUnavailable: "The evaluator could not start.",
   evaluationCapacity: "All task evaluation slots are busy.",
-  noEvaluatorAgent: "No agent configured for this Project can run the evaluator.",
-  teamAgentMissing: "The Team agent this step names does not exist on this server.",
-  teamAgentUnavailable: "The Team agent this step names cannot run on this server.",
-  outsideToolNotAllowed: "The Team agent this step names uses an outside tool that is not allowed on this server.",
-  runEnvironmentMissing: "This step's agent runs commands, but the Project has no run environment turned on.",
-  containerRuntimeUnavailable: "The server cannot run containers now.",
-  engineMemory: "Docker has no memory free for it now. It starts when there is enough.",
-  engineRestarting: "Docker is being given more memory. It starts after that.",
-  runImageMissing: "The run environment's image is not on the server.",
-  runContainerFailed: "The container for this step's commands could not be started.",
-  runDiskLimit: "This step's run used more disk than the run environment allows and was stopped.",
-  runCacheMissing: "The Project's dependency cache is gone from the container engine and must be warmed again.",
-  runNetworkUnavailable: "The server's container engine cannot limit this step's commands to the allowed hosts.",
-  runProxyImageMissing: "The proxy image this step's allowed hosts need is not on the server.",
-  runProxyFailed: "The proxy for this step's allowed hosts could not be started.",
 };
 
 export function PlaybookEvaluationStatus(props: {

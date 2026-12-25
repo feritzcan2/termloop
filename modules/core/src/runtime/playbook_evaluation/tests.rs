@@ -163,11 +163,6 @@ fn evaluator(runtime: &mut CoreRuntime, claim: &StewardRoutineClaim) {
                 pull_request_number: None,
                 rewound_to: None,
                 steward_wake: None,
-                exit_taken: None,
-                commands: None,
-                reading_only: false,
-                trial: false,
-                team_agent_id: None,
             },
         )
         .unwrap();

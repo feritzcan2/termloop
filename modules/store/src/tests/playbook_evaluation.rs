@@ -1,7 +1,7 @@
 use super::*;
 use termloop_domain::{PlaybookEvaluationOutcome as Outcome, PlaybookEvaluationRecord};
 
-pub(crate) fn evaluation(id: &str, time: u64) -> PlaybookEvaluationRecord {
+pub(super) fn evaluation(id: &str, time: u64) -> PlaybookEvaluationRecord {
     PlaybookEvaluationRecord {
         id: id.into(),
         project_id: "project-a".into(),
@@ -24,11 +24,6 @@ pub(crate) fn evaluation(id: &str, time: u64) -> PlaybookEvaluationRecord {
         pull_request_number: None,
         rewound_to: None,
         steward_wake: None,
-        exit_taken: None,
-        commands: None,
-        reading_only: false,
-        trial: false,
-        team_agent_id: None,
     }
 }
 

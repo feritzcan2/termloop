@@ -1,52 +1,21 @@
 #![forbid(unsafe_code)]
 
 mod azure_pr_checks;
-mod branch_heads;
-mod change_pull_requests;
 mod claude_usage;
-mod commit_checks;
 mod github_accounts;
-mod github_app;
 mod integration_status;
 mod issue_key_pull_requests;
 mod jira;
 mod jira_browse;
 mod jira_write;
-mod merged_pull_requests;
 mod openai_voice;
-mod pull_request_action_comment;
 mod pull_request_changes;
-mod pull_request_commit_author;
-mod pull_request_facts;
-mod pull_request_landings;
 mod pull_request_people;
-mod pull_request_verdict_comment;
-mod pull_request_verdicts;
-mod pull_request_watch;
 mod repository_pull_requests;
-mod stored_token_reads;
-mod tracked_branch_pull_requests;
 
-pub use branch_heads::BranchHead;
 pub use claude_usage::{
     AgentUsageWindow, AgentUsageWindowKind, ClaudeUsageError, claude_keychain_service,
     claude_oauth_usage,
-};
-pub use commit_checks::{CommitCheck, CommitCheckState, CommitChecks};
-#[cfg(feature = "test-support")]
-pub use github_app::test_support as github_app_test_support;
-pub use github_app::{
-    AgentGitHubAction, AgentGitHubAnswer, AgentGitHubRequest, GITHUB_APP_REQUEST_TIMEOUT,
-    GitHubActor, GitHubAppApi, GitHubAppApiFailure, GitHubAppApiMethod, GitHubAppApiRequest,
-    GitHubAppApiResponse, GitHubAppBotAuthor, GitHubAppConnection, GitHubAppContentsAccess,
-    GitHubAppFailure, GitHubAppIdentity, GitHubAppInstallation, GitHubAppManifest,
-    GitHubAppManifestError, GitHubAppRegistration, GitHubDiscoveredRepository,
-    GitHubDiscoveredToken, GitHubListedRepository, GitHubPermissionAccess, GitHubPermissionState,
-    GitHubRepositoryList, GitHubRepositorySource, GitHubStoredToken, GitHubTokenAccount,
-    GitHubTokenCheckFailure, GitHubTokenKind, GitHubTokenPermission, GitHubTokenPermissionCheck,
-    GitHubTokenRepositoryStatus, GitHubTokenState, GitHubTokenStatus, LivePullRequest,
-    NewPullRequest, OpenedPullRequest, stored_tokens_from_private_document,
-    stored_tokens_to_private_document,
 };
 pub use openai_voice::{OpenAiVoiceService, VoiceProviderError};
 
@@ -56,7 +25,6 @@ pub use integration_status::{
     probe_azure_devops_cli, probe_github_cli, valid_azure_devops_personal_access_token,
 };
 
-pub use pull_request_commit_author::CommitAuthor;
 pub use pull_request_people::{MAX_PULL_REQUEST_PEOPLE, PullRequestPeople};
 
 pub use issue_key_pull_requests::{
@@ -88,38 +56,6 @@ pub use jira_write::{
 
 pub use repository_pull_requests::{
     RepositoryPullRequest, RepositoryPullRequestFilter, RepositoryPullRequestList,
-};
-
-pub use tracked_branch_pull_requests::{
-    MAX_TRACKED_BASE_BRANCHES, MAX_TRACKED_BRANCH_PULL_REQUESTS, PullRequestAuthorAssociation,
-    PullRequestOpener, TrackedBranchPullRequest, TrackedBranchPullRequestList,
-    valid_tracked_base_branch,
-};
-
-pub use change_pull_requests::{
-    ChangeCommit, ChangeDiffOf, ChangePullRequestFacts, MAX_CHANGE_COMMITS, MAX_CHANGE_DIFF_FILES,
-    MAX_CHANGE_DIFF_LINES, MAX_CHANGE_FACTS_PULL_REQUESTS, change_commit_message,
-};
-
-pub use merged_pull_requests::MergedPullRequestList;
-pub use pull_request_landings::{
-    CommitComparison, FollowedPullRequestState, MAX_FOLLOWED_PULL_REQUESTS,
-    MAX_MERGED_PULL_REQUESTS_PER_BRANCH, MergedPullRequest, TrackedBranchMerges,
-};
-
-pub use pull_request_action_comment::pull_request_action_marker;
-pub use pull_request_verdicts::{
-    CommitStatusState, CommitStatusWrite, GitHubWriteFailure,
-    PULL_REQUEST_VERDICT_COMMENT_MAX_BYTES, VERDICT_STATUS_CONTEXT_PREFIX,
-    VERDICT_STATUS_DESCRIPTION_MAX_CHARS, VerdictCommentEvaluator, VerdictCommentFix,
-    VerdictCommentStep, VerdictCommentVerdict, neutralized_text, plain_status_description,
-    render_verdict_comment, verdict_status_context,
-};
-
-pub use pull_request_facts::PullRequestFacts;
-pub use pull_request_watch::{
-    FailedCheck, MAX_FEEDBACK_TEXTS, MAX_WATCHED_PULL_REQUESTS, ReviewFeedback, ReviewFeedbackKind,
-    WatchedPullRequest,
 };
 
 pub use pull_request_changes::{
@@ -165,11 +101,6 @@ pub struct GitHubRepository {
 }
 
 impl GitHubRepository {
-    /// `owner/name`, only when both are valid GitHub path segments.
-    pub fn from_slug(value: &str) -> Option<Self> {
-        parse_name_with_owner(value)
-    }
-
     /// The browse URL of one commit of this repository.
     pub fn commit_url(&self, oid: &str) -> String {
         format!(
@@ -681,22 +612,14 @@ fn github_cli_request(
         .environment("NO_COLOR", "1"))
 }
 
-/// A typed pause of one identity's requests, and until when.
-pub(crate) type GitHubSuppression =
-    Arc<Mutex<Option<(ProviderFailure, termloop_platform::MonotonicDeadline)>>>;
-
 #[derive(Clone)]
 pub struct GitHubClient {
     registry_directory: PathBuf,
     discovery: Arc<OnceLock<()>>,
     discovery_gate: Arc<Mutex<()>>,
     sequence: Arc<AtomicU64>,
-    suppression: GitHubSuppression,
+    suppression: Arc<Mutex<Option<(ProviderFailure, termloop_platform::MonotonicDeadline)>>>,
     accounts: github_accounts::GitHubAccountRouter,
-    app: github_app::GitHubAppConnection,
-    /// Set only on a clone that acts as the App on one repository: its
-    /// requests carry this token and no other account is ever tried.
-    repository_token: Option<github_app::RepositoryToken>,
 }
 
 impl std::fmt::Debug for GitHubClient {
@@ -718,8 +641,6 @@ impl GitHubClient {
             sequence: Arc::new(AtomicU64::new(0)),
             suppression: Arc::new(Mutex::new(None)),
             accounts: github_accounts::GitHubAccountRouter::default(),
-            app: github_app::GitHubAppConnection::default(),
-            repository_token: None,
         }
     }
 
@@ -738,20 +659,6 @@ impl GitHubClient {
         if queries.is_empty() || queries.len() > MAX_BATCH_QUERIES {
             return Err(ProviderFailure::ProviderFailure);
         }
-        if queries
-            .iter()
-            .any(|query| self.app.may_have_stored_token(&query.repository.owner))
-        {
-            return self.query_with_stored_tokens(queries, timeout.min(Duration::from_secs(8)));
-        }
-        self.query_as_one(queries, timeout)
-    }
-
-    fn query_as_one(
-        &self,
-        queries: &[PullRequestQuery],
-        timeout: Duration,
-    ) -> Result<Vec<PullRequestQueryResult>, ProviderFailure> {
         self.check_suppression()?;
         let result = self.query_by_owner(queries, timeout.min(Duration::from_secs(8)));
         let suppression_failure = result

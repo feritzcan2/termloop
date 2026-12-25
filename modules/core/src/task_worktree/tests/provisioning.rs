@@ -473,7 +473,6 @@ fn provisioning_overlap_uses_filesystem_identity_for_symlinked_registered_checko
         &fixture.project_directory,
         None,
         false,
-        None,
     );
     assert!(matches!(observed, Err(CoreError::WorktreePathConflict)));
 }
@@ -527,7 +526,6 @@ fn provisioning_overlap_falls_back_to_recorded_paths_for_missing_checkouts() {
         &fixture.project_directory,
         None,
         false,
-        None,
     );
     assert!(matches!(observed, Err(CoreError::WorktreePathConflict)));
 }

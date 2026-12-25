@@ -7,21 +7,17 @@ mod context_bank;
 mod dev_profile_identity;
 mod diagnostic_log;
 mod directory_browser;
-mod docker_desktop;
 mod env;
 mod fs;
-mod host_addresses;
 mod keep_awake;
 mod launch_target;
 mod managed_process;
 mod path;
-mod piped_process;
 mod private_command;
 mod private_snapshot;
 mod process;
 mod process_directory;
 mod process_tree;
-mod resource_usage;
 mod runtime;
 mod secure_credentials;
 mod shared_entries;
@@ -52,8 +48,7 @@ pub use access_crypto::{
 pub use agent_history_fs::{
     BoundedHistoryFile, BoundedHistoryFileSlices, BoundedHistoryFileWindow,
     discover_bounded_history_files, discover_bounded_history_files_cancellable,
-    read_bounded_history_file_after, read_bounded_history_file_slices,
-    read_bounded_history_file_window,
+    read_bounded_history_file_slices, read_bounded_history_file_window,
 };
 pub use context_bank::{
     ContextBankCatalog, ContextBankCatalogItem, ContextBankError, ContextBankFile,
@@ -65,20 +60,17 @@ pub use directory_browser::{
     BrowsedDirectory, BrowsedDirectoryEntry, BrowsedDirectoryKind, browse_directory,
     default_projects_root, user_home_directory,
 };
-pub use docker_desktop::docker_desktop_settings_file;
 pub use env::{
     LaunchEnvironment, gemini_cli_system_defaults_path, gemini_cli_system_defaults_source_present,
 };
 pub use fs::{
-    SweptDirectory, append_private_line, atomic_replace_file_preserving_permissions,
-    atomic_replace_private_file, backup_and_atomic_replace_private_file, clear_directory_files,
-    create_private_file, ensure_private_directory, interrupted_replace_leftovers,
-    link_or_copy_private_file, plain_file_names_if_present, read_bounded_file,
-    read_bounded_file_if_present, read_file_tail_if_present, remove_dir_if_empty,
-    remove_file_if_present, runtime_directory, state_directory, sweep_directory_files,
-    take_bounded_file, write_mounted_file, write_private_file,
+    SweptDirectory, atomic_replace_file_preserving_permissions, atomic_replace_private_file,
+    backup_and_atomic_replace_private_file, create_private_file, ensure_private_directory,
+    interrupted_replace_leftovers, link_or_copy_private_file, plain_file_names_if_present,
+    read_bounded_file, read_bounded_file_if_present, read_file_tail_if_present,
+    remove_dir_if_empty, remove_file_if_present, runtime_directory, state_directory,
+    sweep_directory_files, take_bounded_file, write_private_file,
 };
-pub use host_addresses::host_ipv4_addresses;
 pub use keep_awake::{
     KeepAwakeError, KeepAwakeHold, KeepAwakeOverride, KeepAwakeRequest, keep_awake_overrides,
     keep_awake_supported, release_stale_keep_awake,
@@ -100,30 +92,23 @@ pub use path::{
     path_entry_state, resolve_existing_directory_within, sibling_directory_path,
     subprocess_path_argument,
 };
-pub use piped_process::{PipedProcess, spawn_piped};
 pub use private_command::{
     PrivateCommandExit, PrivateCommandFailure, PrivateCommandRequest, run_private_command,
 };
 pub use private_snapshot::{atomic_replace_private_snapshot, remove_atomic_replace_temporaries};
 pub use process::{
-    Cancellation, CommandOutcome, CommandOutputTail, CommandProbe, CommandRequest,
-    CommandTermination, ResolvedExecutable, current_executable, os_string_from_process_bytes,
-    path_from_process_bytes, path_owner, probe_command, process_bytes_from_os_str,
-    resolve_executable, run_command, run_command_keeping_tail, sibling_executable,
+    CommandOutcome, CommandProbe, CommandRequest, CommandTermination, ResolvedExecutable,
+    current_executable, os_string_from_process_bytes, path_from_process_bytes, probe_command,
+    process_bytes_from_os_str, resolve_executable, run_command, sibling_executable,
 };
 pub use process_directory::process_working_directory;
 pub use process_tree::{ProcessTreeGuard, SignalDelivery, attach_process_tree_guard};
-pub use resource_usage::{
-    RunningProcess, available_memory_bytes, boot_identity, directory_disk_usage, free_disk_bytes,
-    own_open_file_count, process_environment_value, process_memory_bytes, running_processes,
-    total_memory_bytes,
-};
 pub use runtime::{
     MonotonicDeadline, current_epoch_ms, default_shell, generate_capability_token,
     generate_opaque_id, generate_opaque_runtime_token, generate_runtime_epoch, generate_uuid_v4,
     posix_hook_command, powershell_or_posix_hook_command, reserve_loopback_port, shell_command,
     shell_command_with_setup_marker, terminate_for_unrecoverable_runtime_stall,
-    wait_for_daemon_shutdown_signal, with_jitter,
+    wait_for_daemon_shutdown_signal,
 };
 pub use secure_credentials::{
     NativeSecureCredentialStore, PersistentSecureCredentialStore, SecureCredentialError,
@@ -199,19 +184,6 @@ pub mod test_support {
         crate::process::resolved_executable_from_path(path)
     }
 
-    /// Fails unless the file and its directory are closed to every other OS
-    /// user, where the host expresses that in permission bits.
-    pub fn assert_private_file(path: &Path) {
-        assert!(path.is_file());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode(path), 0o600);
-            assert_eq!(mode(path.parent().unwrap()), 0o700);
-        }
-    }
-
     pub fn create_directory_symlink(target: &Path, link: &Path) -> Result<(), PlatformError> {
         #[cfg(unix)]
         std::os::unix::fs::symlink(target, link)?;
@@ -266,12 +238,6 @@ pub mod test_support {
             std::fs::write(&path, _windows_body)?;
             Ok(path)
         }
-    }
-
-    /// Like `write_cli_fixture`, for a script that needs its arguments byte by
-    /// byte. False where the host has no POSIX shell.
-    pub fn write_posix_cli_fixture(directory: &Path, name: &str, body: &str) -> bool {
-        cfg!(unix) && write_cli_fixture(directory, name, body, "").is_ok()
     }
 
     /// Runs a fixture script under a real shell that stays alive for PTY tests.

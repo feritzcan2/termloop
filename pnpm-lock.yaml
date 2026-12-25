@@ -309,37 +309,6 @@ importers:
         specifier: 7.0.2
         version: 7.0.2
 
-  clients/web:
-    dependencies:
-      '@termloop/contract':
-        specifier: workspace:*
-        version: link:../../contract/generated/typescript
-      '@xterm/xterm':
-        specifier: 6.0.0
-        version: 6.0.0
-      react:
-        specifier: 19.1.1
-        version: 19.1.1
-      react-dom:
-        specifier: 19.1.1
-        version: 19.1.1(react@19.1.1)
-    devDependencies:
-      '@types/react':
-        specifier: 19.1.10
-        version: 19.1.10
-      '@types/react-dom':
-        specifier: 19.1.7
-        version: 19.1.7(@types/react@19.1.10)
-      esbuild:
-        specifier: 0.28.1
-        version: 0.28.1
-      typescript:
-        specifier: 7.0.2
-        version: 7.0.2
-      vitest:
-        specifier: 3.2.4
-        version: 3.2.4(@types/debug@4.1.13)(@types/node@26.4.1)(jiti@2.7.0)(jsdom@26.1.0)(lightningcss@1.33.0)(msw@2.15.0(@types/node@26.4.1)(typescript@7.0.2))(terser@5.50.0)(yaml@2.9.0)
-
   contract/generated/typescript:
     devDependencies:
       typescript:

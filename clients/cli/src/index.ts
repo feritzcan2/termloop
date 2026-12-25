@@ -2,7 +2,6 @@
 import {
   TermLoopControlClient,
   TermLoopControlError,
-  type AccessBrowserSetParams,
   type AccessDeviceRevokeParams,
   type AccessEnableParams,
   type AccessPairCreateParams,
@@ -34,15 +33,11 @@ import {
 } from "@termloop/contract/current";
 import WebSocket from "ws";
 import { defaultRuntimeFile, readDiscovery } from "./platform/discovery.js";
-import { parseDaemonProduct, runDaemonService, type DaemonProduct, type DaemonServiceAction } from "./platform/daemon-service.js";
+import { runDaemonService, type DaemonServiceAction } from "./platform/daemon-service.js";
 import { isMainModule } from "./platform/main-module.js";
-import { readTextFile } from "./platform/read-file.js";
-import { AGENT_COMMANDS, AGENT_METHODS, isAgentCommand, parseAgentArgs, runAgent, type AgentCommand, type AgentParams } from "./agent-auth.js";
-import { interruptSignal, readHiddenLine, readPipedLine, sleep, stdinIsTty, writeProgress } from "./platform/terminal-input.js";
-import { TEAMS_COMMANDS, TEAMS_GROUPS, isTeamsCommand, TEAMS_METHODS, examplePlaybookText, parseTeamsArgs, plain, runTeams, safeJson, type TeamsCommand, type TeamsParams } from "./teams.js";
 
 type ServiceCommand = `service-${DaemonServiceAction}`;
-type CliCommand = TeamsCommand | AgentCommand | "version" | "capabilities" | "ping" | "access-status" | "access-enable" | "access-disable" | "access-pair" | "access-list" | "access-revoke" | "access-browser" | ServiceCommand | "project-create" | "project-list" | "project-update" | "project-delete" | "pr-list" | "task-list" | "task-inspect-archive" | "task-archive" | "task-abandon-archive" | "task-restore" | "task-archived-context" | "task-bind-branch" | "task-provision-worktree" | "task-inspect-cleanup" | "task-cleanup" | "terminal-launch" | "agent-launch" | "session-list" | "session-list-archived" | "session-inspect-archive" | "session-archive" | "session-restore-archived" | "session-delete-archived" | "session-rename" | "session-terminate" | "session-resume" | "session-fork" | "session-close";
+type CliCommand = "version" | "capabilities" | "ping" | "access-status" | "access-enable" | "access-disable" | "access-pair" | "access-list" | "access-revoke" | ServiceCommand | "project-create" | "project-list" | "project-update" | "project-delete" | "pr-list" | "task-list" | "task-inspect-archive" | "task-archive" | "task-abandon-archive" | "task-restore" | "task-archived-context" | "task-bind-branch" | "task-provision-worktree" | "task-inspect-cleanup" | "task-cleanup" | "terminal-launch" | "agent-launch" | "session-list" | "session-list-archived" | "session-inspect-archive" | "session-archive" | "session-restore-archived" | "session-delete-archived" | "session-rename" | "session-terminate" | "session-resume" | "session-fork" | "session-close";
 type CliBase = {
   json: boolean;
   url: string | undefined;
@@ -50,14 +45,11 @@ type CliBase = {
   runtimeFile: string;
 };
 export type CliOptions =
-  | (CliBase & { command: TeamsCommand; params: TeamsParams })
-  | (CliBase & { command: AgentCommand; params: AgentParams })
-  | (CliBase & { command: ServiceCommand; params: { serverBinary?: string; product?: DaemonProduct } })
+  | (CliBase & { command: ServiceCommand; params: { serverBinary?: string } })
   | (CliBase & { command: "version" | "capabilities" | "ping" | "access-status" | "access-disable" | "access-list" | "project-list" | "session-list"; params: EmptyParams })
   | (CliBase & { command: "access-enable"; params: AccessEnableParams })
   | (CliBase & { command: "access-pair"; params: AccessPairCreateParams })
   | (CliBase & { command: "access-revoke"; params: AccessDeviceRevokeParams })
-  | (CliBase & { command: "access-browser"; params: AccessBrowserSetParams })
   | (CliBase & { command: "project-create"; params: ProjectCreateParams })
   | (CliBase & { command: "project-update"; params: ProjectUpdateDetailsParams })
   | (CliBase & { command: "project-delete"; params: ProjectDeleteParams })
@@ -84,13 +76,12 @@ export type CliOptions =
 export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
   const json = argv.includes("--json");
   const positional = argv.filter((arg) => !arg.startsWith("--"));
-  const grouped = positional[0] === "access" || positional[0] === "service" || positional[0] === "agent" || (TEAMS_GROUPS as readonly string[]).includes(positional[0] ?? "");
-  const command = (grouped && positional[1]
+  const command = ((positional[0] === "access" || positional[0] === "service") && positional[1]
     ? `${positional[0]}-${positional[1]}`
     : positional[0]) as CliCommand | undefined;
-  const commands: CliCommand[] = ["version", "capabilities", "ping", "access-status", "access-enable", "access-disable", "access-pair", "access-list", "access-revoke", "access-browser", "service-install", "service-start", "service-stop", "service-status", "service-uninstall", "project-create", "project-list", "project-update", "project-delete", "pr-list", "task-list", "task-inspect-archive", "task-archive", "task-abandon-archive", "task-restore", "task-archived-context", "task-bind-branch", "task-provision-worktree", "task-inspect-cleanup", "task-cleanup", "terminal-launch", "agent-launch", "session-list", "session-list-archived", "session-inspect-archive", "session-archive", "session-restore-archived", "session-delete-archived", "session-rename", "session-terminate", "session-resume", "session-fork", "session-close", ...TEAMS_COMMANDS, ...AGENT_COMMANDS];
+  const commands: CliCommand[] = ["version", "capabilities", "ping", "access-status", "access-enable", "access-disable", "access-pair", "access-list", "access-revoke", "service-install", "service-start", "service-stop", "service-status", "service-uninstall", "project-create", "project-list", "project-update", "project-delete", "pr-list", "task-list", "task-inspect-archive", "task-archive", "task-abandon-archive", "task-restore", "task-archived-context", "task-bind-branch", "task-provision-worktree", "task-inspect-cleanup", "task-cleanup", "terminal-launch", "agent-launch", "session-list", "session-list-archived", "session-inspect-archive", "session-archive", "session-restore-archived", "session-delete-archived", "session-rename", "session-terminate", "session-resume", "session-fork", "session-close"];
   if (!command || !commands.includes(command)) {
-    throw new Error("usage: termloopctl <version|capabilities|ping|access <status|enable|disable|pair|list|revoke|browser>|service <install|start|stop|status|uninstall>|project-create|project-list|project-update|project-delete|pr-list|task-list|task-inspect-archive|task-archive|task-abandon-archive|task-restore|task-archived-context|task-bind-branch|task-provision-worktree|task-inspect-cleanup|task-cleanup|terminal-launch|agent-launch|session-list|session-list-archived|session-inspect-archive|session-archive|session-restore-archived|session-delete-archived|session-rename|session-terminate|session-resume|session-fork|session-close|source <create|update|list|delete|refresh>|playbook <apply|show|runtime>|evaluator <show|set|clear>|teams status|developers|work <start|list|cancel>|agent <status|install|login|logout>> [options]");
+    throw new Error("usage: termloopctl <version|capabilities|ping|access <status|enable|disable|pair|list|revoke>|service <install|start|stop|status|uninstall>|project-create|project-list|project-update|project-delete|pr-list|task-list|task-inspect-archive|task-archive|task-abandon-archive|task-restore|task-archived-context|task-bind-branch|task-provision-worktree|task-inspect-cleanup|task-cleanup|terminal-launch|agent-launch|session-list|session-list-archived|session-inspect-archive|session-archive|session-restore-archived|session-delete-archived|session-rename|session-terminate|session-resume|session-fork|session-close> [options]");
   }
   const option = (name: string) => {
     const index = argv.indexOf(name);
@@ -101,20 +92,10 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
   const runtimeFile = option("--runtime") ?? defaultRuntimeFile(env);
   const required = (name: string) => option(name) ?? (() => { throw new Error(`missing ${name}`); })();
   const base = { json, url, token, runtimeFile };
-  if (isTeamsCommand(command)) {
-    const params = parseTeamsArgs(command, argv);
-    return { ...base, command: params.command, params };
-  }
-  if (isAgentCommand(command)) {
-    const params = parseAgentArgs(command, argv);
-    return { ...base, command: params.command, params };
-  }
   if (command.startsWith("service-")) {
     const serverBinary = option("--server");
     if (command !== "service-install" && serverBinary) throw new Error("--server is valid only for service install");
-    if (command !== "service-install" && argv.includes("--product")) throw new Error("--product is valid only for service install");
-    const product = argv.includes("--product") ? parseDaemonProduct(option("--product") ?? "") : undefined;
-    return { ...base, command: command as ServiceCommand, params: { ...(serverBinary ? { serverBinary } : {}), ...(product ? { product } : {}) } };
+    return { ...base, command: command as ServiceCommand, params: { ...(serverBinary ? { serverBinary } : {}) } };
   }
   if (command === "access-enable") {
     const rawPort = option("--port");
@@ -128,28 +109,6 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
     return { ...base, command, params: { name: required("--name"), scope } };
   }
   if (command === "access-revoke") return { ...base, command, params: { deviceId: required("--device") } };
-  if (command === "access-browser") {
-    const webRoot = option("--web-root");
-    const clearWebRoot = argv.includes("--clear-web-root");
-    const origins = argv.flatMap<string>((value, index) => {
-      const origin = argv[index + 1];
-      return value === "--allow-origin" && origin ? [origin] : [];
-    });
-    const clearOrigins = argv.includes("--clear-origins");
-    if (webRoot !== undefined && clearWebRoot) throw new Error("use either --web-root or --clear-web-root");
-    if (origins.length > 0 && clearOrigins) throw new Error("use either --allow-origin or --clear-origins");
-    if (webRoot === undefined && !clearWebRoot && origins.length === 0 && !clearOrigins) {
-      throw new Error("access browser needs --web-root <dir>, --clear-web-root, --allow-origin <origin> (repeatable), or --clear-origins");
-    }
-    return {
-      ...base,
-      command,
-      params: {
-        ...(webRoot !== undefined ? { webRoot } : clearWebRoot ? { webRoot: null } : {}),
-        ...(origins.length > 0 ? { allowedOrigins: origins } : clearOrigins ? { allowedOrigins: [] } : {}),
-      },
-    };
-  }
   if (command === "project-create") return { ...base, command, params: { name: required("--name"), folderPath: required("--folder") } };
   if (command === "project-update") return { ...base, command, params: { projectId: required("--project"), name: required("--name"), folderPath: required("--folder") } };
   if (command === "project-delete") return { ...base, command, params: { projectId: required("--project") } };
@@ -237,7 +196,7 @@ export function parseArgs(argv: string[], env: NodeJS.ProcessEnv): CliOptions {
 export function methodFor(command: CliOptions["command"]): Method {
   const methods: Partial<Record<CliOptions["command"], Method>> = {
     version: "system.version", capabilities: "system.capabilities", ping: "system.ping",
-    "access-status": "access.status", "access-enable": "access.enable", "access-disable": "access.disable", "access-pair": "access.pairCreate", "access-list": "access.deviceList", "access-revoke": "access.deviceRevoke", "access-browser": "access.browserSet",
+    "access-status": "access.status", "access-enable": "access.enable", "access-disable": "access.disable", "access-pair": "access.pairCreate", "access-list": "access.deviceList", "access-revoke": "access.deviceRevoke",
     "project-create": "project.create", "project-list": "project.list", "project-update": "project.updateDetails", "project-delete": "project.delete", "terminal-launch": "session.launchTerminal",
     "pr-list": "gitHost.pullRequestList",
     "task-list": "task.list",
@@ -252,12 +211,6 @@ export function methodFor(command: CliOptions["command"]): Method {
     "task-cleanup": "task.cleanupWorktree",
     "agent-launch": "session.launchAgent", "session-list": "session.list", "session-list-archived": "session.listArchived", "session-inspect-archive": "session.inspectArchive", "session-archive": "session.archive", "session-restore-archived": "session.restoreArchived", "session-delete-archived": "session.deleteArchived", "session-rename": "session.rename", "session-terminate": "session.terminate", "session-resume": "session.resumeAgent", "session-fork": "session.forkAgent", "session-close": "session.close"
   };
-  if (isAgentCommand(command)) return AGENT_METHODS[command];
-  if (isTeamsCommand(command)) {
-    const method = TEAMS_METHODS[command];
-    if (!method) throw new Error(`${command} reads several control methods`);
-    return method;
-  }
   const method = methods[command];
   if (!method) throw new Error(`${command} is a local service command`);
   return method;
@@ -268,43 +221,15 @@ export async function run(options: CliOptions): Promise<void> {
     const result = await runDaemonService(
       options.command.slice("service-".length) as DaemonServiceAction,
       options.params.serverBinary,
-      options.params.product,
     );
-    console.log(options.json ? safeJson(result) : formatHumanOutput(options.command, result));
-    return;
-  }
-  if (isTeamsOptions(options) && "printExample" in options.params) {
-    process.stdout.write(examplePlaybookText());
+    console.log(options.json ? JSON.stringify(result) : formatHumanOutput(options.command, result));
     return;
   }
   const discovery = options.url && options.token ? undefined : await readDiscovery(options.runtimeFile);
   const client = new TermLoopControlClient(options.url ?? discovery!.controlUrl, options.token ?? discovery!.token, (url) => new WebSocket(url) as never);
   try {
-    if (isTeamsOptions(options)) {
-      const output = await runTeams(client, options.params, readTextFile);
-      console.log(options.json ? safeJson(output.json) : output.human);
-      return;
-    }
-    if (isAgentOptions(options)) {
-      const interrupt = interruptSignal();
-      try {
-        const output = await runAgent(client, options.params, {
-          stdinIsTty: stdinIsTty(),
-          readHiddenLine,
-          readPipedLine,
-          progress: writeProgress,
-          sleep,
-          now: Date.now,
-          interrupt: interrupt.signal,
-        });
-        console.log(options.json ? safeJson(output.json) : output.human);
-      } finally {
-        interrupt.dispose();
-      }
-      return;
-    }
     const result = await callForOptions(client, options);
-    if (options.json) console.log(safeJson(result));
+    if (options.json) console.log(JSON.stringify(result));
     else if (options.command === "ping") console.log("pong");
     else console.log(formatHumanOutput(options.command, result));
   } finally {
@@ -312,20 +237,12 @@ export async function run(options: CliOptions): Promise<void> {
   }
 }
 
-function isTeamsOptions(options: CliOptions): options is Extract<CliOptions, { command: TeamsCommand }> {
-  return isTeamsCommand(options.command);
-}
-
-function isAgentOptions(options: CliOptions): options is Extract<CliOptions, { command: AgentCommand }> {
-  return isAgentCommand(options.command);
-}
-
 function isServiceOptions(options: CliOptions): options is Extract<CliOptions, { command: ServiceCommand }> {
   return options.command.startsWith("service-");
 }
 
 export function formatHumanOutput(command: CliOptions["command"], result: unknown): string {
-  if ((command === "access-status" || command === "access-enable" || command === "access-browser") && isRecord(result)) {
+  if ((command === "access-status" || command === "access-enable") && isRecord(result)) {
     const enabled = result.enabled === true;
     const listening = result.listening === true;
     const port = typeof result.port === "number" ? result.port : undefined;
@@ -338,12 +255,6 @@ export function formatHumanOutput(command: CliOptions["command"], result: unknow
       lines.push(`SSH: use a desktop SSH profile for this host with remote access port ${port}; TermLoop supervises the strict loopback tunnel.`);
     }
     if (typeof result.server_fingerprint === "string") lines.push(`Server fingerprint: ${result.server_fingerprint}`);
-    if (isRecord(result.browser_access)) {
-      const webRoot = result.browser_access.web_root;
-      const origins = Array.isArray(result.browser_access.allowed_origins) ? result.browser_access.allowed_origins : [];
-      lines.push(`Dashboard web root: ${typeof webRoot === "string" ? webRoot : "not served"}`);
-      lines.push(`Allowed browser origins: ${origins.length > 0 ? origins.join(", ") : "none"}`);
-    }
     if (typeof result.error === "string") lines.push(`Error: ${result.error}`);
     return lines.join("\n");
   }
@@ -356,7 +267,7 @@ export function formatHumanOutput(command: CliOptions["command"], result: unknow
       "Verify the fingerprint in the desktop before the one-time code is sent.",
     ].join("\n");
   }
-  return safeJson(result, 2);
+  return JSON.stringify(result, null, 2);
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -390,13 +301,6 @@ async function callForOptions(client: TermLoopControlClient, options: CliOptions
     case "service-stop":
     case "service-status":
     case "service-uninstall": throw new Error("service commands do not use the control plane");
-    case "source-create": case "source-update": case "source-list": case "source-delete": case "source-refresh":
-    case "playbook-apply": case "playbook-show": case "playbook-runtime":
-    case "evaluator-show": case "evaluator-set": case "evaluator-clear": case "teams-status": case "developers":
-    case "work-start": case "work-list": case "work-cancel":
-      throw new Error("Teams commands run through runTeams");
-    case "agent-status": case "agent-install": case "agent-login": case "agent-logout":
-      throw new Error("agent commands run through runAgent");
     case "version": return client.version();
     case "capabilities": return client.capabilities();
     case "ping": return client.ping();
@@ -406,7 +310,6 @@ async function callForOptions(client: TermLoopControlClient, options: CliOptions
     case "access-pair": return client.call("access.pairCreate", options.params);
     case "access-list": return client.call("access.deviceList");
     case "access-revoke": return client.call("access.deviceRevoke", options.params);
-    case "access-browser": return client.call("access.browserSet", options.params);
     case "project-create": return client.call("project.create", options.params);
     case "project-list": return client.call("project.list");
     case "project-update": return client.call("project.updateDetails", options.params);
@@ -457,8 +360,7 @@ if (await isMainModule(import.meta.url, process.argv[1])) {
     await run(parseArgs(process.argv.slice(2), process.env));
   } catch (error) {
     const code = typeof error === "object" && error && "code" in error ? String(error.code) : "clientError";
-    // Daemon text may carry control characters; each line is printed inert.
-    console.error(`${plain(code)}: ${controlErrorMessage(error).split("\n").map(plain).join("\n")}`);
-    process.exitCode = code === "unsupportedVersion" ? 4 : code === "unauthenticated" ? 3 : code === "interrupted" ? 130 : 2;
+    console.error(`${code}: ${controlErrorMessage(error)}`);
+    process.exitCode = code === "unsupportedVersion" ? 4 : code === "unauthenticated" ? 3 : 2;
   }
 }

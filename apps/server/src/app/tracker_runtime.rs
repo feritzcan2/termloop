@@ -1,7 +1,5 @@
-//! Demand-driven Routine deadline supervision. With nothing scheduled this
-//! task performs no periodic work and waits for a runtime wake notification. On
-//! a Teams daemon every write that may move the schedule sends one, and the
-//! task rechecks on its own rarely as a backstop.
+//! Demand-driven Routine deadline supervision. With no active check this task
+//! performs zero periodic work and waits only for a runtime wake notification.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
@@ -21,10 +19,6 @@ const WAKE_DELIVERY_RETRY_MS: u64 = 5_000;
 /// least this often lets checks that fell due during system sleep run soon
 /// after the computer wakes instead of a full sleep-length later.
 const TRACKER_WAKE_MAX: Duration = Duration::from_secs(60);
-/// With nothing scheduled the loop is woken by the writes that can schedule
-/// work. This rare recheck bounds the stall should a write path ever forget to
-/// wake it; one pass is a Core lock and a scan of the Routine configurations.
-const TRACKER_IDLE_RECHECK: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Default)]
 pub(super) struct TrackerReportCapabilityRegistry {
@@ -175,42 +169,20 @@ impl TrackerReportCapabilityRegistry {
 
 pub(super) async fn run_tracker_deadlines(state: AppState) {
     loop {
-        if state.product.is_teams() {
-            super::playbook_fixer::advance(&state).await;
-            super::agent_work::advance(&state).await;
-            super::workflow_assistant::advance(&state).await;
-            super::request::advance(&state).await;
-            super::outside_action::advance(&state).await;
-            super::step_trials::advance(&state).await;
-        }
         super::playbook_evaluation::reap_obsolete_evaluators(&state).await;
         let next_wake = {
             let mut core = state.core.lock().await;
-            let mut dues = vec![
+            match (
                 core.next_tracker_deadline_epoch_ms(),
                 core.next_tracker_schedule_epoch_ms(),
-            ];
-            // Kept by a Desktop daemon, these would wake it again and again.
-            if state.product.is_teams() {
-                let now = termloop_platform::current_epoch_ms();
-                dues.extend([
-                    core.next_fixer_due_epoch_ms(),
-                    core.next_agent_work_due_epoch_ms(),
-                    core.next_workflow_assistant_due_epoch_ms(),
-                    core.next_request_due_epoch_ms(now),
-                    core.next_outside_action_due_epoch_ms(now),
-                    core.next_step_help_due_epoch_ms(),
-                ]);
+            ) {
+                (Some(left), Some(right)) => Some(left.min(right)),
+                (Some(value), None) | (None, Some(value)) => Some(value),
+                (None, None) => None,
             }
-            dues.into_iter().flatten().min()
         };
         let Some(next_wake) = next_wake else {
-            let woken = state.tracker_runtime_wake.notified();
-            if state.product.is_teams() {
-                let _ = tokio::time::timeout(TRACKER_IDLE_RECHECK, woken).await;
-            } else {
-                woken.await;
-            }
+            state.tracker_runtime_wake.notified().await;
             continue;
         };
         let now = termloop_platform::current_epoch_ms();
@@ -229,8 +201,7 @@ pub(super) async fn run_tracker_deadlines(state: AppState) {
                     let due = core.admit_due_steward_wakes(now);
                     // Playbook steps go to their own evaluators and never
                     // wait for the Steward to be idle.
-                    let mut steps = core.admit_due_playbook_steps(now);
-                    steps.extend(core.take_requested_step_trials());
+                    let steps = core.admit_due_playbook_steps(now);
                     if let Ok(mut capabilities) = state.tracker_report_capabilities.lock() {
                         capabilities.retain_current(&core, now);
                     }

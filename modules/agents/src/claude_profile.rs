@@ -101,15 +101,6 @@ const MEMORY_IMPORT: &[u8] = b"@~/.claude/CLAUDE.md\n";
 const SKILLS: &str = "skills";
 const ACCOUNT_SKILLS: &str = "synced";
 
-/// The address of the sign-in whose `.claude.json` is in `folder`.
-pub(crate) fn signed_in_address(folder: &Path) -> Option<String> {
-    let bytes = read_bounded_file_if_present(&folder.join(".claude.json"), STATE_LIMIT).ok()??;
-    let state: Value = serde_json::from_slice(&bytes).ok()?;
-    state["oauthAccount"]["emailAddress"]
-        .as_str()
-        .map(str::to_owned)
-}
-
 fn shared_entry(name: &str) -> bool {
     !name.starts_with('.')
         && !name.starts_with("daemon")

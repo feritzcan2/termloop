@@ -12,39 +12,16 @@ pub use agent_library::{
     valid_agent_profile_id, valid_personal_agent_id,
 };
 
-mod agent_run;
-mod agent_run_activity;
-pub use agent_run::{
-    AGENT_RUN_ASKED_MAX_BYTES, AGENT_RUNS_PER_KIND_MAX, AgentRun, AgentRunKind, AgentRunNote,
-    PAST_AGENT_RUNS_PER_KIND_MAX, PastAgentRun,
-};
-pub use agent_run_activity::{
-    AGENT_RUN_ACTIVITIES_MAX, AGENT_RUN_ACTIVITY_TEXT_MAX_BYTES, AgentRunActivity,
-    AgentRunActivityEntry, AgentRunActivityKind, AgentRunToolInput, SubmissionAnswer,
-};
-
 mod archive;
 pub use archive::{
     SessionArchiveOperation, SessionArchiveOperationState, TaskArchiveOperation,
     TaskArchiveOperationState, TaskArchiveSuspension, TaskArchiveTarget, TaskSuspensionReason,
 };
 
-mod daemon_product;
-pub use daemon_product::{DAEMON_PRODUCT_VARIABLE, DaemonProduct};
-
-mod display_text;
-pub use display_text::{
-    bounded_excerpt, clean_display_text, first_unsafe_display_character,
-    is_unsafe_display_character, normalize_display_name, one_line,
-};
-
 mod configuration_version;
-mod container_help;
 pub use configuration_version::{
-    CONFIGURATION_HISTORY_MAX, CONFIGURATION_HISTORY_MAX_BYTES,
-    CONFIGURATION_VERSION_ALSO_CHANGED_MAX, CONFIGURATION_VERSION_CONTENT_MAX_BYTES,
-    CONFIGURATION_VERSION_SUMMARY_MAX_BYTES, CONFIGURATION_VERSIONS_PER_TARGET_MAX,
-    ConfigurationVersion, ConfigurationVersionSelection,
+    CONFIGURATION_VERSION_CONTENT_MAX_BYTES, CONFIGURATION_VERSION_SUMMARY_MAX_BYTES,
+    CONFIGURATION_VERSIONS_PER_TARGET_MAX, ConfigurationVersion, ConfigurationVersionSelection,
 };
 
 mod relocation;
@@ -75,153 +52,6 @@ pub use workflow::{
     WorkflowStepResultOutcome,
 };
 
-mod change_history;
-pub use change_history::{
-    CHANGE_HISTORY_BRANCHES_MAX, CHANGE_HISTORY_DAYS, CHANGE_HISTORY_EXAMPLES_PER_CLASS,
-    ChangeHistory, ChangeHistoryBranch, ChangeHistoryClass, ChangeHistoryExample,
-    ChangeHistoryFailure, ChangeHistoryHop, ChangePathWatch, ProjectChangeHistory,
-};
-mod developer_contact;
-pub use developer_contact::{
-    CONTACT_NAME_MAX_CHARS, CONTACT_SERVICE_MAX_CHARS, CONTACTS_PER_DEVELOPER_MAX,
-    DeveloperContact, DeveloperContactSource, PlaybookActionRecipient, PlaybookActionSentTo,
-    is_github_service, message_services, same_service, without_addresses,
-};
-mod outside_action;
-pub use outside_action::{
-    OUTSIDE_ACTION_INSTRUCTIONS_MAX_BYTES, OUTSIDE_ACTION_MESSAGE_MAX_BYTES,
-    OUTSIDE_ACTION_SERVICES_MAX, OUTSIDE_ACTION_TOOLS_MAX, OUTSIDE_RUN_TOOLS_MAX,
-    OUTSIDE_SERVICES_MAX, OUTSIDE_TOOL_NAME_MAX_BYTES, OUTSIDE_TOOLS_MAX, OutsideToolSettings,
-    PlaybookAgentAction, outside_action_message, outside_service_key,
-    valid_outside_action_instructions, valid_outside_service, valid_outside_tool,
-};
-mod request;
-pub use request::{
-    REQUEST_CONVERSATION_KEPT_MS, REQUEST_CONVERSATION_TURNS_MAX, REQUEST_CORRECTIONS_MAX,
-    REQUEST_CRITERIA_MAX, REQUEST_EARLIER_MAX, REQUEST_EARLIER_MAX_BYTES, REQUEST_LINE_MAX_BYTES,
-    REQUEST_MESSAGES_MAX, REQUEST_QUESTIONS_MAX, REQUEST_RUNNING_MAX, REQUEST_SECTION_MAX_BYTES,
-    REQUEST_TEXT_MAX_BYTES, REQUEST_TITLE_MAX_CHARS, REQUESTS_FINISHED_MAX, REQUESTS_OPEN_MAX,
-    RequestAnswer, RequestAuthor, RequestConversation, RequestDefinition, RequestDefinitionState,
-    RequestDelivery, RequestFailure, RequestMessage, RequestPerson, RequestPersonKind, RequestPost,
-    RequestPostKind, RequestRecord, RequestState, RequestThread, RequestTurn, request_title,
-    valid_request_text,
-};
-mod request_build;
-pub use request_build::{
-    AgentWorkRequest, RequestBuild, RequestBuildNews, RequestBuildWork, RequestFlow,
-    RequestFlowBuild,
-};
-mod request_turn;
-pub use request_turn::{RequestTurnConversation, RequestTurnEnd, RequestTurnRecord};
-mod workflow_assistant;
-pub use container_help::{
-    CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerChange, ContainerChangeKind, ContainerHelpRecord,
-    ContainerRunLimits,
-};
-pub use workflow_assistant::{
-    WORKFLOW_ASSISTANT_CORRECTIONS_MAX, WORKFLOW_ASSISTANT_MESSAGES_MAX,
-    WORKFLOW_ASSISTANT_REPLY_MAX_BYTES, WORKFLOW_ASSISTANT_REQUEST_MAX_BYTES,
-    WORKFLOW_ASSISTANT_RUNNING_MAX, WORKFLOW_PROPOSAL_MAX_BYTES, WORKFLOW_PROPOSAL_TITLE_MAX_CHARS,
-    WorkflowAssistantAuthor, WorkflowAssistantContinuation, WorkflowAssistantConversation,
-    WorkflowAssistantFailure, WorkflowAssistantMessage, WorkflowAssistantSubject,
-    WorkflowAssistantSubjectKind, WorkflowAssistantTurn, WorkflowAssistantTurnState,
-    WorkflowProposal, WorkflowProposalBase, WorkflowProposalState, valid_workflow_assistant_text,
-};
-
-mod agent_docker;
-pub use agent_docker::{
-    AGENT_DOCKER_FILE_MAX_BYTES, AgentDocker, AgentDockerNeed, AgentDockerNeedKind, AgentDockerRule,
-};
-pub use step_trial::{
-    PlaybookStepLeftOut, PlaybookStepTrial, PlaybookStepTrialAction, PlaybookStepTrialState,
-    PlaybookStepUsage, PlaybookStepWay, PlaybookStepWayCommand, STEP_LEFT_OUT_HOLDS_MS,
-    STEP_LEFT_OUT_RENEWED_AFTER_MS, STEP_TECHNICAL_ENDS_MAX, STEP_TRIAL_REPEATS_MAX,
-    STEP_TRIAL_TEXT_MAX_BYTES, STEP_WAY_COMMANDS_MAX, STEP_WAY_LINE_MAX_BYTES, STEP_WAY_LINES_MAX,
-    StepHelpRecord, StepHelpState, StepLeftOutReason, step_trial_action,
-};
-mod environment_automation;
-pub use environment_automation::{
-    AgentEnvironmentSetup, ENVIRONMENT_ATTEMPTS_MAX, ENVIRONMENT_REASON_MAX_BYTES,
-    EnvironmentAttempt, EnvironmentAutomation, EnvironmentVariable, ProvedCommands,
-    valid_environment_text,
-};
-mod environment_setup;
-pub use environment_setup::{
-    ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES, ENVIRONMENT_SETUP_TOOLS_MAX, EnvironmentBuild,
-    EnvironmentBuildOutcome, EnvironmentSetup, EnvironmentSetupAgentRun, EnvironmentSetupFailure,
-    EnvironmentSetupState, EnvironmentSetupStep, EnvironmentTool, InstalledTool,
-};
-mod agent_work;
-pub use agent_work::{
-    AGENT_WORK_DETAIL_MAX_BYTES, AGENT_WORK_EVIDENCE_MAX_BYTES, AGENT_WORK_IN_FLIGHT_MAX,
-    AGENT_WORK_INSTRUCTIONS_MAX_BYTES, AGENT_WORK_OPEN_MAX, AGENT_WORK_PER_PROJECT_MAX,
-    AGENT_WORK_TITLE_MAX_CHARS, AgentWorkFailure, AgentWorkFinding, AgentWorkOrigin,
-    AgentWorkRecord, AgentWorkSource, AgentWorkState, agent_action_branch, agent_work_branch,
-    is_agent_action_branch, is_workflow_branch, may_not_be_public, valid_agent_work_instructions,
-    valid_agent_work_title,
-};
-mod change_rules;
-pub use change_rules::{
-    CHANGE_PATH_MAX_BYTES, ChangePathProblem, PROTECTED_PATH_PATTERN_MAX_BYTES,
-    PROTECTED_PATHS_DEFAULT, PROTECTED_PATHS_MAX, change_path_problem, fold_case,
-    is_protected_path, valid_protected_path_pattern,
-};
-mod playbook_action;
-pub use playbook_action::{
-    PLAYBOOK_ACTION_COMMENT_MAX_BYTES, PLAYBOOK_ACTION_RUNS_PER_PROJECT_MAX, PlaybookActionProblem,
-    PlaybookActionReason, PlaybookActionRun, PlaybookActionState, PlaybookStepAction,
-    PlaybookStepActionKind, playbook_action_comment, playbook_actions_problem,
-};
-mod pull_request_action;
-pub use pull_request_action::{
-    PULL_REQUEST_ACTIONS_PER_PERIOD, PULL_REQUEST_ACTIONS_PER_PROJECT_AT_ONCE,
-    PULL_REQUEST_ACTIONS_PER_SERVER_AT_ONCE, PULL_REQUEST_ACTIONS_PERIOD_MS,
-    PlaybookActionPullRequest, PlaybookActionPullRequestState, PlaybookActionWork,
-    PlaybookPullRequestAction, playbook_no_waits_and_leaves,
-};
-mod repository_action;
-pub use repository_action::{
-    AGENT_BRANCH_COMMITS_MAX, AGENT_PULL_REQUESTS_MAX, PlaybookAgentPullRequest,
-};
-mod playbook_fixer;
-pub use playbook_fixer::{
-    FIXER_ATTEMPTS_DEFAULT, FIXER_ATTEMPTS_LIMIT, FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES,
-    PLAYBOOK_FIXER_RUNS_PER_PROJECT_MAX, PlaybookFixerOutcome, PlaybookFixerRunRecord,
-};
-mod playbook_run_commands;
-pub use playbook_run_commands::PlaybookRunCommands;
-mod kept_build;
-mod run_cache;
-mod run_packages;
-pub use kept_build::{BuiltWith, KeptBuild, KeptBuildOutcome, KeptBuildTry, KeptBuilds};
-pub use run_cache::{
-    ProjectRunCache, RUN_CACHE_OUTPUT_MAX_BYTES, RunCacheCommand, RunCacheCommandOutcome,
-    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
-};
-pub use run_packages::{RUN_PACKAGES_MAX, RunPackage, RunPackageKind, RunPackages};
-mod run_environment;
-pub(crate) use run_environment::run_limits_problem;
-pub use run_environment::{
-    ProjectRunEnvironment, RUN_ALLOWED_HOST_MAX_BYTES, RUN_ALLOWED_HOSTS_MAX,
-    RUN_COMMAND_TIMEOUT_DEFAULT_SECONDS, RUN_COMMAND_TIMEOUT_MAX_SECONDS,
-    RUN_COMMAND_TIMEOUT_MIN_SECONDS, RUN_CPUS_DEFAULT, RUN_CPUS_MAX, RUN_CPUS_MIN,
-    RUN_DISK_DEFAULT_MB, RUN_DISK_MAX_MB, RUN_DISK_MIN_MB, RUN_IMAGE_MAX_BYTES,
-    RUN_MEMORY_DEFAULT_MB, RUN_MEMORY_MAX_MB, RUN_MEMORY_MIN_MB, RUN_SETUP_COMMAND_MAX_BYTES,
-    RUN_SETUP_COMMANDS_MAX, RUN_TOTAL_DEFAULT_SECONDS, RUN_TOTAL_MAX_SECONDS,
-    RUN_TOTAL_MIN_SECONDS, RunEnvironmentSource, RunLimitsProblem, RunNetwork, RunWorkspaceStorage,
-    valid_allowed_host, valid_image_reference,
-};
-mod run_limits;
-pub use run_limits::{
-    RUN_JOBS_AT_ONCE_DEFAULT, RUN_JOBS_AT_ONCE_MAX, RUN_JOBS_AT_ONCE_MIN, SharedRunLimits,
-};
-mod team_agent;
-pub use team_agent::{
-    BUILT_IN_TEAM_AGENT_IDS, TEAM_AGENT_ENVIRONMENT_VERIFIER_ID, TEAM_AGENT_INSTRUCTIONS_MAX_BYTES,
-    TEAM_AGENT_PR_REVIEWER_ID, TEAM_AGENT_PRODUCT_OWNER_ID, TEAM_AGENTS_MAX, TeamAgent,
-    TeamAgentLibrary, TeamAgentPermission, is_built_in_team_agent, valid_team_agent_id,
-};
-
 mod companion;
 
 mod project_task_automation;
@@ -231,48 +61,14 @@ pub use project_task_automation::{
 };
 
 mod playbook;
-mod playbook_hand_decision;
-pub use playbook_hand_decision::{
-    PLAYBOOK_DECISION_DEVICE_NAME_MAX_CHARS, PLAYBOOK_DECISION_REASON_MAX_BYTES,
-    PlaybookDecisionActor, PlaybookHandDecision, PlaybookManualMove, valid_decision_reason,
-};
-mod playbook_check;
 mod playbook_evaluation;
-mod playbook_exits;
-mod playbook_job;
-mod playbook_step_conversation;
-pub use playbook_step_conversation::{
-    PLAYBOOK_STEP_CONVERSATIONS_PER_PROJECT_MAX, PlaybookStepConversation,
-    playbook_continues_step_problem,
-};
-mod playbook_lines;
 mod playbook_waiting;
-mod playbook_watching;
-pub use playbook_check::{
-    PLAYBOOK_CHECK_NAME_MAX_CHARS, PLAYBOOK_CHECK_QUESTION_MAX_BYTES, PLAYBOOK_CHECKS_MAX,
-    PlaybookCheck, PlaybookCheckContent, PlaybookCheckLibrary, valid_playbook_check_id,
-};
 pub use playbook_evaluation::{
     PLAYBOOK_CRITERIA_MAX, PLAYBOOK_CRITERION_MAX_BYTES, PLAYBOOK_EVALUATIONS_PER_PROJECT_MAX,
     PlaybookAgentReportStatus, PlaybookCriterionCheck, PlaybookCriterionStatus,
     PlaybookEvaluationAgentReport, PlaybookEvaluationOutcome, PlaybookEvaluationRecord,
     PlaybookEvaluationStepRef, PlaybookStewardWake, PlaybookStewardWakeReason,
     playbook_criteria_are_valid,
-};
-pub use playbook_exits::{
-    PLAYBOOK_STEP_ENTRIES_DEFAULT, PLAYBOOK_STEP_ENTRIES_MAX, PlaybookExitEnd, PlaybookExitProblem,
-    PlaybookExitProblemKind, PlaybookExitTaken, PlaybookNoExit, PlaybookRouteMove,
-    PlaybookRouteStep, PlaybookStepAnswer, PlaybookStepEntries, PlaybookStopReason,
-    PlaybookTaskRoute, PlaybookYesExit, playbook_exit_problem, playbook_has_exits,
-    playbook_task_position,
-};
-pub use playbook_job::{
-    PLAYBOOK_JOB_INSTRUCTIONS_MAX_BYTES, PlaybookJob, PlaybookJobContent, PlaybookStepFixerJob,
-    valid_playbook_job_instructions,
-};
-pub use playbook_lines::{
-    PlaybookIndependentLines, PlaybookLine, PlaybookLineAdded, PlaybookWalkedLine,
-    playbook_independent_lines, playbook_lines_problem, route_without_lines,
 };
 pub use playbook_waiting::{
     PLAYBOOK_ON_ENTER_DELAY_MAX_SECONDS, PLAYBOOK_ON_ENTER_INSTRUCTION_MAX_BYTES,
@@ -283,22 +79,6 @@ pub use playbook_waiting::{
     PlaybookWatchRefusal, builtin_watch_command, playbook_watches_are_valid,
     playbook_watches_in_use, watch_command_arguments,
 };
-pub use playbook_watching::{
-    PlaybookPullRequestWatch, PlaybookSeenFacts, PlaybookWatchFact, PlaybookWatchReason,
-    PlaybookWatchReasonKind, PlaybookWatchReturn, PlaybookWatchedConflict, PlaybookWatchedRead,
-    watch_reasons_text,
-};
-mod project_developers;
-mod pull_request_verdict_publication;
-mod slack_link;
-mod step_trial;
-mod task_change_pull_request;
-mod task_landing;
-pub use slack_link::{
-    SLACK_APPROVERS_MAX, SLACK_CHANNELS_PER_PROJECT_MAX, SLACK_LINKS_MAX, SLACK_MISSED_MAX_MS,
-    SLACK_NAME_MAX_CHARS, SlackApprover, SlackLink, SlackLinkRefusal, SlackLinks, valid_slack_id,
-};
-
 mod task_source;
 pub use playbook::{
     MINUTES_PER_DAY, PLAYBOOK_APPROVER_MAX_BYTES, PLAYBOOK_BASE_BRANCH_MAX_BYTES,
@@ -306,43 +86,23 @@ pub use playbook::{
     PLAYBOOK_EVIDENCE_MAX_BYTES, PLAYBOOK_MILESTONES_MAX, PLAYBOOK_PIPELINE_NAME_MAX_BYTES,
     PLAYBOOK_RETRY_DELAY_MAX_SECONDS, PLAYBOOK_RETRY_DELAY_MIN_SECONDS, PLAYBOOK_REWIND_MAX_TIMES,
     PLAYBOOK_REWIND_WHEN_MAX_BYTES, PLAYBOOK_ROUTINE_ID_MAX_BYTES, PLAYBOOK_SAVED_PIPELINES_MAX,
-    PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES,
-    PLAYBOOK_TIME_ZONE_MAX_BYTES, PLAYBOOK_TITLE_MAX_BYTES, PlaybookActiveHours,
-    PlaybookAgentReportPolicy, PlaybookAnsweredFor, PlaybookChangePath, PlaybookConfiguration,
-    PlaybookDeterministicCheck, PlaybookDeterministicCheckKind, PlaybookDeterministicFallback,
-    PlaybookGateKind, PlaybookMilestone, PlaybookPipeline, PlaybookPosition, PlaybookStepEvaluator,
-    PlaybookStepEvaluatorModels, PlaybookStepProgress, PlaybookStepRewind, PlaybookStepVerdict,
-    PlaybookStewardDelivery, PlaybookStewardRequest, PlaybookStewardRequestKind,
-    PlaybookTechnicalError, PlaybookWeekday, pipeline_position,
-};
-pub use project_developers::{
-    DEVELOPER_LOGIN_MAX_BYTES, DEVELOPERS_PER_PROJECT_MAX, DeveloperChange, ProjectDeveloper,
-    ProjectDevelopers, SeenDeveloper,
-};
-pub use pull_request_verdict_publication::{
-    EarlierVerdictComment, PULL_REQUEST_VERDICT_DIGEST_HEX_LEN, PublishedVerdictState,
-    PublishedVerdictStatus, PullRequestVerdictPublication, VerdictCommentAuthor,
-};
-pub use task_change_pull_request::{
-    CHANGE_COMPARISON_EVIDENCE_MAX_BYTES, CHANGE_PULL_REQUESTS_PER_TASK_MAX, ChangeComparison,
-    ChangeComparisonResult, ChangeProof, ChangePullRequestMatch, ChangePullRequestState,
-    TaskChangePullRequest, UNMATCHED_CHANGE_PULL_REQUESTS_PER_SOURCE_MAX,
-    UNMATCHED_CHANGE_TASKS_MAX, UnmatchedChangePullRequest,
-};
-pub use task_landing::{
-    DirectMergeAbsence, DirectMergeStart, PULL_REQUEST_CARRIER_DECISIONS_PER_TASK_MAX,
-    PullRequestCarrierDecision, TASK_LANDINGS_PER_TASK_MAX, TaskLanding, short_commit_oid,
+    PLAYBOOK_STEWARD_REQUEST_SUMMARY_MAX_BYTES, PLAYBOOK_TIME_ZONE_MAX_BYTES,
+    PLAYBOOK_TITLE_MAX_BYTES, PlaybookActiveHours, PlaybookAgentReportPolicy,
+    PlaybookConfiguration, PlaybookDeterministicCheck, PlaybookDeterministicCheckKind,
+    PlaybookDeterministicFallback, PlaybookGateKind, PlaybookMilestone, PlaybookPipeline,
+    PlaybookPosition, PlaybookStepEvaluator, PlaybookStepEvaluatorModels, PlaybookStepProgress,
+    PlaybookStepRewind, PlaybookStepVerdict, PlaybookStewardDelivery, PlaybookStewardRequest,
+    PlaybookStewardRequestKind, PlaybookWeekday, pipeline_position,
 };
 pub use task_source::{
-    GITHUB_PULL_REQUEST_SITE_BASE_URL, TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT,
+    TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_DEFAULT,
     TASK_SOURCE_AUTO_IMPORT_ACTIVE_TASK_LIMIT_MAX, TASK_SOURCE_BOARDS_MAX,
     TASK_SOURCE_EXTERNAL_ID_MAX_BYTES, TASK_SOURCE_IGNORED_MAX, TASK_SOURCE_JQL_MAX_BYTES,
     TASK_SOURCE_NAME_MAX_BYTES, TASK_SOURCE_REFRESH_MAX_SECONDS, TASK_SOURCE_REFRESH_MIN_SECONDS,
-    TASK_SOURCE_SITE_MAX_BYTES, TASK_SOURCE_STATUSES_MAX, TASK_SOURCE_TRACKED_BRANCH_MAX_BYTES,
-    TASK_SOURCE_TRACKED_BRANCHES_MAX, TASK_SOURCES_PER_PROJECT_MAX, TaskSourceBoardSelection,
-    TaskSourceBranchNaming, TaskSourceConfiguration, TaskSourceImportPolicy, TaskSourceProvider,
-    TaskSourceScope, TaskSourceStatusSelection, github_pull_request_repository,
-    issue_key_branch_name, valid_commit_oid, valid_tracked_branch_name,
+    TASK_SOURCE_SITE_MAX_BYTES, TASK_SOURCE_STATUSES_MAX, TASK_SOURCES_PER_PROJECT_MAX,
+    TaskSourceBoardSelection, TaskSourceBranchNaming, TaskSourceConfiguration,
+    TaskSourceImportPolicy, TaskSourceProvider, TaskSourceScope, TaskSourceStatusSelection,
+    issue_key_branch_name,
 };
 
 pub use companion::{
@@ -382,38 +142,6 @@ pub enum McpToolName {
     PlaybookEvaluationRead,
     #[serde(rename = "playbook_evaluation_complete")]
     PlaybookEvaluationComplete,
-    #[serde(rename = "playbook_run_command")]
-    PlaybookRunCommand,
-    #[serde(rename = "playbook_change_submit")]
-    PlaybookChangeSubmit,
-    #[serde(rename = "workflow_assistant_read")]
-    WorkflowAssistantRead,
-    #[serde(rename = "workflow_assistant_reply")]
-    WorkflowAssistantReply,
-    #[serde(rename = "request_reply")]
-    RequestReply,
-    #[serde(rename = "request_define")]
-    RequestDefine,
-    #[serde(rename = "outside_action_report")]
-    OutsideActionReport,
-    #[serde(rename = "container_help_read")]
-    ContainerHelpRead,
-    #[serde(rename = "container_projects_read")]
-    ContainerProjectsRead,
-    #[serde(rename = "container_runs_read")]
-    ContainerRunsRead,
-    #[serde(rename = "container_run_read")]
-    ContainerRunRead,
-    #[serde(rename = "container_timeline_read")]
-    ContainerTimelineRead,
-    #[serde(rename = "container_warnings_read")]
-    ContainerWarningsRead,
-    #[serde(rename = "container_help_reply")]
-    ContainerHelpReply,
-    EnvironmentCommand,
-    EnvironmentSubmit,
-    #[serde(rename = "step_way_submit")]
-    StepWaySubmit,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -493,29 +221,12 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 60] = [
+    pub const ALL: [Self; 43] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
         Self::PlaybookEvaluationRead,
         Self::PlaybookEvaluationComplete,
-        Self::PlaybookRunCommand,
-        Self::PlaybookChangeSubmit,
-        Self::WorkflowAssistantRead,
-        Self::WorkflowAssistantReply,
-        Self::RequestReply,
-        Self::RequestDefine,
-        Self::OutsideActionReport,
-        Self::ContainerHelpRead,
-        Self::ContainerProjectsRead,
-        Self::ContainerRunsRead,
-        Self::ContainerRunRead,
-        Self::ContainerTimelineRead,
-        Self::ContainerWarningsRead,
-        Self::ContainerHelpReply,
-        Self::EnvironmentCommand,
-        Self::EnvironmentSubmit,
-        Self::StepWaySubmit,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -563,22 +274,6 @@ impl McpToolName {
             Self::ReplyToRequest => "reply_to_request",
             Self::PlaybookEvaluationRead => "playbook_evaluation_read",
             Self::PlaybookEvaluationComplete => "playbook_evaluation_complete",
-            Self::PlaybookRunCommand => "playbook_run_command",
-            Self::PlaybookChangeSubmit => "playbook_change_submit",
-            Self::WorkflowAssistantRead => "workflow_assistant_read",
-            Self::WorkflowAssistantReply => "workflow_assistant_reply",
-            Self::RequestReply => "request_reply",
-            Self::RequestDefine => "request_define",
-            Self::OutsideActionReport => "outside_action_report",
-            Self::ContainerHelpRead => "container_help_read",
-            Self::ContainerProjectsRead => "container_projects_read",
-            Self::ContainerRunsRead => "container_runs_read",
-            Self::ContainerRunRead => "container_run_read",
-            Self::ContainerTimelineRead => "container_timeline_read",
-            Self::ContainerWarningsRead => "container_warnings_read",
-            Self::ContainerHelpReply => "container_help_reply",
-            Self::EnvironmentCommand => "environment_command",
-            Self::EnvironmentSubmit => "environment_submit",
             Self::WorkflowDelegate => "workflow_delegate",
             Self::WorkflowStepComplete => "workflow_step_complete",
             Self::ProjectRead => "project_read",
@@ -617,7 +312,6 @@ impl McpToolName {
             Self::PlaybookStepRead => "playbook_step_read",
             Self::PlaybookStepReport => "playbook_step_report",
             Self::ProposeJiraTask => "propose_jira_task",
-            Self::StepWaySubmit => "step_way_submit",
         }
     }
 }
@@ -632,23 +326,6 @@ impl std::str::FromStr for McpToolName {
             "reply_to_request" => Ok(Self::ReplyToRequest),
             "playbook_evaluation_read" => Ok(Self::PlaybookEvaluationRead),
             "playbook_evaluation_complete" => Ok(Self::PlaybookEvaluationComplete),
-            "playbook_run_command" => Ok(Self::PlaybookRunCommand),
-            "playbook_change_submit" => Ok(Self::PlaybookChangeSubmit),
-            "workflow_assistant_read" => Ok(Self::WorkflowAssistantRead),
-            "workflow_assistant_reply" => Ok(Self::WorkflowAssistantReply),
-            "request_reply" => Ok(Self::RequestReply),
-            "request_define" => Ok(Self::RequestDefine),
-            "outside_action_report" => Ok(Self::OutsideActionReport),
-            "container_help_read" => Ok(Self::ContainerHelpRead),
-            "container_projects_read" => Ok(Self::ContainerProjectsRead),
-            "container_runs_read" => Ok(Self::ContainerRunsRead),
-            "container_run_read" => Ok(Self::ContainerRunRead),
-            "container_timeline_read" => Ok(Self::ContainerTimelineRead),
-            "container_warnings_read" => Ok(Self::ContainerWarningsRead),
-            "container_help_reply" => Ok(Self::ContainerHelpReply),
-            "environment_command" => Ok(Self::EnvironmentCommand),
-            "environment_submit" => Ok(Self::EnvironmentSubmit),
-            "step_way_submit" => Ok(Self::StepWaySubmit),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -871,19 +548,6 @@ pub struct TaskRecord {
 #[serde(rename_all = "camelCase")]
 pub enum IssueLinkProvider {
     Jira,
-    /// A pull request imported by a GitHub pull-request Task Source.
-    PullRequest,
-}
-
-impl IssueLinkProvider {
-    /// Byte bound for `IssueLink::external_ref`: a Jira key, or a pull
-    /// request's `owner/repository#number`.
-    pub const fn external_ref_max_bytes(self) -> usize {
-        match self {
-            Self::Jira => 85,
-            Self::PullRequest => 160,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -910,16 +574,6 @@ pub struct IssueLink {
     pub external_updated_at: Option<String>,
     pub url: Option<String>,
     pub sync_authority: IssueLinkSyncAuthority,
-    /// The head commit a pull-request link's source last observed, as
-    /// lowercase hex. Only a pull-request link carries one; omitted when
-    /// unknown, so a link without it serializes as it always has.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub head_oid: Option<String>,
-    /// A pull-request link's source saw the pull request closed without
-    /// merging. Cleared when it is seen open again; omitted when false, so a
-    /// link without it serializes as it always has.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub pull_request_closed_unmerged: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1939,23 +1593,6 @@ mod tests {
                 "reply_to_request",
                 "playbook_evaluation_read",
                 "playbook_evaluation_complete",
-                "playbook_run_command",
-                "playbook_change_submit",
-                "workflow_assistant_read",
-                "workflow_assistant_reply",
-                "request_reply",
-                "request_define",
-                "outside_action_report",
-                "container_help_read",
-                "container_projects_read",
-                "container_runs_read",
-                "container_run_read",
-                "container_timeline_read",
-                "container_warnings_read",
-                "container_help_reply",
-                "environment_command",
-                "environment_submit",
-                "step_way_submit",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

@@ -105,7 +105,7 @@ impl CoreRuntime {
         })
     }
 
-    pub(crate) fn project_folder(&self, project_id: &str) -> Result<PathBuf, CoreError> {
+    fn project_folder(&self, project_id: &str) -> Result<PathBuf, CoreError> {
         self.store
             .projects()
             .iter()
@@ -133,17 +133,6 @@ fn observe_repository(project_folder: &Path) -> Result<ProjectRepository, GitHos
         .and_then(|runner| runner.observe_remotes_with_timeout(project_folder, REMOTE_DEADLINE))
         .map_err(|error| map_git_error(&error))
         .and_then(|remotes| select_repository(&remotes))
-}
-
-/// The GitHub repository a Project folder's remotes name (`origin` first).
-/// Blocking: reads local Git configuration. Never call under the core lock.
-pub(crate) fn observe_project_github_repository(
-    project_folder: &Path,
-) -> Result<termloop_providers::GitHubRepository, GitHostProjectionReason> {
-    match observe_repository(project_folder)? {
-        ProjectRepository::Github(repository) => Ok(repository),
-        ProjectRepository::Azure(_) => Err(GitHostProjectionReason::UnsupportedHost),
-    }
 }
 
 impl RepositoryPullRequestListPlan {

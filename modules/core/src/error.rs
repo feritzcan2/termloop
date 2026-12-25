@@ -94,12 +94,6 @@ pub enum TaskAgentStartSuggestedAction {
 pub enum CoreError {
     #[error("method not found")]
     MethodNotFound,
-    /// A Desktop daemon was asked for something only TermLoop Teams does.
-    #[error(
-        "this daemon does not run TermLoop Teams; start it with {}=teams to turn Teams on",
-        termloop_domain::DAEMON_PRODUCT_VARIABLE
-    )]
-    NeedsTeams,
     #[error("invalid params: {0}")]
     InvalidParams(String),
     #[error("record not found")]
@@ -142,19 +136,10 @@ pub enum CoreError {
         "this Routine evaluates the \"{step}\" step on the {pipeline} pipeline; remove that step from the Playbook first"
     )]
     PlaybookStepRoutineHeld { step: String, pipeline: String },
-    #[error("this change's developer is off; turn them on first")]
-    DeveloperIsOff,
-    #[error("this Project knows no developer with that login")]
-    DeveloperUnknown,
     #[error("Routine check or report is stale")]
     TrackerReportStale,
     #[error("Routine report is invalid")]
     TrackerReportInvalid,
-    /// A well-formed Playbook verdict whose write the store refused, named
-    /// by the records that refused it. The name is a fixed label, never
-    /// record contents.
-    #[error("Playbook verdict not recorded: refused by {refused_by}")]
-    PlaybookVerdictNotRecorded { refused_by: &'static str },
     #[error("no Task is waiting at this pipeline step right now")]
     PlaybookStepIdle,
     #[error("this Session is not the Agent of a Task on an active Playbook")]
@@ -322,33 +307,6 @@ pub enum CoreError {
     Store(String),
     #[error("terminal failed: {0}")]
     Terminal(String),
-    /// A github.com repository could not be added as a Project; the refusal
-    /// is fixed admin-facing copy.
-    #[error("{0}")]
-    ProjectCloneRefused(crate::project::ProjectCloneRefusal),
-    /// The server's GitHub App was not created or removed; the refusal is
-    /// fixed admin-facing copy.
-    #[error("{0}")]
-    GitHubAppRefused(crate::github_app::GitHubAppRefusal),
-    /// An access token was not stored, checked, or removed, or GitHub did not
-    /// let this server in; the refusal is fixed admin-facing copy.
-    #[error("{0}")]
-    GitHubTokenRefused(crate::github_app::GitHubTokenRefusal),
-    /// Slack was not connected, or a channel not linked; the refusal is fixed
-    /// admin-facing copy.
-    #[error("{0}")]
-    SlackRefused(crate::slack::SlackRefusal),
-    /// A command did not run in the caller's container; the refusal is fixed
-    /// copy the agent reads.
-    #[error("{0}")]
-    RunCommandRefused(crate::RunCommandRefusal),
-    /// The caller cannot submit a change now; fixed copy the agent reads.
-    #[error("{0}")]
-    ChangeSubmissionRefused(crate::ChangeSubmissionRefusal),
-    /// The Playbook to save has an exit that cannot be walked; the message
-    /// and the details name the step.
-    #[error("{0}")]
-    PlaybookExitInvalid(termloop_domain::PlaybookExitProblem),
 }
 
 pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreError> {
@@ -358,48 +316,6 @@ pub(crate) fn required_string(params: &Value, key: &str) -> Result<String, CoreE
         .filter(|value| !value.trim().is_empty())
         .map(ToOwned::to_owned)
         .ok_or_else(|| CoreError::InvalidParams(key.to_owned()))
-}
-
-/// Refuses a name or title that holds a control, bidirectional, or invisible
-/// formatting character, tabs and line breaks included. For the fields that
-/// refused that whitespace before the rule existed. The refusal names the
-/// field and the code point, never the raw character, so it reads the same on
-/// any terminal.
-pub fn require_display_text(field: &str, value: &str) -> Result<(), CoreError> {
-    match termloop_domain::first_unsafe_display_character(value) {
-        None => Ok(()),
-        Some(character) => Err(unsafe_display_character(field, character)),
-    }
-}
-
-/// A name or title written by a command: each run of tabs, line breaks, and
-/// line or paragraph separators becomes one space, and any other control,
-/// bidirectional, or invisible formatting character is refused. The field's
-/// own trimming and length rules apply to the result.
-pub fn display_name(field: &str, value: &str) -> Result<String, CoreError> {
-    termloop_domain::normalize_display_name(value)
-        .map_err(|character| unsafe_display_character(field, character))
-}
-
-/// `display_name`, except that a name the state already holds stays as it is:
-/// one saved before the rule must not block saving something else beside it.
-/// `stored` is empty for something new.
-pub(crate) fn kept_or_display_name<'a>(
-    field: &str,
-    value: &str,
-    stored: impl IntoIterator<Item = &'a str>,
-) -> Result<String, CoreError> {
-    if stored.into_iter().any(|stored| stored == value) {
-        return Ok(value.to_owned());
-    }
-    display_name(field, value)
-}
-
-fn unsafe_display_character(field: &str, character: char) -> CoreError {
-    CoreError::InvalidParams(format!(
-        "{field} contains U+{:04X}, a control, bidirectional, or invisible formatting character; names must be plain text",
-        u32::from(character)
-    ))
 }
 
 pub(crate) fn store_error(error: termloop_store::StoreError) -> CoreError {

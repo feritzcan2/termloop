@@ -1,16 +1,10 @@
 //! Project command/projection ownership boundary.
 
 mod changes;
-mod github_clone;
 pub(crate) use changes::ProjectChangeObservationCache;
 pub use changes::{
     ObservedProjectWorktreeChanges, ObservedProjectWorktreeDiff, ObservedProjectWorktreePreImage,
     ProjectWorktreeChangeListPlan, ProjectWorktreeDiffPlan, ProjectWorktreePreImagePlan,
-};
-pub(crate) use github_clone::valid_owner;
-pub use github_clone::{
-    ClonedGitHubProject, GitHubProjectClonePlan, GitHubRepositoryName,
-    MANAGED_REPOSITORIES_DIRECTORY, ProjectCloneRefusal,
 };
 
 use crate::{
@@ -629,7 +623,7 @@ fn nullable_trimmed_string(params: &Value, field: &str) -> Result<Option<String>
 }
 
 fn project_name(params: &Value) -> Result<String, CoreError> {
-    let name = crate::display_name("name", &required_string(params, "name")?)?;
+    let name = required_string(params, "name")?;
     let name = name.trim();
     if name.chars().count() > 120 {
         return Err(CoreError::InvalidParams("name".into()));
@@ -822,72 +816,6 @@ mod tests {
             })),
             Err(CoreError::RevisionConflict)
         ));
-        let _ = std::fs::remove_file(state_path);
-    }
-
-    #[test]
-    fn project_names_refuse_unsafe_characters_but_stored_names_still_load() {
-        let (mut runtime, state_path) = runtime();
-        for name in [
-            "Evil\u{1b}[2J",
-            "a\u{202e}b",
-            "a\u{2066}b",
-            "a\u{feff}b",
-            "a\u{85}b",
-        ] {
-            let error = runtime
-                .create_project(json!({ "name": name, "folderPath": std::env::temp_dir() }))
-                .unwrap_err();
-            assert!(
-                matches!(&error, CoreError::InvalidParams(message)
-                    if message.starts_with("name contains U+")
-                        && message.ends_with("names must be plain text")),
-                "{error:?}"
-            );
-        }
-        assert!(
-            runtime
-                .list_projects()
-                .unwrap()
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
-        let kept = "Çağrı 项目 🚀 e\u{301} 👩\u{200d}💻";
-        let project = runtime
-            .create_project(json!({ "name": kept, "folderPath": std::env::temp_dir() }))
-            .unwrap();
-        assert_eq!(project["name"], kept);
-        assert!(matches!(
-            runtime.update_project_details(json!({
-                "projectId": project["id"],
-                "name": "x\u{200b}y",
-                "folderPath": std::env::temp_dir()
-            })),
-            Err(CoreError::InvalidParams(_))
-        ));
-        let rename = |runtime: &mut CoreRuntime, name: &str| {
-            runtime.update_project_details(json!({
-                "projectId": project["id"],
-                "name": name,
-                "folderPath": std::env::temp_dir()
-            }))
-        };
-        assert_eq!(
-            rename(&mut runtime, "Web\r\n\tapp\n").unwrap()["name"],
-            "Web app"
-        );
-        assert_eq!(rename(&mut runtime, kept).unwrap()["name"], kept);
-        drop(runtime);
-        // A record written before the rule existed still loads as it is.
-        let stored = std::fs::read_to_string(&state_path).unwrap();
-        assert!(stored.contains(kept));
-        std::fs::write(&state_path, stored.replace(kept, "Old\\u202e name")).unwrap();
-        let reopened = CoreRuntime::open(&state_path, TerminalService::default(), 2).unwrap();
-        assert_eq!(
-            reopened.list_projects().unwrap()[0]["name"],
-            "Old\u{202e} name"
-        );
         let _ = std::fs::remove_file(state_path);
     }
 

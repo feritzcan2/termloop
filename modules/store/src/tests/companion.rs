@@ -650,20 +650,10 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
         agent_report: Default::default(),
         rewind: None,
         restart_on_new_pull_request: false,
-        keep_watching: false,
         evaluator_models: None,
-        team_agent_id: None,
-        fixer_team_agent_id: None,
-        fixer_job: None,
         active_hours: None,
         steward_delivery: Default::default(),
         on_enter: None,
-        check_id: None,
-        on_yes: Default::default(),
-        on_no: Default::default(),
-        on_yes_actions: Vec::new(),
-        on_no_actions: Vec::new(),
-        trials: Vec::new(),
     };
     store
         .state
@@ -677,17 +667,11 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             active_hours: None,
             updated_at_epoch_ms: 1,
             watches: Vec::new(),
-            max_step_entries: None,
-            change_path: None,
-            independent_lines: None,
         });
     store
         .state
         .playbook_step_progress
         .push(PlaybookStepProgress {
-            reviewed_head_oid: None,
-            hand_decision: None,
-            reading_only: false,
             task_id: "task-a".into(),
             milestone_id: "ci".into(),
             routine_id: "routine-a".into(),
@@ -706,8 +690,6 @@ fn steward_delete_resets_only_the_project_assistant_tree_in_one_commit() {
             backoff_delay_ms: None,
             waiting_on: None,
             waiting_since_epoch_ms: None,
-            answered_for: None,
-            technical_error: None,
         });
     store.state.companion_messages = vec![
         message("project-a", 1, "reset me"),

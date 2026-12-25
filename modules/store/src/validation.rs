@@ -7,7 +7,10 @@ use termloop_domain::{
     WorktreeStaleResolutionReceipt,
 };
 
-use super::{CurrentState, StoreError, ensure_repair_tuple, ensure_stale_resolution_tuple};
+use super::{
+    CURRENT_SCHEMA_VERSION, CurrentState, StoreError, ensure_repair_tuple,
+    ensure_stale_resolution_tuple,
+};
 
 pub(super) fn validate_stale_resolution_failure(
     failure: &WorktreeStaleResolutionFailure,
@@ -39,14 +42,12 @@ type StateRule = (&'static str, fn(&CurrentState) -> bool);
 /// its records instead of surfacing only as a failed write.
 const STATE_RULES: &[StateRule] = &[
     ("schema version", |state| {
-        !super::schema_version::is_current(state.schema_version)
+        state.schema_version != CURRENT_SCHEMA_VERSION
     }),
     ("agent accounts", |state| {
         !termloop_domain::valid_agent_accounts(&state.agent_accounts)
     }),
     ("agent library", |state| !state.agent_library.is_valid()),
-    ("team agents", |state| !state.team_agents.is_valid()),
-    ("outside tools", |state| !state.outside_tools.is_valid()),
     (
         "session agent profiles",
         super::records::agent_library::session_profiles_are_invalid,
@@ -73,65 +74,10 @@ const STATE_RULES: &[StateRule] = &[
         "playbook configurations",
         playbook_configurations_are_invalid,
     ),
-    (
-        "playbook checks",
-        super::records::playbook_check::libraries_are_invalid,
-    ),
     ("playbook step progress", playbook_step_progress_is_invalid),
     (
         "playbook evaluations",
         super::records::playbook_evaluation::records_are_invalid,
-    ),
-    (
-        "playbook fixer runs",
-        super::records::playbook_fixer::runs_are_invalid,
-    ),
-    (
-        "playbook action runs",
-        super::records::playbook_action::runs_are_invalid,
-    ),
-    ("step helps", super::records::step_trial::helps_are_invalid),
-    (
-        "agent work",
-        super::records::agent_work::records_are_invalid,
-    ),
-    (
-        "workflow assistant",
-        super::records::workflow_assistant::conversations_are_invalid,
-    ),
-    (
-        "step conversations",
-        super::records::playbook_step_conversation::conversations_are_invalid,
-    ),
-    ("Slack links", super::records::slack_link::links_are_invalid),
-    ("requests", super::records::request::records_are_invalid),
-    (
-        "request flows",
-        super::records::request_flow::flows_are_invalid,
-    ),
-    (
-        "project change histories",
-        super::records::change_history::histories_are_invalid,
-    ),
-    (
-        "project run environments",
-        super::records::project_run_environment::environments_are_invalid,
-    ),
-    (
-        "project run caches",
-        super::records::project_run_cache::caches_are_invalid,
-    ),
-    (
-        "environment setups",
-        super::records::environment_setup::setups_are_invalid,
-    ),
-    (
-        "environment automations",
-        super::records::environment_automation::automations_are_invalid,
-    ),
-    (
-        "shared run limits",
-        super::records::shared_run_limits::limits_are_invalid,
     ),
     ("sessions", sessions_are_invalid),
     ("deleted sessions", deleted_sessions_are_invalid),
@@ -141,38 +87,6 @@ const STATE_RULES: &[StateRule] = &[
     ),
     ("agent plans", agent_plans_are_invalid),
     ("issue links", issue_links_are_invalid),
-    (
-        "project developers",
-        super::records::project_developer::records_are_invalid,
-    ),
-    (
-        "task landings",
-        super::records::task_landing::landing_records_are_invalid,
-    ),
-    (
-        "direct merges",
-        super::records::task_landing::direct_merge_records_are_invalid,
-    ),
-    (
-        "task change pull requests",
-        super::records::task_change_pull_request::change_pull_request_records_are_invalid,
-    ),
-    (
-        "playbook manual moves",
-        super::records::playbook_manual_move::manual_moves_are_invalid,
-    ),
-    (
-        "playbook task routes",
-        super::records::playbook_route::routes_are_invalid,
-    ),
-    (
-        "playbook pull request watches",
-        super::records::playbook_watching::watches_are_invalid,
-    ),
-    (
-        "pull request verdict publications",
-        super::records::verdict_publication::publications_are_invalid,
-    ),
     (
         "task branch sets",
         super::records::task_branch::task_branch_sets_are_invalid,
@@ -328,9 +242,7 @@ fn task_and_worktree_records_are_invalid(state: &CurrentState) -> bool {
 }
 
 fn configuration_versions_are_invalid(state: &CurrentState) -> bool {
-    use termloop_domain::{
-        CONFIGURATION_HISTORY_MAX, CONFIGURATION_VERSIONS_PER_TARGET_MAX, ImproverSessionTargetKind,
-    };
+    use termloop_domain::{CONFIGURATION_VERSIONS_PER_TARGET_MAX, ImproverSessionTargetKind};
 
     let target_exists = |project_id: &str, target: &termloop_domain::ImproverSessionTarget| {
         if !state
@@ -394,7 +306,7 @@ fn configuration_versions_are_invalid(state: &CurrentState) -> bool {
                                 && candidate.target == version.target
                         })
                         .count()
-                        > CONFIGURATION_VERSIONS_PER_TARGET_MAX + CONFIGURATION_HISTORY_MAX
+                        > CONFIGURATION_VERSIONS_PER_TARGET_MAX
             });
     let selections_are_invalid = state
         .configuration_version_selections
@@ -727,15 +639,7 @@ fn issue_links_are_invalid(state: &CurrentState) -> bool {
     state.issue_links.iter().enumerate().any(|(index, link)| {
         !state.tasks.iter().any(|task| task.id == link.task_id)
             || link.external_ref.is_empty()
-            || link.external_ref.len() > link.provider.external_ref_max_bytes()
-            || !crate::records::issue_link::head_oid_fits(link)
-            || (link.provider == IssueLinkProvider::PullRequest
-                && (link.source_id.is_none()
-                    || link
-                        .url
-                        .as_deref()
-                        .and_then(termloop_domain::github_pull_request_repository)
-                        .is_none()))
+            || link.external_ref.len() > 85
             || link.source_id.as_ref().is_some_and(|value| {
                 value.is_empty()
                     || value.len() > 64
@@ -762,7 +666,9 @@ fn issue_links_are_invalid(state: &CurrentState) -> bool {
                     || url.contains(['?', '#', '@'])
             })
             || state.issue_links[index + 1..].iter().any(|candidate| {
-                (candidate.task_id == link.task_id && candidate.provider == link.provider)
+                (candidate.task_id == link.task_id
+                    && candidate.provider == IssueLinkProvider::Jira
+                    && link.provider == IssueLinkProvider::Jira)
                     || super::records::issue_link::same_source_issue(candidate, link)
                     || (super::records::issue_link::same_task_project(
                         &state.tasks,

@@ -2,65 +2,15 @@
 
 mod agent_fork;
 mod agent_restart;
-mod agent_work;
 mod assistant;
-mod ci_results;
-mod developer_message;
 mod jira_task;
-pub use developer_message::{CommitAuthorFacts, MessageRecipient};
-mod container_assistant;
-mod environment_setup_agent;
-mod outside_action;
-mod outside_evidence;
 mod personal_agent;
 mod playbook_evaluation;
-mod playbook_fixer;
-mod product_owner;
 mod profiles;
-mod workflow_assistant;
-pub use agent_work::{AgentWorkAnswer, AgentWorkContext, agent_work_headless};
-pub use ci_results::{
-    PLAYBOOK_EVALUATOR_CI_BLOCK_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOG_JOBS_MAX,
-    PLAYBOOK_EVALUATOR_CI_LOG_MAX_BYTES, PLAYBOOK_EVALUATOR_CI_LOGS_TOTAL_MAX_BYTES,
-    PlaybookEvaluatorCiCheck, PlaybookEvaluatorCiLog, PlaybookEvaluatorCiResults,
-    PlaybookEvaluatorCiState,
-};
-pub use container_assistant::{
-    CONTAINER_ASSISTANT_INSTRUCTIONS_VERSION, CONTAINER_ASSISTANT_MCP_TOOLS,
-    container_assistant_headless,
-};
-pub use environment_setup_agent::{
-    ENVIRONMENT_SETUP_MCP_TOOLS, EnvironmentSetupAttempt, EnvironmentSetupContext,
-    environment_setup_headless,
-};
-pub use outside_action::{
-    EarlierWork, LandedChange, OUTSIDE_ACTION_REPORT_TOOL, OutsideActionContext,
-    REPOSITORY_ACTION_TOOLS, RepositoryActionFacts, outside_action_headless, outside_tool_reading,
-};
 pub use playbook_evaluation::{
-    PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_ALLOWED, PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_DENIED,
-    PLAYBOOK_EVALUATOR_HEADLESS_CLAUDE_TOOLS, PLAYBOOK_EVALUATOR_HEADLESS_MCP_TOOLS,
-    PLAYBOOK_EVALUATOR_RUN_MCP_TOOLS, PLAYBOOK_EVALUATOR_TASK_BRIEF_MAX_BYTES,
-    PlaybookChangeComparison, PlaybookEvaluatorCheckout, PlaybookEvaluatorCheckoutReason,
-    PlaybookEvaluatorTaskContext, RUN_COMMAND_WAIT_SECONDS, playbook_change_comparison_rule,
-    playbook_evaluator_for_conversation, playbook_evaluator_headless,
-    playbook_evaluator_no_exit_instructions, playbook_evaluator_retry_prompt,
-    playbook_evaluator_with_task_context,
-};
-pub use playbook_fixer::{
-    PLAYBOOK_FIXER_MCP_TOOLS, PlaybookFixerContext, PlaybookFixerFinding, playbook_fixer_headless,
-};
-pub use workflow_assistant::{
-    BuiltInJobInstructions, WORKFLOW_ASSISTANT_INSTRUCTIONS_VERSION, WORKFLOW_ASSISTANT_MCP_TOOLS,
-    built_in_job_instructions, workflow_assistant_headless,
+    playbook_evaluator_for_conversation, playbook_evaluator_retry_prompt,
 };
 mod project_workflow;
-mod pull_request;
-mod repository_rules;
-mod review_feedback;
-mod run_environment;
-mod step_helper;
-mod team_agent;
 pub use agent_fork::{
     agent_fork_active_source_template, agent_fork_notice_template,
     interactive_agent_fork_for_conversation,
@@ -74,29 +24,7 @@ pub use personal_agent::personal_agent_for_conversation;
 pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
 };
-pub use pull_request::{PLAYBOOK_PULL_REQUEST_DESCRIPTION_MAX_BYTES, PlaybookPullRequest};
-pub use repository_rules::{
-    REPOSITORY_RULES_FILE_MAX_BYTES, REPOSITORY_RULES_PROMPT_MAX_BYTES,
-    REPOSITORY_RULES_TOTAL_MAX_BYTES, RepositoryRuleFile, RepositoryRules,
-};
-pub use review_feedback::{
-    PLAYBOOK_REVIEW_FEEDBACK_BLOCK_MAX_BYTES, PLAYBOOK_REVIEW_FEEDBACK_TEXT_MAX_BYTES,
-    PlaybookReviewFeedback, PlaybookReviewFeedbackItem, PlaybookReviewFeedbackKind,
-};
-pub use run_environment::{
-    OwnDockerContext, PlaybookEvaluatorRunCache, PlaybookEvaluatorRunEnvironment,
-    PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome, RunPlatform, UnbuiltReason,
-};
-pub use step_helper::{
-    STEP_HELPER_MCP_TOOLS, StepHelperCommand, StepHelperContext, StepHelperRun, StepHelperStep,
-    ToldStepWay, step_helper_headless,
-};
-pub use team_agent::{PlaybookEvaluatorTeamAgent, built_in_team_agents};
 
-pub use product_owner::{
-    PRODUCT_OWNER_MCP_TOOLS, PRODUCT_OWNER_THREAD_MAX_BYTES, ProductOwnerCheckout,
-    ProductOwnerContext, ProductOwnerMessage, product_owner_headless,
-};
 pub use profiles::{AgentProfile, agent_profile, agent_profiles};
 use std::path::Path;
 #[cfg(test)]
@@ -212,15 +140,8 @@ const ROUTINE_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
 
 const PLAYBOOK_BUILDER_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.builder.playbook",
-    version: 40,
+    version: 37,
     authored_body: include_str!("../../../resources/prompts/builtin.builder.playbook.md"),
-};
-
-/// The part of the Playbook Builder's prompt only a Teams daemon delivers.
-const PLAYBOOK_BUILDER_TEAMS_TEMPLATE: PromptTemplate = PromptTemplate {
-    id: "builtin.builder.playbook-teams",
-    version: 1,
-    authored_body: include_str!("../../../resources/prompts/builtin.builder.playbook-teams.md"),
 };
 
 const STEWARD_EXECUTOR_TEMPLATE: PromptTemplate = PromptTemplate {
@@ -363,7 +284,6 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         AGENT_CREATOR_TEMPLATE,
         WORKFLOW_CREATOR_TEMPLATE,
         PLAYBOOK_BUILDER_TEMPLATE,
-        PLAYBOOK_BUILDER_TEAMS_TEMPLATE,
         TASK_EVIDENCE_POLICY_TEMPLATE,
         STEWARD_EXECUTOR_TEMPLATE,
         ROUTINE_TRACKER_TEMPLATE,
@@ -373,48 +293,6 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         ASK_TO_HELPER_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_TEMPLATE,
         playbook_evaluation::PLAYBOOK_EVALUATOR_RETRY_TEMPLATE,
-        playbook_evaluation::PLAYBOOK_EVALUATOR_TASK_CONTEXT_TEMPLATE,
-        playbook_evaluation::PLAYBOOK_EVALUATOR_HEADLESS_TEMPLATE,
-        playbook_evaluation::PLAYBOOK_EVALUATOR_NO_EXIT_TEMPLATE,
-        playbook_evaluation::PLAYBOOK_EVALUATOR_CHANGE_COMPARISON_TEMPLATE,
-        run_environment::PLAYBOOK_EVALUATOR_RUN_ENVIRONMENT_TEMPLATE,
-        run_environment::PLAYBOOK_EVALUATOR_READING_ONLY_TEMPLATE,
-        run_environment::UNBUILT_ENVIRONMENT_TEMPLATE,
-        outside_evidence::PLAYBOOK_EVALUATOR_OUTSIDE_TOOLS_TEMPLATE,
-        repository_rules::REPOSITORY_RULES_TEMPLATE,
-        repository_rules::REPOSITORY_RULES_UNREAD_TEMPLATE,
-        review_feedback::PLAYBOOK_REVIEW_FEEDBACK_TEMPLATE,
-        pull_request::PLAYBOOK_PULL_REQUEST_TEMPLATE,
-        pull_request::PLAYBOOK_GITHUB_CLI_TEMPLATE,
-        team_agent::PLAYBOOK_EVALUATOR_TEAM_AGENT_TEMPLATE,
-        playbook_fixer::PLAYBOOK_FIXER_TEMPLATE,
-        playbook_fixer::PLAYBOOK_FIXER_TEAM_AGENT_TEMPLATE,
-        playbook_fixer::PLAYBOOK_FIXER_JOB_TEMPLATE,
-        workflow_assistant::WORKFLOW_ASSISTANT_TEMPLATE,
-        workflow_assistant::WORKFLOW_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
-        container_assistant::CONTAINER_ASSISTANT_TEMPLATE,
-        environment_setup_agent::ENVIRONMENT_SETUP_TEMPLATE,
-        step_helper::STEP_HELPER_TEMPLATE,
-        step_helper::STEP_WAY_TEMPLATE,
-        container_assistant::CONTAINER_ASSISTANT_NEXT_MESSAGE_TEMPLATE,
-        workflow_assistant::WRITE_MISSING_TESTS_TEMPLATE,
-        workflow_assistant::FIX_THE_PROBLEM_TEMPLATE,
-        workflow_assistant::OPEN_A_FIX_PULL_REQUEST_TEMPLATE,
-        outside_action::OUTSIDE_ACTION_TEMPLATE,
-        outside_action::CONTINUED_ACTION_TEMPLATE,
-        developer_message::DEVELOPER_MESSAGE_TEMPLATE,
-        outside_action::REPOSITORY_ACTION_TEMPLATE,
-        outside_action::OUTSIDE_TOOL_READING_TEMPLATE,
-        agent_work::AGENT_WORK_TEMPLATE,
-        agent_work::AGENT_WORK_TEAM_AGENT_TEMPLATE,
-        agent_work::AGENT_WORK_WORKFLOW_TEMPLATE,
-        agent_work::AGENT_WORK_CAUSE_TEMPLATE,
-        agent_work::AGENT_WORK_REQUEST_TEMPLATE,
-        team_agent::PR_REVIEWER_TEMPLATE,
-        team_agent::ENVIRONMENT_VERIFIER_TEMPLATE,
-        team_agent::PRODUCT_OWNER_TEMPLATE,
-        product_owner::PRODUCT_OWNER_TEMPLATE,
-        product_owner::PRODUCT_OWNER_FOLLOW_UP_TEMPLATE,
         ASK_TO_FOLLOWUP_TEMPLATE,
         ASK_TO_REPLY_TEMPLATE,
         ASK_TO_RESUME_TEMPLATE,
@@ -862,8 +740,6 @@ pub enum ImproverTarget<'a> {
     /// these legacy bindings remain validated for launch compatibility.
     Playbook {
         project_name: &'a str,
-        /// Whether the daemon runs what only TermLoop Teams has.
-        teams: bool,
     },
 }
 
@@ -1036,22 +912,13 @@ impl ImproverTarget<'_> {
                     ],
                 )
             }
-            Self::Playbook {
-                project_name,
-                teams,
-            } => {
+            Self::Playbook { project_name } => {
                 bounded_binding(project_name, 200)?;
-                let teams_settings = if teams {
-                    PLAYBOOK_BUILDER_TEAMS_TEMPLATE.body().trim()
-                } else {
-                    ""
-                };
                 bind_ordered(
                     template.body(),
                     &[
                         ("project_name", project_name),
                         ("task_evidence_policy", task_evidence_policy_body()),
-                        ("teams_settings", teams_settings),
                     ],
                 )
             }

@@ -109,13 +109,6 @@ impl GitHubClient {
         timeout: Duration,
     ) -> Result<ProviderPullRequestChangeList, ProviderFailure> {
         validate_github_identity(identity)?;
-        let repository = GitHubRepository {
-            owner: identity.repository_owner.clone(),
-            name: identity.repository_name.clone(),
-        };
-        if let Some((client, timeout)) = self.with_stored_token(&repository, timeout)? {
-            return client.list_pull_request_changes_with_timeout(identity, timeout);
-        }
         let deadline =
             termloop_platform::MonotonicDeadline::after(timeout.min(Duration::from_secs(8)))
                 .map_err(|_| ProviderFailure::Timeout)?;
@@ -159,13 +152,6 @@ impl GitHubClient {
         timeout: Duration,
     ) -> Result<ProviderPullRequestDiff, ProviderFailure> {
         validate_github_identity(&observation.identity)?;
-        let repository = GitHubRepository {
-            owner: observation.identity.repository_owner.clone(),
-            name: observation.identity.repository_name.clone(),
-        };
-        if let Some((client, timeout)) = self.with_stored_token(&repository, timeout)? {
-            return client.pull_request_diff_with_timeout(observation, change, timeout);
-        }
         let deadline =
             termloop_platform::MonotonicDeadline::after(timeout.min(Duration::from_secs(8)))
                 .map_err(|_| ProviderFailure::Timeout)?;

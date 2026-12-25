@@ -1,10 +1,8 @@
-mod connection_identity;
 mod dispatch;
 mod errors;
 mod handlers;
 mod jira_task_proposal;
 mod task_source;
-mod task_source_pull_request;
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex as StdMutex};
@@ -33,9 +31,7 @@ pub(in crate::app) use dispatch::resume_agent_for_delivery;
 use dispatch::{DispatchOutcome, PostResponseAction, dispatch};
 use errors::error_response;
 pub(super) use handlers::git_host_pull_request_list_background;
-pub(in crate::app) use handlers::{
-    IntegrationStatusCache, ProjectCloneGate, load_azure_devops_credential,
-};
+pub(in crate::app) use handlers::{IntegrationStatusCache, load_azure_devops_credential};
 pub(super) use handlers::{backfill_agent_activity, reconcile_agent_resumes_after_start};
 pub(in crate::app) use handlers::{
     close_task, launch_automated_task_workflow, launch_playbook_evaluation_fork,
@@ -45,7 +41,6 @@ pub(in crate::app) use handlers::{
 pub(in crate::app) use task_source::{
     TaskSourceCredentialPresence, run_deadlines as run_task_source_deadlines,
 };
-pub(in crate::app) use task_source_pull_request::run_verdict_publications;
 
 // A complete Playbook replacement can carry 24 active steps plus bounded saved
 // pipelines, with completion and waiting instructions on every step. Keep
@@ -621,7 +616,6 @@ fn cancellation_safe_method(method: &str) -> bool {
         "system.version"
             | "system.capabilities"
             | "system.ping"
-            | "system.connectionIdentity"
             | "control.subscribe"
             | "project.list"
             | "task.list"
@@ -649,8 +643,6 @@ fn cancellation_safe_method(method: &str) -> bool {
             | "taskSource.candidateList"
             | "playbook.get"
             | "playbook.runtime"
-            | "developer.list"
-            | "serverHealth.get"
             | "playbook.evaluationHistory"
             | "playbook.taskTimeline"
             | "companion.transcriptList"
@@ -845,30 +837,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn pull_request_task_source_writes_share_the_create_and_update_scope() {
-        for (method, jira_method) in [
-            ("taskSource.pullRequestCreate", "taskSource.create"),
-            ("taskSource.pullRequestUpdate", "taskSource.update"),
-        ] {
-            assert!(protocol::METHODS.contains(&method));
-            for scope in [
-                ClientScope::Full,
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert_eq!(
-                    scope_allows_method(scope, method),
-                    scope_allows_method(scope, jira_method)
-                );
-            }
-            assert!(scope_allows_method(ClientScope::Full, method));
-            assert!(!scope_allows_method(ClientScope::ReadOnly, method));
-            assert!(!scope_allows_method(ClientScope::Companion, method));
-        }
-    }
-
     fn request_value(identity: serde_json::Value) -> serde_json::Value {
         json!({
             "id": "identity-test",
@@ -893,28 +861,6 @@ mod tests {
         .unwrap();
         assert_eq!(request.protocol_version, CONTRACT_IDENTITY);
         assert_eq!(request.method, "system.ping");
-    }
-
-    #[test]
-    fn a_secret_parameter_is_in_no_debug_output_and_no_refusal() {
-        let mut value = request_value(json!(CONTRACT_IDENTITY));
-        value["method"] = json!("githubToken.set");
-        value["params"] = json!({ "repository": "acme/widgets", "token": "invented-token" });
-        let request = decode_current_request(&value.to_string()).unwrap();
-        assert_eq!(request.params["token"], "invented-token");
-        assert!(!format!("{request:?}").contains("invented"));
-
-        // What cannot be decoded is refused in fixed words.
-        value["params"]["token"] = json!({ "invented-token": true });
-        value["unexpected"] = json!("invented-token");
-        let refused = decode_current_request(&value.to_string()).unwrap_err();
-        assert!(!refused.contains("invented"), "{refused}");
-        let cut = &value.to_string()[1..];
-        assert!(
-            !decode_current_request(cut)
-                .unwrap_err()
-                .contains("invented")
-        );
     }
 
     #[test]
@@ -1122,235 +1068,6 @@ mod tests {
         assert!(!companion_method("task.branchCommitPreImage"));
         assert!(!read_only_method("task.inspectWorktreeRepair"));
         assert!(!read_only_method("project.create"));
-        // Adding a Project from the Teams dashboard is admin-only: a viewer
-        // device is refused by the daemon, not just by the dashboard.
-        for method in ["project.cloneGitHubRepository", "playbook.template"] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            assert!(!scope_allows_method(ClientScope::ReadOnly, method));
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired reads the Team agents; only an admin device changes
-        // them.
-        assert!(scope_allows_method(ClientScope::ReadOnly, "teamAgent.list"));
-        for method in ["teamAgent.create", "teamAgent.update", "teamAgent.delete"] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired reads a Project's Checks; only an admin device
-        // changes them.
-        assert!(scope_allows_method(
-            ClientScope::ReadOnly,
-            "playbookCheck.list"
-        ));
-        for method in ["playbookCheck.save", "playbookCheck.delete"] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired reads the Jobs and the conversation with the
-        // workflow assistant; only an admin device takes part in it.
-        for method in ["playbookJob.list", "workflowAssistant.get"] {
-            assert!(scope_allows_method(ClientScope::ReadOnly, method));
-        }
-        for method in [
-            "workflowAssistant.send",
-            "workflowAssistant.findChangePath",
-            "workflowAssistant.cancel",
-            "workflowAssistant.apply",
-            "workflowAssistant.discard",
-            "workflowAssistant.clear",
-            "configuration.versionRestore",
-        ] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired reads the requests; only an admin device decides
-        // about them.
-        for method in ["request.list", "request.get", "requestFlow.get"] {
-            assert!(scope_allows_method(ClientScope::ReadOnly, method));
-        }
-        for method in ["request.decide", "request.cancel", "request.retry"] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Which outside tools the server's agent has, and which of them agent
-        // actions may use, is for an admin alone; so is acting once more.
-        for method in [
-            "containerEngine.capacity",
-            "containerEngine.get",
-            "containerEngine.resize",
-            "containerEngine.resizeCancel",
-            "containerEngine.setLimits",
-            "containerAssistant.get",
-            "containerAssistant.send",
-            "containerAssistant.cancel",
-            "containerAssistant.apply",
-            "containerAssistant.discard",
-            "containerAssistant.clear",
-            "outsideTool.list",
-            "outsideTool.update",
-            "playbook.checkAgain",
-            "playbook.tryStep",
-            "playbook.tryAction",
-            "playbook.stepTrialSet",
-            "playbook.actionRunAgain",
-        ] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired sees the work people asked agents for; only an
-        // admin device asks for any or cancels it.
-        assert!(scope_allows_method(ClientScope::ReadOnly, "agentWork.list"));
-        // A viewer sees every run of an agent, as an admin does.
-        assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.list"));
-        assert!(scope_allows_method(ClientScope::ReadOnly, "agentRun.get"));
-        assert!(scope_allows_method(
-            ClientScope::ReadOnly,
-            "serverHealth.get"
-        ));
-        // A viewer sees whose changes a Project works on; an admin decides it.
-        assert!(scope_allows_method(ClientScope::ReadOnly, "developer.list"));
-        for method in [
-            "agentWork.start",
-            "agentWork.cancel",
-            "developer.setEnabled",
-            "developer.contactSet",
-        ] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired reads a Project's run environment; only an admin
-        // device decides what runs on the server and how.
-        assert!(scope_allows_method(
-            ClientScope::ReadOnly,
-            "project.runEnvironmentGet"
-        ));
-        for method in [
-            "project.runEnvironmentSet",
-            "project.runCacheWarm",
-            "project.runEnvironmentDetect",
-            "project.runEnvironmentSetUp",
-            "project.runEnvironmentSetUpCancel",
-            "project.runEnvironmentRetry",
-            "project.agentDockerSet",
-        ] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired sees the server's GitHub App and which owners have
-        // an access token; only an admin device changes either.
-        assert!(scope_allows_method(
-            ClientScope::ReadOnly,
-            "githubApp.status"
-        ));
-        for method in [
-            "githubApp.begin",
-            "githubApp.complete",
-            "githubApp.remove",
-            "githubApp.repositories",
-            "githubToken.set",
-            "githubToken.discover",
-            "githubToken.choose",
-            "githubToken.choiceCancel",
-            "githubToken.check",
-            "githubToken.remove",
-        ] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Which private registries there are is for admins, too.
-        for method in [
-            "packageRegistry.list",
-            "packageRegistry.give",
-            "packageRegistry.replace",
-            "packageRegistry.remove",
-        ] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
-        // Everyone paired sees whether Slack is connected and which channels
-        // are linked; only an admin device changes either or lists people.
-        assert!(scope_allows_method(ClientScope::ReadOnly, "slack.status"));
-        for method in [
-            "slack.connect",
-            "slack.disconnect",
-            "slack.channels",
-            "slack.people",
-            "slack.linkPut",
-            "slack.linkRemove",
-        ] {
-            assert!(scope_allows_method(ClientScope::Full, method));
-            for scope in [
-                ClientScope::ReadOnly,
-                ClientScope::Companion,
-                ClientScope::Hook,
-            ] {
-                assert!(!scope_allows_method(scope, method));
-            }
-            assert!(!cancellation_safe_method(method));
-        }
         assert!(!read_only_method("task.create"));
         assert!(!read_only_method("task.bindBranch"));
         assert!(!read_only_method("task.provisionWorktree"));
@@ -1470,79 +1187,6 @@ mod tests {
             ConnectionOrigin::RemoteDevice,
             "control.cancel"
         ));
-    }
-
-    #[test]
-    fn a_remote_viewer_reads_the_teams_dashboard_and_writes_nothing() {
-        // Everything the dashboard reads is already a pure read granted to
-        // read-only credentials, on a remote device connection too.
-        for method in [
-            "control.subscribe",
-            "project.list",
-            "playbook.get",
-            "playbook.runtime",
-            "task.list",
-            "taskSource.list",
-            "taskSource.candidateList",
-        ] {
-            assert!(
-                scope_allows_method(ClientScope::ReadOnly, method),
-                "{method}"
-            );
-            assert!(
-                origin_allows_method(ConnectionOrigin::RemoteDevice, method),
-                "{method}"
-            );
-        }
-        // A connection may ask who it is with either scope, from either
-        // origin; a Companion or hook credential may not.
-        assert!(scope_allows_method(
-            ClientScope::ReadOnly,
-            "system.connectionIdentity"
-        ));
-        assert!(scope_allows_method(
-            ClientScope::Full,
-            "system.connectionIdentity"
-        ));
-        assert!(!companion_method("system.connectionIdentity"));
-        assert!(!scope_allows_method(
-            ClientScope::Hook,
-            "system.connectionIdentity"
-        ));
-        assert!(origin_allows_method(
-            ConnectionOrigin::RemoteDevice,
-            "system.connectionIdentity"
-        ));
-        // The hand decision and browser settings stay Full-only, and browser
-        // settings stay off remote connections like every access method.
-        for method in ["playbook.taskPositionSet", "access.browserSet"] {
-            assert!(
-                !scope_allows_method(ClientScope::ReadOnly, method),
-                "{method}"
-            );
-            assert!(scope_allows_method(ClientScope::Full, method), "{method}");
-        }
-        assert!(!origin_allows_method(
-            ConnectionOrigin::RemoteDevice,
-            "access.browserSet"
-        ));
-        assert!(origin_allows_method(
-            ConnectionOrigin::LocalEpoch,
-            "access.browserSet"
-        ));
-        // Reads that carry conversation text or agent findings stay out.
-        for method in [
-            "playbook.taskTimeline",
-            "playbook.evaluationHistory",
-            "session.conversationRead",
-            "companion.transcriptList",
-            "workspace.fileRead",
-        ] {
-            assert!(
-                !scope_allows_method(ClientScope::ReadOnly, method),
-                "{method}"
-            );
-        }
     }
 
     #[tokio::test]

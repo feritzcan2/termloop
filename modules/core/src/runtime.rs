@@ -3,29 +3,17 @@
 mod agent_accounts;
 mod agent_activity;
 mod agent_attention;
-pub(crate) mod agent_work;
-pub(crate) mod workflow_assistant;
 pub use agent_accounts::AgentAccountSwitchPlan;
 pub use agent_activity::{AgentActivityBackfillPlan, ObservedAgentActivity};
-pub(crate) mod agent_run_activity;
-mod agent_run_history;
 mod codex_thread_name;
 pub(crate) mod generated_input_delivery;
-pub(crate) mod outside_action;
 pub(crate) mod playbook_evaluation;
 mod playbook_evaluation_history;
-pub mod playbook_fixer;
 pub(crate) mod preview_tickets;
 pub(crate) mod provider_observation_ingress;
 pub(crate) mod provider_runtime;
-pub(crate) mod pull_request_task;
-pub(crate) mod request;
-pub(crate) mod server_activity;
 mod session_retirement;
-pub(crate) mod step_trials;
 pub(crate) mod steward_change;
-pub(crate) mod work_folders;
-pub(crate) mod workflow_pull_request;
 
 use crate::{CoreError, CoreRuntime};
 use serde_json::Value;
@@ -63,8 +51,6 @@ impl CoreRuntime {
             "project.list" => self.list_projects(),
             "project.taskAutomationGet" => self.get_project_task_automation(params),
             "project.taskAutomationSet" => self.set_project_task_automation(params),
-            "project.runEnvironmentGet" => self.get_project_run_environment(params),
-            "project.runEnvironmentSet" => self.set_project_run_environment(params),
             "project.updateDetails" => self.update_project_details(params),
             "project.delete" => {
                 let result = self.delete_project(params);
@@ -127,31 +113,7 @@ impl CoreRuntime {
             "run.runtimeList" => self.list_run_runtime(params),
             "routine.configurationList" => self.list_tracker_configurations(params),
             "playbook.get" => self.get_playbook(params),
-            "playbook.template" => self.playbook_template(params),
             "playbook.runtime" => self.playbook_runtime(params),
-            "developer.list" => self.list_developers(params),
-            "developer.setEnabled" => self.set_developer_enabled(params),
-            "developer.contactSet" => self.set_developer_contact(params),
-            "playbookCheck.list" => self.list_playbook_checks(params),
-            "playbookCheck.save" => self.save_playbook_check(params),
-            "playbookCheck.delete" => self.delete_playbook_check(params),
-            "teamAgent.list" => Ok(self.list_team_agents()),
-            "teamAgent.create" => self.create_team_agent(params),
-            "teamAgent.update" => self.update_team_agent(params),
-            "teamAgent.delete" => self.delete_team_agent(params),
-            "outsideTool.update" => self.update_outside_tools(params),
-            "playbook.checkAgain" => self.check_playbook_step_again(params),
-            "playbook.tryStep" => self.try_playbook_step(params),
-            "playbook.tryAction" => self.try_playbook_action(params),
-            "playbook.stepTrialSet" => self.set_step_trial(params),
-            "playbook.actionRunAgain" => self.run_outside_action_again(params),
-            "playbookJob.list" => self.list_playbook_jobs(params),
-            "workflowAssistant.get" => self.get_workflow_assistant(params),
-            "request.list" => self.list_requests(params),
-            "request.get" => self.get_request(params),
-            "requestFlow.get" => self.get_request_flow(params),
-            "agentRun.list" | "agentRun.get" => self.agent_runs(method, params, false),
-            "agentWork.list" => self.list_agent_work(params),
             "playbook.evaluationHistory" => self.playbook_evaluation_history(params),
             "playbook.taskTimeline" => self.playbook_task_timeline(params),
             "routine.runtimeList" => self.list_tracker_runtime(params),

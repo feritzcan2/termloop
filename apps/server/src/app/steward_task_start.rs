@@ -505,7 +505,6 @@ fn retryable_for(error: &CoreError, fallback: bool) -> bool {
             | CoreError::WorktreeLocked
             | CoreError::TaskWorktreeCleanupRequired { .. }
             | CoreError::RepositoryPermissionDenied
-            | CoreError::GitHubTokenRefused(_)
             | CoreError::GitUnsupportedVersion
             | CoreError::CorruptRepository
             | CoreError::UnsupportedRepository

@@ -1,4 +1,3 @@
-use termloop_contract::current as protocol;
 use termloop_contract::current::{ControlResponse, ErrorCode, ProtocolError, ProtocolErrorDetails};
 use termloop_core::{CoreError, SourceControlRefusal};
 
@@ -15,7 +14,6 @@ pub(in crate::app::control) fn response_error(
             code,
             message: message.to_owned(),
             details: None,
-            playbook_exit: None,
         }),
     }
 }
@@ -33,43 +31,6 @@ pub(in crate::app::control) fn response_conflict(
             code: ErrorCode::Conflict,
             message: message.to_owned(),
             details: Some(details),
-            playbook_exit: None,
-        }),
-    }
-}
-
-/// A Playbook whose exits cannot be walked: the same code as any other
-/// invalid document, with details that name the step.
-pub(in crate::app::control) fn playbook_exit_error_response(
-    id: String,
-    problem: &termloop_core::PlaybookExitProblem,
-) -> ControlResponse {
-    use termloop_core::{PlaybookExitProblemKind as Kind, PlaybookStepAnswer};
-    let kind = match problem.kind {
-        Kind::UnknownStep => Some(protocol::PlaybookExitProblem::UnknownStep),
-        Kind::SameStep => Some(protocol::PlaybookExitProblem::SameStep),
-        Kind::Unreachable => Some(protocol::PlaybookExitProblem::Unreachable),
-        Kind::NeverDone => Some(protocol::PlaybookExitProblem::NeverDone),
-        // The contract has no code for it; the message names the step.
-        Kind::LeavesLine => None,
-    };
-    let exit = kind.map(|kind| protocol::PlaybookExitProblemDto {
-        problem: kind,
-        milestone_id: problem.milestone_id.clone(),
-        answer: problem.answer.map(|answer| match answer {
-            PlaybookStepAnswer::Yes => protocol::PlaybookStepAnswer::Yes,
-            PlaybookStepAnswer::No => protocol::PlaybookStepAnswer::No,
-        }),
-    });
-    ControlResponse {
-        id,
-        ok: false,
-        result: None,
-        error: Some(ProtocolError {
-            code: ErrorCode::InvalidMessage,
-            message: problem.to_string(),
-            details: None,
-            playbook_exit: exit,
         }),
     }
 }
@@ -249,48 +210,5 @@ mod tests {
             assert_eq!(error.message, message);
             assert!(error.details.is_none());
         }
-    }
-
-    #[test]
-    fn an_exit_that_cannot_be_walked_names_its_step_in_message_and_details() {
-        let problem = termloop_core::PlaybookExitProblem {
-            kind: termloop_core::PlaybookExitProblemKind::SameStep,
-            milestone_id: "review".into(),
-            title: "PR review".into(),
-            answer: Some(termloop_core::PlaybookStepAnswer::No),
-        };
-        let error = playbook_exit_error_response("request".into(), &problem)
-            .error
-            .unwrap();
-        assert_eq!(error.code, ErrorCode::InvalidMessage);
-        assert_eq!(error.message, "onNo of step \"PR review\" goes to itself");
-        assert_eq!(
-            serde_json::to_value(error.playbook_exit).unwrap(),
-            serde_json::json!({
-                "problem": "sameStep",
-                "milestoneId": "review",
-                "answer": "no",
-            })
-        );
-    }
-
-    #[test]
-    fn an_exit_into_another_line_names_its_step_in_the_message() {
-        let problem = termloop_core::PlaybookExitProblem {
-            kind: termloop_core::PlaybookExitProblemKind::LeavesLine,
-            milestone_id: "verify".into(),
-            title: "Live site works".into(),
-            answer: Some(termloop_core::PlaybookStepAnswer::No),
-        };
-        let error = playbook_exit_error_response("request".into(), &problem)
-            .error
-            .unwrap();
-        assert_eq!(error.code, ErrorCode::InvalidMessage);
-        assert!(
-            error
-                .message
-                .starts_with("onNo of step \"Live site works\" leads into another line")
-        );
-        assert!(error.playbook_exit.is_none());
     }
 }

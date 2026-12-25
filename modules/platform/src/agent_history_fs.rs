@@ -274,22 +274,6 @@ pub fn read_bounded_history_file_window(
     Ok(BoundedHistoryFileWindow { head, start, bytes })
 }
 
-/// What follows `after` in a file that only grows, at most `limit` bytes.
-/// Empty when there is nothing new.
-pub fn read_bounded_history_file_after(
-    candidate: &BoundedHistoryFile,
-    after: u64,
-    limit: usize,
-) -> Result<Vec<u8>, PlatformError> {
-    let path = canonical_existing_file_within(candidate.root(), candidate.path())?;
-    let mut file = fs::File::open(path)?;
-    let left = file.metadata()?.len().saturating_sub(after);
-    file.seek(SeekFrom::Start(after))?;
-    let mut bytes = vec![0; left.min(limit as u64) as usize];
-    file.read_exact(&mut bytes)?;
-    Ok(bytes)
-}
-
 fn modified_epoch_ms(metadata: &fs::Metadata) -> u64 {
     metadata
         .modified()

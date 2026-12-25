@@ -81,7 +81,7 @@ impl CoreRuntime {
         let account = AgentAccount {
             agent_id: provider,
             account_id: uuid::Uuid::new_v4().to_string(),
-            name: account_name(&params)?,
+            name: required_string(&params, "name")?.trim().into(),
             is_default: false,
         };
         let id = account.account_id.clone();
@@ -100,7 +100,7 @@ impl CoreRuntime {
                 &self.write_authority,
                 provider(&params)?,
                 &required_string(&params, "accountId")?,
-                &account_name(&params)?,
+                required_string(&params, "name")?.trim(),
                 revision(&params)?,
             )
             .map_err(store_error)?;
@@ -267,13 +267,4 @@ fn revision(params: &Value) -> Result<u64, CoreError> {
     params["expectedRevision"]
         .as_u64()
         .ok_or_else(|| CoreError::InvalidParams("expectedRevision".into()))
-}
-
-/// An account's display name, trimmed and refused when it holds a control,
-/// bidirectional, or invisible formatting character.
-fn account_name(params: &Value) -> Result<String, CoreError> {
-    let name = required_string(params, "name")?;
-    let name = name.trim();
-    crate::require_display_text("name", name)?;
-    Ok(name.to_owned())
 }

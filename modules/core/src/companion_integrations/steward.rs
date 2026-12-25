@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use termloop_domain::{
     AgentLaunchSelection, CompanionMessageAuthor, IssueLink, IssueLinkProvider,
-    IssueLinkSyncAuthority, SessionKind, StewardAgentId, StewardConfiguration, bounded_excerpt,
+    IssueLinkSyncAuthority, SessionKind, StewardAgentId, StewardConfiguration,
 };
 
 use super::transcript::{CompanionMessageRefsInput, CompanionProposedActionInput};
@@ -393,8 +393,8 @@ impl CoreRuntime {
             // An update reports what the Steward did, which may have moved
             // what the step waits on. Attention and problem wait on someone
             // else, so their steps keep their own delay.
-            let acted_steps = if kind == "update" {
-                self.step_waiting_finding_steps(project_id, &routine_finding_ids)
+            let acted_task_ids = if kind == "update" {
+                self.step_waiting_finding_task_ids(project_id, &routine_finding_ids)
             } else {
                 Vec::new()
             };
@@ -411,8 +411,9 @@ impl CoreRuntime {
                 created_at_epoch_ms,
                 &routine_finding_ids,
             )?;
-            result["stepCheckRequested"] =
-                json!(self.nudge_steps_after_steward_disposal(&acted_steps, created_at_epoch_ms));
+            result["stepCheckRequested"] = json!(
+                self.nudge_steps_after_steward_disposal(&acted_task_ids, created_at_epoch_ms)
+            );
             Ok(result)
         } else {
             self.append_companion_message_input(
@@ -826,8 +827,6 @@ impl CoreRuntime {
             .insert_task_jira_issue_link(
                 &self.write_authority,
                 IssueLink {
-                    head_oid: None,
-                    pull_request_closed_unmerged: false,
                     task_id: task_id.to_owned(),
                     provider: IssueLinkProvider::Jira,
                     external_ref: normalized.external_ref,
@@ -1368,6 +1367,19 @@ fn initial_assignment_state(
 /// A Steward receipt quotes at most this much of what it acted on.
 pub(crate) const STEWARD_RECEIPT_EXCERPT_MAX_BYTES: usize = 480;
 
+/// The leading part of `text` within `max_bytes`, ending on a character
+/// boundary and marked when something was left out.
+pub(crate) fn bounded_excerpt(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_owned();
+    }
+    let mut end = max_bytes.saturating_sub('…'.len_utf8());
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", text[..end].trim_end())
+}
+
 /// `task_agent_start` may idempotently reuse only a Session that this same
 /// Steward assignment path created. Any other current Task Agent already owns
 /// the worktree and must receive coordination through `agent_message_send`.
@@ -1423,6 +1435,16 @@ mod tests {
     use termloop_domain::{ProcessDescriptor, SessionKind, SessionRecord};
     use termloop_store::{Store, issue_core_write_authority_for_composition};
     use termloop_terminal::TerminalService;
+
+    #[test]
+    fn a_receipt_excerpt_stays_bounded_on_a_char_boundary() {
+        assert_eq!(bounded_excerpt("short", 10), "short");
+        let long = "ğ".repeat(40);
+        let excerpt = bounded_excerpt(&long, 21);
+        assert!(excerpt.len() <= 21);
+        assert!(excerpt.ends_with('…'));
+        assert!(excerpt.starts_with("ğğ"));
+    }
 
     fn task_agent_candidate(
         id: &str,

@@ -263,9 +263,6 @@ async fn jira_statuses(state: &AppState) -> Vec<IntegrationStatusDto> {
     let views = state.core.lock().await.all_task_source_views();
     let mut sources = Vec::with_capacity(views.len());
     for view in views {
-        if view.configuration.provider != termloop_core::TaskSourceProvider::Jira {
-            continue;
-        }
         let Some(site) = jira_site_host(&view.configuration.site_base_url) else {
             continue;
         };

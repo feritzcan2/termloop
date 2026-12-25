@@ -319,7 +319,6 @@ fn reserve_operation(
         &fixture.project_directory,
         None,
         false,
-        None,
     )
     .unwrap();
     let operation = WorktreeProvisioningOperation {

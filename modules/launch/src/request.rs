@@ -27,9 +27,6 @@ pub struct LaunchRequest<'a> {
     /// Tools of the agent's own MCP servers that run without asking, as
     /// `mcp__<server>__<tool>`; never the launch's own MCP server.
     pub approved_external_tools: &'a [&'a str],
-    /// How long the agent waits for one answer of the launch's own MCP
-    /// server, when its tools take longer than the provider's default.
-    pub mcp_tool_timeout_seconds: Option<u32>,
     /// The working directory is someone's code the agent may read but never
     /// change: Claude loses its file-editing tools and Codex runs in the
     /// read-only sandbox, whatever the permission selection.
@@ -37,37 +34,6 @@ pub struct LaunchRequest<'a> {
     /// When the provider compacts its conversation; None keeps the provider's
     /// own configuration. Only Claude and Codex accept it.
     pub auto_compaction: Option<termloop_domain::AutoCompactionSettings>,
-    /// Runs Claude once in print mode for a run nobody attends, replacing the
-    /// permission selection with exactly this policy. Claude only, fresh or
-    /// resumed, with the read-only `plan` selection.
-    pub claude_print: Option<ClaudePrintPolicy<'a>>,
-    /// Lets a Claude print-mode run also load the services connected to its
-    /// own account, beside the launch's own MCP server. What it may call of
-    /// them stays with `approved_external_tools`. Only with `claude_print`.
-    pub claude_account_services: bool,
-}
-
-/// What a Claude print-mode run may do. Nothing else is available or
-/// approved: a call no rule allows is denied without asking, and no settings
-/// file or MCP configuration in the folder or the user's account can widen
-/// it: the account's services load only with `claude_account_services`, and
-/// even then only an approved tool of theirs runs. The launch's own MCP tools
-/// are approved through `approved_tools`.
-#[derive(Clone, Copy)]
-pub struct ClaudePrintPolicy<'a> {
-    /// The built-in tools the run has at all.
-    pub tools: &'a [&'a str],
-    /// Permission rules that run without asking.
-    pub allowed_rules: &'a [&'a str],
-    /// Permission rules that are always denied, even when an allowed rule
-    /// matches.
-    pub denied_rules: &'a [&'a str],
-    /// Whether the run may continue an earlier conversation. Every limit is
-    /// given anew then, as on a fresh run.
-    pub may_resume: bool,
-    /// Whether the run may begin with a copy of an earlier conversation, which
-    /// stays as it is. Every limit is given anew here too.
-    pub may_fork: bool,
 }
 
 impl<'a> LaunchRequest<'a> {
@@ -94,11 +60,8 @@ impl<'a> LaunchRequest<'a> {
             workspace_network: None,
             approved_tools: &[],
             approved_external_tools: &[],
-            mcp_tool_timeout_seconds: None,
             read_only_workspace: false,
             auto_compaction: None,
-            claude_print: None,
-            claude_account_services: false,
         }
     }
 }

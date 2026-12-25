@@ -17,14 +17,14 @@ const STEWARD_DISPOSAL_NUDGES_MAX: usize = 256;
 const STEWARD_DISPOSAL_RECHECK_MS: u64 = 3_000;
 
 impl CoreRuntime {
-    /// The steps, as Routine and Task, of the current step-waiting findings
-    /// among these IDs. Read it before the findings are removed.
-    pub(crate) fn step_waiting_finding_steps(
+    /// The Tasks of the current step-waiting findings among these IDs. Read it
+    /// before the findings are removed.
+    pub(crate) fn step_waiting_finding_task_ids(
         &self,
         project_id: &str,
         finding_ids: &[String],
-    ) -> Vec<(String, String)> {
-        let mut steps = Vec::new();
+    ) -> Vec<String> {
+        let mut task_ids = Vec::new();
         for finding_id in finding_ids {
             let Some((configuration, finding)) =
                 self.current_routine_finding(project_id, finding_id)
@@ -34,32 +34,35 @@ impl CoreRuntime {
             if configuration.trigger_mode.is_scheduled() {
                 continue;
             }
-            if let [task_id] = finding.related_task_ids.as_slice() {
-                let step = (configuration.id.clone(), task_id.clone());
-                if !steps.contains(&step) {
-                    steps.push(step);
-                }
+            if let [task_id] = finding.related_task_ids.as_slice()
+                && !task_ids.contains(task_id)
+            {
+                task_ids.push(task_id.clone());
             }
         }
-        steps
+        task_ids
     }
 
-    /// Brings each of these automatic steps forward once after the Steward
-    /// disposed its finding. Returns whether any step became due
+    /// Brings each Task's current automatic step forward once after the
+    /// Steward disposed its finding. Returns whether any step became due
     /// earlier, so the caller wakes the step scheduler.
     pub(crate) fn nudge_steps_after_steward_disposal(
         &mut self,
-        steps: &[(String, String)],
+        task_ids: &[String],
         now_epoch_ms: u64,
     ) -> bool {
         let mut nudged = false;
-        for key in steps {
+        for task_id in task_ids {
+            let Some((routine_id, _)) = self.playbook_automatic_step_for_task(task_id) else {
+                continue;
+            };
+            let key = (routine_id, task_id.clone());
             if self
                 .tracker_runtime
                 .steward_disposal_nudged
-                .contains_key(key)
-                || !self.nudge_steps_after(
-                    std::slice::from_ref(key),
+                .contains_key(&key)
+                || !self.nudge_playbook_steps_after(
+                    std::slice::from_ref(task_id),
                     now_epoch_ms,
                     STEWARD_DISPOSAL_RECHECK_MS,
                 )
@@ -68,7 +71,7 @@ impl CoreRuntime {
             }
             self.tracker_runtime
                 .steward_disposal_nudged
-                .insert(key.clone(), now_epoch_ms);
+                .insert(key, now_epoch_ms);
             nudged = true;
         }
         let remembered = &mut self.tracker_runtime.steward_disposal_nudged;

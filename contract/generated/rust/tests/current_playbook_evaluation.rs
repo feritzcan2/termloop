@@ -58,14 +58,9 @@ fn playbook_runtime_exposes_bounded_current_evaluation_routing() {
 
 #[test]
 fn evaluator_has_only_its_scoped_read_and_report_and_no_arbitrary_target_parameters() {
-    // Core refuses the last one to every run without a container of its own.
     assert_eq!(
         MCP_PLAYBOOK_EVALUATOR_TOOLS,
-        [
-            "playbook_evaluation_read",
-            "playbook_evaluation_complete",
-            "playbook_run_command"
-        ]
+        ["playbook_evaluation_read", "playbook_evaluation_complete"]
     );
     for tool in MCP_PLAYBOOK_EVALUATOR_TOOLS {
         assert!(!MCP_INTERACTIVE_TOOLS.contains(tool));
@@ -97,18 +92,6 @@ fn evaluator_has_only_its_scoped_read_and_report_and_no_arbitrary_target_paramet
             "playbook_evaluation_complete",
             &invalid
         ));
-    }
-}
-
-#[test]
-fn a_run_command_names_no_container_run_or_host_option() {
-    let valid = |params| validate_mcp_tool_params("playbook_run_command", &params);
-    assert!(valid(json!({"command":"make test"})));
-    assert!(valid(json!({"command":"make test", "timeoutSeconds":60})));
-    assert!(!valid(json!({})));
-    assert!(!valid(json!({"command":""})));
-    for key in ["container", "runId", "taskId", "user", "workdir", "env"] {
-        assert!(!valid(json!({"command":"make test", key:"other"})));
     }
 }
 

@@ -24,41 +24,24 @@ use tokio::time::{Duration, MissedTickBehavior};
 mod access_plane;
 mod agent_connections;
 mod agent_launch;
-mod agent_run;
-mod agent_work;
 mod attachments;
-mod background_work;
 mod companion_supervisor;
-mod container_engine;
 mod control;
 mod core_lock;
 mod daemon_log;
 mod discovery;
-mod engine_resize;
-mod environment_setup;
 mod forward_plane;
 mod gates;
 mod health;
 mod invalidation;
 mod keep_awake;
 mod mcp;
-mod outside_action;
-mod playbook_action;
 mod playbook_agent_report;
 mod playbook_deterministic;
 mod playbook_evaluation;
-mod playbook_fixer;
-mod playbook_run_command;
 mod playbook_watch;
-mod product;
-mod project_leftovers;
-mod repository_action;
-mod request;
 mod runtime_health;
-mod server_health;
 mod shell_history;
-mod slack;
-mod step_trials;
 mod steward_change;
 mod steward_presence;
 mod steward_project_agent_start;
@@ -68,7 +51,6 @@ mod terminal_grids;
 mod terminal_plane;
 mod tracker_runtime;
 mod voice;
-mod workflow_assistant;
 
 use control::{backfill_agent_activity, control_upgrade, reconcile_agent_resumes_after_start};
 use core_lock::{CoreProjectionSnapshot, MonitoredMutex};
@@ -114,7 +96,6 @@ struct AgentResumeStallFile {
 
 #[derive(Clone)]
 struct AppState {
-    product: termloop_core::DaemonProduct,
     access_plane: access_plane::AccessPlane,
     attachments: attachments::AttachmentStore,
     control_token: Arc<str>,
@@ -130,11 +111,6 @@ struct AppState {
     mcp_authorizer: termloop_core::McpAuthorizer,
     mcp_tool_descriptions: termloop_core::McpToolDescriptions,
     skill_manager: termloop_platform::SkillManager,
-    outside_tools: outside_action::LastReading,
-    server_health: Arc<termloop_core::ServerHealth>,
-    container_engine: Arc<termloop_core::ContainerEngineWatch>,
-    /// Present exactly on a Teams server.
-    engine_resize: Option<Arc<termloop_core::EngineResize>>,
     secure_credentials: Arc<dyn termloop_platform::SecureCredentialStore>,
     voice: termloop_core::VoiceService,
     voice_settings: voice::VoiceSettingsStore,
@@ -145,7 +121,6 @@ struct AppState {
     /// serialized, logged, or returned.
     azure_devops_credential: termloop_core::AzureDevOpsCredential,
     integration_status: control::IntegrationStatusCache,
-    project_clones: control::ProjectCloneGate,
     terminal: TerminalService,
     terminal_grids: terminal_grids::TerminalGridStore,
     terminal_resizes: terminal_plane::TerminalResizeRegistry,
@@ -167,10 +142,6 @@ struct AppState {
     tracker_report_capabilities: Arc<StdMutex<tracker_runtime::TrackerReportCapabilityRegistry>>,
     steward_launch_gate: StewardLaunchGate,
     tracker_runtime_wake: Arc<tokio::sync::Notify>,
-    environment_setup_wake: Arc<tokio::sync::Notify>,
-    run_is_over: playbook_evaluation::RunIsOver,
-    /// A request may have something to say in its thread.
-    request_posts: Arc<tokio::sync::Notify>,
     resume_shutdown: tokio::sync::watch::Receiver<bool>,
     provider_process_directory: Arc<PathBuf>,
     pty_process_directory: Arc<PathBuf>,
@@ -254,27 +225,6 @@ fn generated_mcp_tool_catalog()
             if termloop_contract::current::MCP_PLAYBOOK_EVALUATOR_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::PlaybookEvaluator);
             }
-            if termloop_contract::current::MCP_PLAYBOOK_FIXER_TOOLS.contains(&tool_name) {
-                roles.push(termloop_core::McpToolRole::PlaybookFixer);
-            }
-            if termloop_contract::current::MCP_WORKFLOW_ASSISTANT_TOOLS.contains(&tool_name) {
-                roles.push(termloop_core::McpToolRole::WorkflowAssistant);
-            }
-            if termloop_contract::current::MCP_PRODUCT_OWNER_TOOLS.contains(&tool_name) {
-                roles.push(termloop_core::McpToolRole::ProductOwner);
-            }
-            if termloop_contract::current::MCP_OUTSIDE_ACTION_TOOLS.contains(&tool_name) {
-                roles.push(termloop_core::McpToolRole::OutsideAction);
-            }
-            if termloop_contract::current::MCP_CONTAINER_ASSISTANT_TOOLS.contains(&tool_name) {
-                roles.push(termloop_core::McpToolRole::ContainerAssistant);
-            }
-            if termloop_contract::current::MCP_ENVIRONMENT_SETUP_TOOLS.contains(&tool_name) {
-                roles.push(termloop_core::McpToolRole::EnvironmentSetup);
-            }
-            if termloop_contract::current::MCP_STEP_HELPER_TOOLS.contains(&tool_name) {
-                roles.push(termloop_core::McpToolRole::StepHelper);
-            }
             if termloop_contract::current::MCP_HELPER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::Helper);
             }
@@ -347,76 +297,14 @@ fn default_tracing_filter() -> String {
     }
 }
 
-/// What TermLoop Teams connects to and works in. A Desktop daemon reads none
-/// of it.
-fn configure_teams(
-    core: &mut termloop_core::CoreRuntime,
-    container_engine: &Arc<termloop_core::ContainerEngineWatch>,
-    state_directory: &std::path::Path,
-) -> Arc<termloop_core::EngineResize> {
-    if let Err(error) = core.configure_github_app(state_directory) {
-        tracing::warn!(%error, "GitHub work as this server's App fails until the App is removed");
-    }
-    if let Err(error) = core.configure_github_tokens(state_directory) {
-        tracing::warn!(%error, "GitHub work outside this server's App fails until the stored access tokens are removed");
-    }
-    if let Err(error) = core.configure_slack(state_directory, slack_api()) {
-        tracing::warn!(%error, "Slack stays off until it is connected again or disconnected");
-    }
-    let registries = termloop_core::package_registries::RegistryClient::new();
-    if let Err(error) = core.configure_package_registries(state_directory, registries) {
-        tracing::warn!(%error, "private package registries stay closed until their passwords are given again");
-    }
-    core.configure_evaluation_workspaces(Arc::new(
-        termloop_core::EvaluationWorktrees::new(state_directory)
-            .with_github(core.github_app_connection()),
-    ));
-    core.configure_evaluation_ci_results();
-    #[cfg(feature = "local-work-host")]
-    core.keep_work_on_this_machine(
-        std::env::var_os("TERMLOOP_LOCAL_WORK_HOST")
-            .expect("this trial build needs the folder TERMLOOP_LOCAL_WORK_HOST")
-            .into(),
-    );
-    let run_containers = playbook_run_command::container_runtime(container_engine, state_directory);
-    core.configure_run_containers(run_containers.clone());
-    playbook_run_command::sweep_orphans(run_containers);
-    playbook_fixer::sweep_leftovers(state_directory);
-    let resize = Arc::new(termloop_core::EngineResize::open(state_directory));
-    // An earlier server was in the middle of it: nothing starts before that
-    // is over.
-    core.hold_containers(resize.is_working());
-    resize
-}
-
-/// The loops that work only for TermLoop Teams. The others that do some work
-/// for it ask `AppState::product` themselves.
-fn run_teams(state: &AppState) {
-    tokio::spawn(slack::run(state.clone()));
-    server_health::watch(state);
-    container_engine::watch(state);
-    environment_setup::watch(state);
-    agent_run::watch(state);
-    project_leftovers::clear(state, None);
-    engine_resize::recover(state);
-    tokio::spawn(control::run_verdict_publications(state.clone()));
-    tokio::spawn(playbook_action::run(state.clone()));
-}
-
 pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let tracing_filter = tracing_subscriber::EnvFilter::try_from_default_env()
         .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new(default_tracing_filter()));
-    // Its trace lines hold whole control messages, and with them secrets.
-    let tracing_filter = ["tungstenite=info", "tokio_tungstenite=info"]
-        .into_iter()
-        .filter_map(|directive| directive.parse().ok())
-        .fold(tracing_filter, tracing_subscriber::EnvFilter::add_directive);
     let daemon_log = daemon_log::DaemonLog::default();
     daemon_log.install_subscriber(tracing_filter);
     if std::env::args().nth(1).as_deref() == Some("hook") {
         return crate::hook::run_hook_client().await;
     }
-    let product = product::from_environment()?;
     let runtime_directory = termloop_platform::runtime_directory()?;
     let _daemon_instance_lease =
         termloop_platform::acquire_daemon_instance_lease(&runtime_directory)?;
@@ -461,8 +349,8 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Before any Session is restarted for this client launch, so those PTYs
     // open at the geometry their surface last had instead of the fallback.
     terminal.seed_terminal_grids(terminal_grids::load(&state_directory));
-    let access_plane = access_plane::AccessPlane::open(&state_directory, product)
-        .map_err(std::io::Error::other)?;
+    let access_plane =
+        access_plane::AccessPlane::open(&state_directory).map_err(std::io::Error::other)?;
     let attachments = attachments::AttachmentStore::new(state_directory.clone());
     let runtime_epoch = termloop_platform::generate_runtime_epoch();
     let listener = TcpListener::bind(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0)).await?;
@@ -546,15 +434,11 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
             },
         );
     }
-    let mut core = termloop_core::CoreRuntime::open_for(
-        product,
+    let mut core = termloop_core::CoreRuntime::open(
         state_path(&state_directory),
         terminal.clone(),
         runtime_epoch,
     )?;
-    product::warn_about_kept_teams_data(product, &core);
-    // Only the dashboard shows older runs, so a Desktop daemon keeps none.
-    core.keep_run_history(product.is_teams());
     let shell_history_store = match termloop_core::ShellHistoryStore::open(&state_directory) {
         Ok(store) => Some(store),
         Err(error) => {
@@ -587,10 +471,6 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_endpoint,
         claude_mcp_config_path: claude_mcp_config_path.display().to_string(),
     });
-    let container_engine = Arc::new(termloop_core::ContainerEngineWatch::new(&state_directory));
-    let engine_resize = product
-        .is_teams()
-        .then(|| configure_teams(&mut core, &container_engine, &state_directory));
     let azure_devops_credential = core.azure_devops_credential();
     let agent_runtime_signals = core
         .take_agent_runtime_signals()
@@ -633,11 +513,12 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(Ok(observer)) => Arc::new(observer),
             Ok(Err(_)) | Err(_) => Arc::new(termloop_core::UnavailableTaskSourceRefreshObserver),
         };
-    let secure_credentials = secure_credentials(&state_directory);
+    let secure_credentials: Arc<dyn termloop_platform::SecureCredentialStore> = Arc::new(
+        termloop_platform::PersistentSecureCredentialStore::new(&state_directory),
+    );
     let voice = termloop_core::VoiceService::new(secure_credentials.clone());
     let voice_settings = voice::VoiceSettingsStore::open(&state_directory);
     let state = AppState {
-        product,
         access_plane,
         attachments,
         control_token: Arc::from(token.as_str()),
@@ -653,13 +534,6 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         mcp_authorizer,
         mcp_tool_descriptions,
         skill_manager,
-        outside_tools: Default::default(),
-        server_health: Arc::new(termloop_core::ServerHealth::new(
-            &state_directory,
-            termloop_platform::current_epoch_ms(),
-        )),
-        container_engine,
-        engine_resize,
         secure_credentials,
         voice,
         voice_settings,
@@ -667,7 +541,6 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         task_source_refresh_observer,
         azure_devops_credential,
         integration_status: control::IntegrationStatusCache::default(),
-        project_clones: control::ProjectCloneGate::new(state_directory.clone()),
         terminal: terminal.clone(),
         terminal_grids: terminal_grids::TerminalGridStore::spawn(
             &state_directory,
@@ -696,9 +569,6 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         )),
         steward_launch_gate: StewardLaunchGate::default(),
         tracker_runtime_wake: Arc::new(tokio::sync::Notify::new()),
-        environment_setup_wake: Arc::new(tokio::sync::Notify::new()),
-        run_is_over: Default::default(),
-        request_posts: Arc::default(),
         resume_shutdown,
         provider_process_directory: Arc::new(provider_process_directory.clone()),
         pty_process_directory: Arc::new(pty_process_directory.clone()),
@@ -717,9 +587,6 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
     tokio::spawn(playbook_watch::run(state.clone()));
     tokio::spawn(control::run_task_source_deadlines(state.clone()));
-    if product.is_teams() {
-        run_teams(&state);
-    }
     tokio::spawn(control::load_azure_devops_credential(state.clone()));
     tokio::spawn(reconcile_agent_runtime_signals(
         bridge_agent_runtime_signals(agent_runtime_signals),
@@ -888,28 +755,6 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
-}
-
-#[cfg(not(test))]
-fn slack_api() -> termloop_core::slack::SlackApi {
-    Default::default()
-}
-
-#[cfg(not(test))]
-fn secure_credentials(
-    state_directory: &std::path::Path,
-) -> Arc<dyn termloop_platform::SecureCredentialStore> {
-    Arc::new(termloop_platform::PersistentSecureCredentialStore::new(
-        state_directory,
-    ))
-}
-
-/// A daemon under test talks to the fake Slack and opens no keychain.
-#[cfg(test)]
-use slack::tests::whole::slack_api;
-#[cfg(test)]
-fn secure_credentials(_: &std::path::Path) -> Arc<dyn termloop_platform::SecureCredentialStore> {
-    slack::tests::whole::no_credentials()
 }
 
 fn take_agent_restart_handoff(

@@ -2947,8 +2947,6 @@ fn steward_task_assignment_derives_jira_context_from_the_sidecar() {
         .insert_task_jira_issue_link(
             &runtime.write_authority,
             IssueLink {
-                head_oid: None,
-                pull_request_closed_unmerged: false,
                 task_id: task_id.into(),
                 provider: IssueLinkProvider::Jira,
                 external_ref: "TERM-42".into(),

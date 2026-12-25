@@ -16,13 +16,6 @@ pub enum McpToolRole {
     Steward,
     Worker,
     PlaybookEvaluator,
-    PlaybookFixer,
-    WorkflowAssistant,
-    ProductOwner,
-    OutsideAction,
-    ContainerAssistant,
-    EnvironmentSetup,
-    StepHelper,
 }
 
 impl McpToolRole {
@@ -35,13 +28,6 @@ impl McpToolRole {
             Self::Steward => "steward",
             Self::Worker => "worker",
             Self::PlaybookEvaluator => "playbookEvaluator",
-            Self::PlaybookFixer => "playbookFixer",
-            Self::WorkflowAssistant => "workflowAssistant",
-            Self::ProductOwner => "productOwner",
-            Self::OutsideAction => "outsideAction",
-            Self::ContainerAssistant => "containerAssistant",
-            Self::EnvironmentSetup => "environmentSetup",
-            Self::StepHelper => "stepHelper",
         }
     }
 }

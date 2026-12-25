@@ -22,7 +22,6 @@ pub const PLAYBOOK_RETRY_DELAY_MAX_SECONDS: u64 = 86_400;
 /// One short factual sentence per verdict. Evidence explains an answer; it is
 /// never a place to park raw external content.
 pub const PLAYBOOK_EVIDENCE_MAX_BYTES: usize = 600;
-pub const PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES: usize = 120;
 /// A Git branch name a deterministic pull-request check may filter by.
 pub const PLAYBOOK_BASE_BRANCH_MAX_BYTES: usize = 255;
 /// The condition under which a step sends its Task back to an earlier step.
@@ -84,32 +83,12 @@ pub struct PlaybookMilestone {
     /// passed with. `false` for documents written before it.
     #[serde(default)]
     pub restart_on_new_pull_request: bool,
-    /// Opt-in: once a Task has passed this step, TermLoop keeps reading its
-    /// pull request until that is merged or closed, and failing CI, a merge
-    /// conflict or new review feedback sends the Task back here from
-    /// whichever later step it stands at.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub keep_watching: bool,
     /// The models this step's evaluator launches with, overriding the
     /// Project's Playbook evaluator settings for this step alone. `None` for
     /// every step that follows the Project setting, and for documents written
     /// before it.
     #[serde(default)]
     pub evaluator_models: Option<PlaybookStepEvaluatorModels>,
-    /// The Team agent that decides this step for a Task without an Agent of
-    /// its own, in place of the Project's agent and `evaluator_models`.
-    /// `None` for every step that follows the Project setting, and for
-    /// documents written before it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub team_agent_id: Option<String>,
-    /// The Team agent that may change the pull request after this step's own
-    /// agent blocked it. Never the agent that decides the step.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fixer_team_agent_id: Option<String>,
-    /// What the fixer does at this step. `None` resolves what the step's own
-    /// agent reported, and only a step with a fixer has one.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub fixer_job: Option<crate::PlaybookStepFixerJob>,
     /// The hours this step is checked in, replacing the Playbook's own
     /// window for this step. `None` follows the Playbook.
     #[serde(default)]
@@ -122,27 +101,6 @@ pub struct PlaybookMilestone {
     /// this step for a while. `None` for every step that only observes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_enter: Option<crate::PlaybookStepOnEnter>,
-    /// The Check the question was copied from. For people only: the step is
-    /// judged by its own fields, and the Check may be gone.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub check_id: Option<String>,
-    /// Where a yes and a no lead. The defaults walk the steps in order, and
-    /// a document with only those is stored exactly as before exits existed.
-    #[serde(default, skip_serializing_if = "crate::PlaybookYesExit::is_default")]
-    pub on_yes: crate::PlaybookYesExit,
-    #[serde(default, skip_serializing_if = "crate::PlaybookNoExit::is_default")]
-    pub on_no: crate::PlaybookNoExit,
-    /// What TermLoop does once the step was answered. A document without any
-    /// is stored exactly as before actions existed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on_yes_actions: Vec<crate::PlaybookStepAction>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub on_no_actions: Vec<crate::PlaybookStepAction>,
-    /// How the first runs of its agents went and what they taught. Written by
-    /// TermLoop itself, beside the document's revisions. A step without any
-    /// is stored exactly as before trials existed.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub trials: Vec<crate::PlaybookStepTrial>,
 }
 
 /// When a step's unpassed verdict is handed to the Steward.
@@ -354,10 +312,6 @@ pub enum PlaybookDeterministicCheckKind {
     /// The Task branch has at least one commit of its own, counted from where
     /// it left its base. Read from local Git; the commits need not be pushed.
     BranchCommitted,
-    /// The Task's change has reached the branch named by `base_branch`,
-    /// whichever way each pull request that carried it was merged. Answered
-    /// from the landings a pull-request Task Source recorded.
-    ChangeReachedBranch,
 }
 
 /// A step's completion expressed as the Task branch's own pull request state.
@@ -403,8 +357,6 @@ pub enum PlaybookDeterministicFallback {
     ChecksUnsupported,
     /// Local Git could not count the Task branch's own commits.
     CommitsUnavailable,
-    /// Only an agent can tell whether a later pull request is this change.
-    ChangeComparison,
 }
 
 /// The one current Playbook document for a Project. Replace-only: updates
@@ -433,34 +385,7 @@ pub struct PlaybookConfiguration {
     /// The Project's own read-only watches a waiting step may name.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub watches: Vec<crate::PlaybookWatch>,
-    /// How often exits may bring one Task into the same step. `None` is
-    /// `PLAYBOOK_STEP_ENTRIES_DEFAULT`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub max_step_entries: Option<u32>,
-    /// How a change travels from one tracked branch to the next. `None` is
-    /// not said, and behaves as a Playbook always did.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub change_path: Option<PlaybookChangePath>,
-    /// Set while each branch the change reaches starts a line of steps of its
-    /// own. `None` walks all steps as one chain.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub independent_lines: Option<crate::PlaybookIndependentLines>,
     pub updated_at_epoch_ms: u64,
-}
-
-/// How a change travels from one tracked branch to the next.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum PlaybookChangePath {
-    /// The first merge is the end.
-    SingleBranch,
-    /// One pull request from a tracked branch to the next carries many
-    /// changes.
-    ReleasePullRequest,
-    /// Each change reaches the next branch in a pull request of its own.
-    PullRequestPerChange,
-    /// People merge one tracked branch into the next without a pull request.
-    DirectMerge,
 }
 
 /// A named delivery path a Project can switch to. Its stages keep their own
@@ -553,59 +478,6 @@ pub struct PlaybookStepProgress {
     /// backoff.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backoff_delay_ms: Option<u64>,
-    /// The pull request head commit this evaluator-reported answer was given
-    /// to check, for a Task imported from a pull request. Once that pull
-    /// request's head moves to another commit the answer no longer counts
-    /// and the step is checked again. `None` for every other answer.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub reviewed_head_oid: Option<String>,
-    /// Who gave this answer by hand and the reason they gave. Set only on a
-    /// `User` answer; rows written before attribution existed have none.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hand_decision: Option<crate::PlaybookHandDecision>,
-    /// The agent that answered may run commands, but its Project had no run
-    /// environment turned on, so it only read and ran nothing. Said with the
-    /// answer; it never decides whether the answer still counts.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub reading_only: bool,
-    /// What an agent's unpassed answer was given for, so it can stand for as
-    /// long as none of that changes, also across a daemon restart.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub answered_for: Option<PlaybookAnsweredFor>,
-    /// Set while this unpassed row says that the step could not be answered,
-    /// which is no answer to its question.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub technical_error: Option<PlaybookTechnicalError>,
-}
-
-/// Why the step's evidence is a technical problem a person has to fix.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaybookTechnicalError {
-    /// The service or tool that was missing.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub needs: Option<String>,
-    /// Since when every try ended this way.
-    pub since_epoch_ms: u64,
-}
-
-/// Hashes of what one answer depended on. They only ever say "the same" or
-/// "not known to be the same"; core decides what goes into each.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PlaybookAnsweredFor {
-    /// The commit, the step, and the agent.
-    pub question: u64,
-    /// `None` for each that could not be read.
-    pub pull_request: Option<u64>,
-    pub ci_results: Option<u64>,
-    pub review_feedback: Option<u64>,
-    /// The pull request's state and review decision.
-    pub standing: Option<u64>,
-    /// The run judges a branch as it is now rather than one fixed commit.
-    pub follows_branch: bool,
-    /// The agent could also look outside.
-    pub asks_outside: bool,
 }
 
 /// How the Steward reached a Task's Agent.
@@ -645,9 +517,6 @@ pub enum PlaybookPosition {
     At(usize),
     /// Every stage has a `passed` verdict.
     Done,
-    /// An exit ended the walk before done; a person decides how to continue.
-    /// Only a Task with a route can stand here.
-    Stopped,
 }
 
 /// What a document written before pipelines had names calls its only pipeline.
@@ -687,25 +556,10 @@ impl PlaybookStepProgress {
                 .steward_request
                 .as_ref()
                 .is_none_or(PlaybookStewardRequest::is_valid)
-            && self.technical_error.as_ref().is_none_or(|error| {
-                self.verdict != PlaybookStepVerdict::Passed
-                    && error.needs.as_deref().is_none_or(|needs| {
-                        !needs.trim().is_empty()
-                            && needs.len() <= PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES
-                    })
-            })
-            && self
-                .reviewed_head_oid
-                .as_deref()
-                .is_none_or(crate::valid_commit_oid)
-            // Only a person's answer names who gave it.
-            && self.hand_decision.as_ref().is_none_or(|decision| {
-                self.evaluator == PlaybookStepEvaluator::User && decision.is_valid()
-            })
             // A fallback explains why the Routine answered; a deterministic
             // answer has none.
             && (self.evaluator == PlaybookStepEvaluator::Routine
-                || (self.deterministic_fallback.is_none() && !self.reading_only))
+                || self.deterministic_fallback.is_none())
             && match self.verdict {
                 // A passed step is never evaluated again, so a retry time on
                 // one would let the engine act on it twice.
@@ -758,27 +612,11 @@ impl PlaybookMilestone {
                 Some(rewind) => self.gate == PlaybookGateKind::Automatic && rewind.is_valid(),
             }
             // A pull request cannot stand in for a named person's approval.
-            && !((self.restart_on_new_pull_request || self.keep_watching)
-                && self.gate == PlaybookGateKind::Human)
+            && !(self.restart_on_new_pull_request && self.gate == PlaybookGateKind::Human)
             && self
                 .evaluator_models
                 .as_ref()
                 .is_none_or(PlaybookStepEvaluatorModels::is_valid)
-            && self
-                .team_agent_id
-                .as_deref()
-                .is_none_or(crate::valid_team_agent_id)
-            && self
-                .check_id
-                .as_deref()
-                .is_none_or(crate::valid_playbook_check_id)
-            && self.fixer_team_agent_id.as_deref().is_none_or(|fixer| {
-                crate::valid_team_agent_id(fixer) && self.team_agent_id.as_deref() != Some(fixer)
-            })
-            && self
-                .fixer_job
-                .as_ref()
-                .is_none_or(|job| self.fixer_team_agent_id.is_some() && job.is_valid())
             && self
                 .active_hours
                 .as_ref()
@@ -787,25 +625,6 @@ impl PlaybookMilestone {
                 .on_enter
                 .as_ref()
                 .is_none_or(crate::PlaybookStepOnEnter::is_valid)
-            && crate::playbook_actions_problem(&self.on_yes_actions).is_none()
-            && crate::playbook_actions_problem(&self.on_no_actions).is_none()
-            && !crate::playbook_no_waits_and_leaves(&self.on_no, &self.on_no_actions)
-            && self.trials.iter().all(crate::PlaybookStepTrial::is_valid)
-            && self.trials.iter().enumerate().all(|(index, trial)| {
-                !self.trials[..index]
-                    .iter()
-                    .any(|earlier| earlier.action == trial.action)
-            })
-            // Whether an exit's step exists is a rule about the whole
-            // pipeline, checked when it is saved.
-            && match &self.on_yes {
-                crate::PlaybookYesExit::GoTo { milestone_id } => valid_entry_id(milestone_id),
-                _ => true,
-            }
-            && match &self.on_no {
-                crate::PlaybookNoExit::GoTo { milestone_id } => valid_entry_id(milestone_id),
-                _ => true,
-            }
     }
 }
 
@@ -835,12 +654,6 @@ impl PlaybookDeterministicCheck {
         // another target would describe a different question.
         if self.kind == PlaybookDeterministicCheckKind::BranchCommitted {
             return self.base_branch.is_none();
-        }
-        // "Reached" is only a question about one named branch.
-        if self.kind == PlaybookDeterministicCheckKind::ChangeReachedBranch
-            && self.base_branch.is_none()
-        {
-            return false;
         }
         self.base_branch.as_deref().is_none_or(|branch| {
             !branch.is_empty()
@@ -874,37 +687,6 @@ impl PlaybookConfiguration {
                 .as_ref()
                 .is_none_or(PlaybookActiveHours::is_valid)
             && crate::playbook_watches_are_valid(&self.watches)
-            && self
-                .max_step_entries
-                .is_none_or(|max| (1..=crate::PLAYBOOK_STEP_ENTRIES_MAX).contains(&max))
-            && self
-                .independent_lines
-                .as_ref()
-                .is_none_or(|lines| lines.added.len() <= PLAYBOOK_MILESTONES_MAX)
-    }
-
-    /// The last branch a step before `step_id` waits for the change to be on:
-    /// what comes after it is about the change as it landed there.
-    pub fn last_awaited_branch_before(&self, step_id: &str) -> Option<&str> {
-        self.milestones
-            .iter()
-            .take_while(|step| step.id != step_id)
-            .filter_map(|step| step.deterministic_check.as_ref())
-            .filter(|check| {
-                matches!(
-                    check.kind,
-                    PlaybookDeterministicCheckKind::ChangeReachedBranch
-                        | PlaybookDeterministicCheckKind::PullRequestMerged
-                )
-            })
-            .filter_map(|check| check.base_branch.as_deref())
-            .last()
-    }
-
-    /// How often exits may bring one Task into the same step.
-    pub fn step_entries_max(&self) -> u32 {
-        self.max_step_entries
-            .unwrap_or(crate::PLAYBOOK_STEP_ENTRIES_DEFAULT)
     }
 
     /// The window `milestone` is checked in: its own, else the Playbook's.
@@ -991,20 +773,10 @@ mod tests {
             agent_report: PlaybookAgentReportPolicy::Signal,
             rewind: None,
             restart_on_new_pull_request: false,
-            keep_watching: false,
             evaluator_models: None,
-            team_agent_id: None,
-            fixer_team_agent_id: None,
-            fixer_job: None,
             active_hours: None,
             steward_delivery: PlaybookStewardDelivery::OnChange,
             on_enter: None,
-            check_id: None,
-            on_yes: Default::default(),
-            on_no: Default::default(),
-            on_yes_actions: Vec::new(),
-            on_no_actions: Vec::new(),
-            trials: Vec::new(),
         }
     }
 
@@ -1018,17 +790,11 @@ mod tests {
             active_hours: None,
             updated_at_epoch_ms: 1,
             watches: Vec::new(),
-            max_step_entries: None,
-            change_path: None,
-            independent_lines: None,
         }
     }
 
     fn passed(task: &str, milestone_id: &str) -> PlaybookStepProgress {
         PlaybookStepProgress {
-            reviewed_head_oid: None,
-            hand_decision: None,
-            reading_only: false,
             task_id: task.into(),
             milestone_id: milestone_id.into(),
             routine_id: "routine-pr".into(),
@@ -1047,8 +813,6 @@ mod tests {
             backoff_delay_ms: None,
             waiting_on: None,
             waiting_since_epoch_ms: None,
-            answered_for: None,
-            technical_error: None,
         }
     }
 
@@ -1249,7 +1013,6 @@ mod tests {
         assert!(
             PlaybookMilestone {
                 restart_on_new_pull_request: false,
-                keep_watching: false,
                 ..human
             }
             .is_valid()
@@ -1353,9 +1116,6 @@ mod tests {
     #[test]
     fn a_step_overrides_its_evaluator_model_per_provider() {
         let with = |codex: Option<&str>, claude: Option<&str>| PlaybookMilestone {
-            team_agent_id: None,
-            fixer_team_agent_id: None,
-            fixer_job: None,
             evaluator_models: Some(PlaybookStepEvaluatorModels {
                 codex_model: codex.map(str::to_owned),
                 claude_model: claude.map(str::to_owned),
@@ -1475,14 +1235,6 @@ mod tests {
         };
         assert!(automatic(Some(committed(None))).is_valid());
         assert!(!automatic(Some(committed(Some("development")))).is_valid());
-
-        let reached = |base: Option<&str>| PlaybookDeterministicCheck {
-            kind: PlaybookDeterministicCheckKind::ChangeReachedBranch,
-            base_branch: base.map(str::to_owned),
-        };
-        assert!(automatic(Some(reached(Some("master")))).is_valid());
-        assert!(!automatic(Some(reached(None))).is_valid());
-        assert!(!automatic(Some(reached(Some("has space")))).is_valid());
 
         // A pull-request read cannot prove a named person's approval.
         let mut human = playbook();

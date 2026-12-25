@@ -46,11 +46,6 @@ fn command_fixture_entrypoint() {
             print!("{}", "x".repeat(16 * 1024));
             eprint!("{}", "y".repeat(16 * 1024));
         }
-        "ordered" => {
-            for line in 0..2_000 {
-                println!("line {line:04}");
-            }
-        }
         "stdin-echo" => {
             let mut value = Vec::new();
             io::stdin().read_to_end(&mut value).unwrap();
@@ -131,35 +126,6 @@ fn command_runner_bounds_output_without_deadlocking() {
 }
 
 #[test]
-fn command_runner_keeps_the_start_and_the_end_of_long_output() {
-    let (outcome, tail) =
-        run_command_keeping_tail(fixture_request("ordered").output_limit(256), 512).unwrap();
-    assert_eq!(outcome.stdout.len(), 256);
-    assert!(outcome.stdout_truncated);
-    assert_eq!(tail.bytes.len(), 512);
-    assert!(String::from_utf8_lossy(&tail.bytes).contains("line 1999\n"));
-    assert!(!String::from_utf8_lossy(&outcome.stdout).contains("line 1999"));
-    // 2,000 lines of 10 bytes, plus the test harness's own text.
-    assert!(tail.dropped >= 20_000 - 256 - 512);
-
-    // Output that fits is whole, with an empty end and nothing dropped.
-    let (outcome, tail) =
-        run_command_keeping_tail(fixture_request("ordered").output_limit(64 * 1024), 512).unwrap();
-    assert!(!outcome.stdout_truncated);
-    assert_eq!(tail, CommandOutputTail::default());
-}
-
-#[test]
-#[cfg(unix)]
-fn path_owner_is_the_numeric_owner_or_nothing() {
-    let file = std::env::temp_dir().join(format!("termloop-owner-{}", generate_uuid_v4()));
-    assert_eq!(path_owner(&file), None);
-    std_fs::write(&file, b"").unwrap();
-    assert!(path_owner(&file).is_some());
-    std_fs::remove_file(&file).unwrap();
-}
-
-#[test]
 fn command_runner_writes_bounded_stdin_without_deadlocking() {
     let input = vec![b'x'; 96 * 1024];
     let outcome = run_command(fixture_request("stdin-echo").stdin(input)).unwrap();
@@ -187,25 +153,6 @@ fn command_runner_times_out_and_reaps_the_child() {
     .unwrap();
     assert_eq!(outcome.termination, CommandTermination::TimedOut);
     assert!(started.elapsed() < Duration::from_secs(5));
-}
-
-#[test]
-fn a_command_that_is_called_off_ends_long_before_its_time() {
-    let cancelled = Cancellation::default();
-    let worker = {
-        let request = fixture_request("timeout")
-            .cancelled_by(&cancelled)
-            .timeout(Duration::from_secs(60));
-        std::thread::spawn(move || run_command(request).unwrap())
-    };
-    std::thread::sleep(Duration::from_millis(50));
-    let started = Instant::now();
-    cancelled.cancel();
-    assert_eq!(
-        worker.join().unwrap().termination,
-        CommandTermination::TimedOut
-    );
-    assert!(started.elapsed() < Duration::from_secs(20));
 }
 
 #[test]

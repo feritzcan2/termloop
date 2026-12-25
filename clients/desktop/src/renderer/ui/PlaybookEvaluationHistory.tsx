@@ -66,7 +66,6 @@ const stewardWakeReasons: Record<PlaybookStewardWakeReason, string> = {
   waitingOnChanged: "what the step waits on changed",
   stalled: "the step has not moved for hours",
   unchanged: "nothing changed since the Steward last saw it",
-  exitTaken: "the step was answered no and the Task left it",
 };
 
 /** Why the Steward was or was not woken by this check. A reason this build

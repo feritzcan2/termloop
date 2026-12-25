@@ -234,29 +234,7 @@ pub struct CommandRequest {
     launch_environment: LaunchEnvironment,
     timeout: Duration,
     output_limit: usize,
-    cancelled: Cancellation,
 }
-
-/// Ends a running command as its time limit would, once it was called off.
-#[derive(Debug, Clone, Default)]
-pub struct Cancellation(std::sync::Arc<std::sync::atomic::AtomicBool>);
-
-impl Cancellation {
-    pub fn cancel(&self) {
-        self.0.store(true, std::sync::atomic::Ordering::Release);
-    }
-
-    pub fn is_cancelled(&self) -> bool {
-        self.0.load(std::sync::atomic::Ordering::Acquire)
-    }
-}
-
-impl PartialEq for Cancellation {
-    fn eq(&self, other: &Self) -> bool {
-        self.is_cancelled() == other.is_cancelled()
-    }
-}
-impl Eq for Cancellation {}
 
 impl std::fmt::Debug for CommandRequest {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -295,13 +273,7 @@ impl CommandRequest {
             launch_environment,
             timeout: Duration::from_secs(30),
             output_limit: 8 * 1024 * 1024,
-            cancelled: Cancellation::default(),
         }
-    }
-
-    pub fn cancelled_by(mut self, cancelled: &Cancellation) -> Self {
-        self.cancelled = cancelled.clone();
-        self
     }
 
     pub fn args<I, S>(mut self, args: I) -> Self
@@ -351,24 +323,6 @@ impl CommandRequest {
     pub fn output_limit(mut self, output_limit: usize) -> Self {
         self.output_limit = output_limit;
         self
-    }
-
-    /// The program with its arguments, folder, and environment.
-    pub(crate) fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        apply_launch_environment(&mut command, &self.launch_environment);
-        command.args(&self.args);
-        if let Some(cwd) = &self.cwd {
-            command.current_dir(cwd);
-        }
-        for (key, value) in &self.environment_delta {
-            if let Some(value) = value {
-                command.env(key, value);
-            } else {
-                command.env_remove(key);
-            }
-        }
-        command
     }
 
     pub fn launch_environment(mut self, launch_environment: LaunchEnvironment) -> Self {
@@ -424,35 +378,7 @@ pub fn probe_command(program: &str, args: &[&str]) -> Result<CommandProbe, Platf
     })
 }
 
-/// The end of a command's standard output beyond its output limit.
-#[derive(Clone, Default, PartialEq, Eq)]
-pub struct CommandOutputTail {
-    /// The last bytes written after the retained start, in order.
-    pub bytes: Vec<u8>,
-    /// How many bytes between the start and this end were dropped.
-    pub dropped: u64,
-}
-
-impl std::fmt::Debug for CommandOutputTail {
-    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        formatter
-            .debug_struct("CommandOutputTail")
-            .field("bytes", &self.bytes.len())
-            .field("dropped", &self.dropped)
-            .finish()
-    }
-}
-
 pub fn run_command(request: CommandRequest) -> Result<CommandOutcome, PlatformError> {
-    run_command_keeping_tail(request, 0).map(|(outcome, _)| outcome)
-}
-
-/// [`run_command`] that also keeps the last `tail_limit` bytes of standard
-/// output beyond the output limit, where a build says why it failed.
-pub fn run_command_keeping_tail(
-    request: CommandRequest,
-    tail_limit: usize,
-) -> Result<(CommandOutcome, CommandOutputTail), PlatformError> {
     const MAX_STDIN_BYTES: usize = 128 * 1024;
     if request
         .stdin
@@ -467,8 +393,10 @@ pub fn run_command_keeping_tail(
     let deadline = Instant::now().checked_add(request.timeout).ok_or_else(|| {
         io::Error::new(io::ErrorKind::InvalidInput, "command timeout is too large")
     })?;
-    let mut command = request.command();
+    let mut command = Command::new(&request.program);
+    apply_launch_environment(&mut command, &request.launch_environment);
     command
+        .args(&request.args)
         .stdin(if request.stdin.is_some() {
             Stdio::piped()
         } else {
@@ -476,6 +404,16 @@ pub fn run_command_keeping_tail(
         })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    if let Some(cwd) = &request.cwd {
+        command.current_dir(cwd);
+    }
+    for (key, value) in &request.environment_delta {
+        if let Some(value) = value {
+            command.env(key, value);
+        } else {
+            command.env_remove(key);
+        }
+    }
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -541,17 +479,17 @@ pub fn run_command_keeping_tail(
     let (stdout_sender, stdout_receiver) = std::sync::mpsc::sync_channel(1);
     let (stderr_sender, stderr_receiver) = std::sync::mpsc::sync_channel(1);
     let stdout_reader = std::thread::spawn(move || {
-        let _ = stdout_sender.send(read_bounded(stdout, output_limit, tail_limit));
+        let _ = stdout_sender.send(read_bounded(stdout, output_limit));
     });
     let stderr_reader = std::thread::spawn(move || {
-        let _ = stderr_sender.send(read_bounded(stderr, output_limit, 0));
+        let _ = stderr_sender.send(read_bounded(stderr, output_limit));
     });
 
     let process_id = child.id();
     let mut status = None;
     let mut stdout_result = None;
     let mut stderr_result = None;
-    while Instant::now() < deadline && !request.cancelled.is_cancelled() {
+    while Instant::now() < deadline {
         poll_command_state(
             &mut child,
             &mut status,
@@ -626,8 +564,8 @@ pub fn run_command_keeping_tail(
             Err(error) => return Err(error.into()),
         }
     }
-    let (stdout, stdout_truncated, stdout_tail) = finish_reader(stdout_result, timed_out)?;
-    let (stderr, stderr_truncated, _) = finish_reader(stderr_result, timed_out)?;
+    let (stdout, stdout_truncated) = finish_reader(stdout_result, timed_out)?;
+    let (stderr, stderr_truncated) = finish_reader(stderr_result, timed_out)?;
     let termination = if timed_out {
         CommandTermination::TimedOut
     } else {
@@ -643,13 +581,10 @@ pub fn run_command_keeping_tail(
     if let Some(record_path) = record_path {
         remove_if_present(&record_path)?;
     }
-    Ok((outcome, stdout_tail))
+    Ok(outcome)
 }
 
-/// The retained start, whether anything after it was left out of it, and the
-/// retained end.
-type RetainedOutput = (Vec<u8>, bool, CommandOutputTail);
-type ReaderResult = Result<RetainedOutput, io::Error>;
+type ReaderResult = Result<(Vec<u8>, bool), io::Error>;
 
 fn poll_command_state(
     child: &mut Child,
@@ -687,54 +622,27 @@ fn poll_reader(
 fn finish_reader(
     result: Option<ReaderResult>,
     timed_out: bool,
-) -> Result<RetainedOutput, PlatformError> {
+) -> Result<(Vec<u8>, bool), PlatformError> {
     match result {
         Some(result) => result.map_err(Into::into),
-        None if timed_out => Ok((Vec::new(), true, CommandOutputTail::default())),
+        None if timed_out => Ok((Vec::new(), true)),
         None => Err(io::Error::other("command output was unavailable").into()),
     }
 }
 
-fn read_bounded(
-    mut reader: impl Read,
-    output_limit: usize,
-    tail_limit: usize,
-) -> Result<RetainedOutput, io::Error> {
+fn read_bounded(mut reader: impl Read, output_limit: usize) -> Result<(Vec<u8>, bool), io::Error> {
     let mut output = Vec::with_capacity(output_limit.min(64 * 1024));
     let mut truncated = false;
-    let mut tail = std::collections::VecDeque::new();
-    let mut dropped = 0_u64;
     let mut buffer = [0_u8; 8 * 1024];
     loop {
         let count = reader.read(&mut buffer)?;
         if count == 0 {
-            let bytes = tail.into();
-            return Ok((output, truncated, CommandOutputTail { bytes, dropped }));
+            return Ok((output, truncated));
         }
         let remaining = output_limit.saturating_sub(output.len());
         let retained = remaining.min(count);
         output.extend_from_slice(&buffer[..retained]);
         truncated |= retained < count;
-        tail.extend(&buffer[retained..count]);
-        let excess = tail.len().saturating_sub(tail_limit);
-        tail.drain(..excess);
-        dropped = dropped.saturating_add(excess as u64);
-    }
-}
-
-/// The numeric owner of a file or directory, or `None` where the operating
-/// system has no such identity or the path cannot be read.
-pub fn path_owner(path: &Path) -> Option<(u32, u32)> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let metadata = std::fs::metadata(path).ok()?;
-        Some((metadata.uid(), metadata.gid()))
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
     }
 }
 

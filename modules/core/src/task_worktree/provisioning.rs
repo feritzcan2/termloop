@@ -37,7 +37,6 @@ pub(crate) struct ProvisioningStepFailure {
     kind: ProvisioningFailureKind,
     ref_rolled_back: bool,
 }
-use crate::github_app::git_access::{access_refused, is_refused, runner_for_remote};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 
 pub struct TaskWorktreeProvisioningPlan {
@@ -47,7 +46,6 @@ pub struct TaskWorktreeProvisioningPlan {
     pub(crate) project_folder: std::path::PathBuf,
     pub(crate) prior_spec: Option<termloop_domain::NormalizedWorktreeSpec>,
     pub(crate) completed_retry: bool,
-    pub(crate) github: Option<termloop_providers::GitHubAppConnection>,
 }
 
 pub struct ObservedTaskWorktreeProvisioning {
@@ -92,7 +90,6 @@ impl TaskWorktreeProvisioningPlan {
             &self.project_folder,
             self.prior_spec.as_ref(),
             self.completed_retry,
-            self.github.as_ref(),
         )?;
         Ok(ObservedTaskWorktreeProvisioning {
             operation_id: self.operation_id,
@@ -195,7 +192,6 @@ impl CoreRuntime {
             project_folder: PathBuf::from(&project.folder_path),
             prior_spec,
             completed_retry: completed_retry.is_some(),
-            github: self.github_app_connection(),
         })
     }
 
@@ -845,7 +841,6 @@ pub(super) fn observe_provisioning_spec(
     project_folder: &Path,
     prior: Option<&NormalizedWorktreeSpec>,
     completed_retry: bool,
-    github: Option<&termloop_providers::GitHubAppConnection>,
 ) -> Result<ObservedProvisioningSpec, CoreError> {
     let repository_path = PathBuf::from(required_string(params, "repositoryPath")?);
     let identity = runner
@@ -1002,21 +997,9 @@ pub(super) fn observe_provisioning_spec(
             // never from whatever the last manual fetch left behind. The fetch
             // is mandatory and fails closed: without a successful refresh the
             // stale tracking ref is not resolved at all.
-            let remote = reference
-                .as_bytes()
-                .strip_prefix(b"refs/remotes/")
-                .and_then(|rest| rest.split(|byte| *byte == b'/').next())
-                .unwrap_or_default();
-            let fetching = runner_for_remote(github, runner, &identity.resolved_path, remote)?;
-            fetching
+            runner
                 .fetch_remote_branch(&identity.resolved_path, &reference)
-                .map_err(|error| {
-                    if is_refused(&fetching, &error) {
-                        access_refused()
-                    } else {
-                        map_git_fetch_error(error)
-                    }
-                })?;
+                .map_err(map_git_fetch_error)?;
             let oid = runner
                 .resolve_ref(&identity.resolved_path, &reference)
                 .map_err(map_git_provisioning_error)?

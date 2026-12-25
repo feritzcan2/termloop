@@ -171,20 +171,6 @@ pub fn commit_all(runner: &GitRunner, repository: &Path, message: &str) -> Resul
     Ok(())
 }
 
-/// One commit object as Git shows it, headers included.
-pub fn read_commit(
-    runner: &GitRunner,
-    repository: &Path,
-    commit: &str,
-) -> Result<String, GitError> {
-    let outcome = runner.checked(
-        GitOperation::CreateRef,
-        repository,
-        ["cat-file", "commit", commit],
-    )?;
-    Ok(String::from_utf8_lossy(&outcome.stdout).into_owned())
-}
-
 pub fn merge_fast_forward(
     runner: &GitRunner,
     repository: &Path,
@@ -233,46 +219,4 @@ pub fn initialize_bare_repository(runner: &GitRunner, path: &Path) -> Result<(),
         ["init", "--quiet", "--bare", "--initial-branch=main"],
     )?;
     Ok(())
-}
-
-/// Pushes local branches to a remote, for example a bare fixture upstream.
-pub fn push_branches(
-    runner: &GitRunner,
-    repository: &Path,
-    remote: &str,
-    branches: &[&str],
-) -> Result<(), GitError> {
-    let mut args = vec![
-        OsString::from("push"),
-        OsString::from("--quiet"),
-        OsString::from(remote),
-    ];
-    args.extend(branches.iter().map(OsString::from));
-    runner.checked(GitOperation::CreateRef, repository, args)?;
-    Ok(())
-}
-
-/// Runs any Git command in a fixture repository, with a fixed identity, and
-/// returns what it printed. A failing command, such as a cherry-pick that
-/// conflicts, is an error.
-pub fn git(runner: &GitRunner, repository: &Path, args: &[&str]) -> Result<Vec<u8>, GitError> {
-    let identity = [
-        "-c",
-        "user.name=TermLoop Fixture",
-        "-c",
-        "user.email=fixture@termloop.invalid",
-        "-c",
-        "commit.gpgsign=false",
-        "-c",
-        "core.editor=true",
-        "-c",
-        "core.autocrlf=false",
-    ];
-    runner
-        .checked(
-            GitOperation::CreateRef,
-            repository,
-            identity.iter().chain(args).map(OsString::from),
-        )
-        .map(|outcome| outcome.stdout)
 }

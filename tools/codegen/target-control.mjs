@@ -27,13 +27,6 @@ function renderControl(model) {
   const mcpStewardTools = model.toolsForMcpRole("steward");
   const mcpHelperTools = model.toolsForMcpRole("helper");
   const mcpPlaybookEvaluatorTools = model.toolsForMcpRole("playbookEvaluator");
-  const mcpPlaybookFixerTools = model.toolsForMcpRole("playbookFixer");
-  const mcpWorkflowAssistantTools = model.toolsForMcpRole("workflowAssistant");
-  const mcpContainerAssistantTools = model.toolsForMcpRole("containerAssistant");
-  const mcpEnvironmentSetupTools = model.toolsForMcpRole("environmentSetup");
-  const mcpStepHelperTools = model.toolsForMcpRole("stepHelper");
-  const mcpProductOwnerTools = model.toolsForMcpRole("productOwner");
-  const mcpOutsideActionTools = model.toolsForMcpRole("outsideAction");
   const mcpImproverTools = model.toolsForMcpRole("improver");
   const mcpAgentCreatorTools = model.toolsForMcpRole("agentCreator");
   const mcpToolDefinitions = mcpTools.map((name) => ({
@@ -77,30 +70,6 @@ ${rust.stringList(mcpHelperTools)}
 ];
 pub const MCP_PLAYBOOK_EVALUATOR_TOOLS: &[&str] = &[
 ${rust.stringList(mcpPlaybookEvaluatorTools)}
-];
-pub const MCP_PLAYBOOK_FIXER_TOOLS: &[&str] = &[
-${rust.stringList(mcpPlaybookFixerTools)}
-];
-pub const MCP_WORKFLOW_ASSISTANT_TOOLS: &[&str] = &[
-${rust.stringList(mcpWorkflowAssistantTools)}
-];
-pub const MCP_CONTAINER_ASSISTANT_TOOLS: &[&str] = &[
-${rust.stringList(mcpContainerAssistantTools)}
-];
-pub const MCP_ENVIRONMENT_SETUP_TOOLS: &[&str] = &[
-${rust.stringList(mcpEnvironmentSetupTools)}
-];
-
-pub const MCP_STEP_HELPER_TOOLS: &[&str] = &[
-${rust.stringList(mcpStepHelperTools)}
-];
-
-pub const MCP_PRODUCT_OWNER_TOOLS: &[&str] = &[
-${rust.stringList(mcpProductOwnerTools)}
-];
-
-pub const MCP_OUTSIDE_ACTION_TOOLS: &[&str] = &[
-${rust.stringList(mcpOutsideActionTools)}
 ];
 pub const MCP_AGENT_CREATOR_TOOLS: &[&str] = &[
 ${rust.stringList(mcpAgentCreatorTools)}
@@ -149,13 +118,6 @@ export const MCP_TOOLS = ${JSON.stringify(mcpTools)} as const;
 export const MCP_INTERACTIVE_TOOLS = ${JSON.stringify(mcpInteractiveTools)} as const;
 export const MCP_STEWARD_TOOLS = ${JSON.stringify(mcpStewardTools)} as const;
 export const MCP_PLAYBOOK_EVALUATOR_TOOLS = ${JSON.stringify(mcpPlaybookEvaluatorTools)} as const;
-export const MCP_PLAYBOOK_FIXER_TOOLS = ${JSON.stringify(mcpPlaybookFixerTools)} as const;
-export const MCP_WORKFLOW_ASSISTANT_TOOLS = ${JSON.stringify(mcpWorkflowAssistantTools)} as const;
-export const MCP_CONTAINER_ASSISTANT_TOOLS = ${JSON.stringify(mcpContainerAssistantTools)} as const;
-export const MCP_ENVIRONMENT_SETUP_TOOLS = ${JSON.stringify(mcpEnvironmentSetupTools)} as const;
-export const MCP_STEP_HELPER_TOOLS = ${JSON.stringify(mcpStepHelperTools)} as const;
-export const MCP_PRODUCT_OWNER_TOOLS = ${JSON.stringify(mcpProductOwnerTools)} as const;
-export const MCP_OUTSIDE_ACTION_TOOLS = ${JSON.stringify(mcpOutsideActionTools)} as const;
 export const MCP_HELPER_TOOLS = ${JSON.stringify(mcpHelperTools)} as const;
 export const MCP_AGENT_CREATOR_TOOLS = ${JSON.stringify(mcpAgentCreatorTools)} as const;
 export const MCP_IMPROVER_TOOLS = ${JSON.stringify(mcpImproverTools)} as const;
@@ -172,20 +134,6 @@ const LONG_RUNNING_REQUEST_TIMEOUT_MS = 300_000;
 export function controlRequestTimeoutMs(method: Method): number {
   // Two account probes can each take 5s for version and 8s for auth, plus transport.
   if (method === "agent.authStatusList") return 45_000;
-  // The daemon bounds a clone at 15 minutes; leave room for the reply.
-  if (method === "project.cloneGitHubRepository") return 16 * 60_000;
-  // The daemon asks GitHub about each Project for at most 15 seconds.
-  if (method === "githubApp.status") return 25_000;
-  // And lists repositories within 20 seconds, plus the last answer under way.
-  if (method === "githubApp.repositories") return 30_000;
-  // The daemon reads its answers from GitHub within 30 seconds, plus the last one under way.
-  if (["githubToken.set", "githubToken.discover", "githubToken.choose", "githubToken.check"].includes(method)) return 40_000;
-  // The daemon asks Slack for at most 30 seconds, plus the last answer under way.
-  if (["slack.connect", "slack.channels", "slack.people", "slack.linkPut"].includes(method)) return 45_000;
-  // The daemon asks the registry whether it takes the password.
-  if (method === "packageRegistry.give" || method === "packageRegistry.replace") return 45_000;
-  // The daemon starts the agent to read its tools and stops it within 45 seconds.
-  if (method === "outsideTool.list") return 60_000;
   return method === "task.cleanupWorktree" || method === "task.discardStaleWorktree" || method === "session.relocateAgentToTask" || method === "session.relocateAgentToProject" || method === "session.jiraTaskProposalApprove" || method === "taskSource.boardList" || method === "taskSource.boardListStored" || method === "taskSource.statusList" || method === "taskSource.statusListStored" || method === "taskSource.refresh" || method === "playbook.update"
     ? LONG_RUNNING_REQUEST_TIMEOUT_MS
     : CONTROL_REQUEST_TIMEOUT_MS;

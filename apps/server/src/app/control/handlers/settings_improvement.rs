@@ -151,16 +151,9 @@ fn role_summary(roles: &[protocol::McpToolRole]) -> String {
             protocol::McpToolRole::Interactive => "interactive Sessions",
             protocol::McpToolRole::Helper => "Ask-To helpers",
             protocol::McpToolRole::PlaybookEvaluator => "Task Playbook evaluators",
-            protocol::McpToolRole::PlaybookFixer => "Task Playbook fixers",
-            protocol::McpToolRole::WorkflowAssistant => "The workflow assistant",
-            protocol::McpToolRole::ProductOwner => "The Product Owner",
-            protocol::McpToolRole::OutsideAction => "Agents that act outside TermLoop",
             protocol::McpToolRole::Steward => "the Project Steward",
             protocol::McpToolRole::Improver => "Improve Agents",
             protocol::McpToolRole::AgentCreator => "Agent Creator",
-            protocol::McpToolRole::ContainerAssistant => "Docker setup",
-            protocol::McpToolRole::EnvironmentSetup => "Environment setup",
-            protocol::McpToolRole::StepHelper => "Step helpers",
         })
         .collect();
     match labels.len() {

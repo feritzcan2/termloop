@@ -3,32 +3,16 @@
 mod agent_fork_settings;
 pub mod companion_integrations;
 mod configuration_version;
-mod container_engine;
 mod context_bank;
 mod error;
-pub mod github_app;
 mod keep_awake;
 pub mod mcp_settings;
-mod outside_services;
-mod outside_tools;
-pub mod package_registries;
-mod product;
 pub mod project;
-mod project_run_environment;
 mod run_configuration;
-mod server_health;
 mod settings_improvement;
-mod signed_in_accounts;
 mod skills;
-pub mod slack;
 mod source_control;
 mod task_source;
-pub use outside_tools::{
-    OutsideToolReading, OutsideToolReadingFailure, OutsideToolReadingPlan,
-    without_outside_instructions,
-};
-pub use signed_in_accounts::{PRIVATE_ADDRESS_REFUSED, SignedInAccounts};
-mod team_agents;
 mod workflow;
 mod workspace_files;
 pub use run_configuration::RunConfigurationImproverBindings;
@@ -54,9 +38,6 @@ pub use configuration_version::{
     ConfigurationApplicationCommit, ConfigurationApplicationEffects, ConfigurationApplicationPlan,
     JsonPatchOp, JsonPatchOperation, target_kind_wire,
 };
-pub use container_engine::for_agent::{CONTAINER_READ_TOOLS, ContainerFacts};
-pub use container_engine::resize::{BeforeStop, EngineResize, ResizeRange, ResizeRefusal};
-pub use container_engine::{ContainerEngineView, ContainerEngineWatch};
 pub use context_bank::{
     ContextBankCatalogPlan, ContextBankFilePlan, ContextBankSiblingConflictPlan,
 };
@@ -65,62 +46,15 @@ pub use error::{
     ProviderHistoryRepairUnavailableReason, SourceControlRefusal, TaskAgentStartStage,
     TaskAgentStartSuggestedAction, TaskWorktreeUnavailableReason,
 };
-pub use error::{display_name, require_display_text};
-pub(crate) use error::{
-    json_error, kept_or_display_name, required_string, store_error, terminal_error,
-};
+pub(crate) use error::{json_error, required_string, store_error, terminal_error};
 pub use mcp_settings::{McpToolCatalogEntry, McpToolDescriptions, McpToolRole};
-pub use runtime::agent_run_activity::watch::{EndedRunActivity, RunWatch, RunsAtWork, RunsLooked};
-pub use runtime::agent_work::{
-    AgentWorkPreparation, PreparedAgentWork, WorkOutcome, WorkRefusal, WorkSubmission,
-};
 pub use runtime::generated_input_delivery::{
     GeneratedInputDeliveryCancelCause, GeneratedInputDeliveryDiagnostics,
     GeneratedInputDeliveryFailure, GeneratedInputDeliveryState, GeneratedInputRuntimeEvent,
 };
-pub use runtime::outside_action::{
-    CommitAuthorLookup, PreparedRepositoryAction, RepositoryActionPreparation, RepositoryToolCall,
-    RepositoryToolOutcome,
-};
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
-pub use runtime::playbook_evaluation::cache_packages::{PackageFetchEnd, PackageFetchPlan};
-pub use runtime::playbook_evaluation::cache_warm_up::{CacheWarmUpEnd, CacheWarmUpPlan};
-pub use runtime::playbook_evaluation::environment_setup::agent::{SeenWorkbench, Workbench};
-pub use runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
-pub use runtime::playbook_evaluation::environment_setup::set_up::{
-    EnvironmentSetupEnd, EnvironmentSetupPlan,
-};
-pub use runtime::playbook_evaluation::environment_setup::{
-    DetectedEnvironment, EnvironmentDetection,
-};
-pub use runtime::playbook_evaluation::kept_builds::{KeptBuildEnd, KeptBuildPlan};
-pub use runtime::playbook_evaluation::run_commands::EndedRunContainer;
-pub use runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
-pub use runtime::playbook_evaluation::workspace::{
-    EVALUATION_WORKSPACES_PER_PROJECT, EvaluationCommit, EvaluationWorkspace,
-    EvaluationWorkspaceFailure, EvaluationWorkspaceProvider, EvaluationWorkspaceRequest,
-    EvaluationWorkspaceStep, PreparedEvaluation,
-};
-pub use runtime::playbook_evaluation::workspace_worktree::EvaluationWorktrees;
-pub use runtime::playbook_fixer::{
-    CHANGE_FILE_MAX_BYTES, CHANGE_FILES_MAX, CHANGE_TOTAL_MAX_BYTES, ChangeSubmission,
-    ChangeSubmissionRefusal, FixerPreparation, PreparedFixer, PushedChange, SubmissionFailure,
-    sweep_fixer_commits,
-};
-pub use runtime::request::{
-    DueRequestPost, EarlierRequestMessage, IncomingRequestMessage, OpenRequestThread,
-    PreparedRequestCheckout, RequestChange, RequestDecision, RequestIntake, RequestPostContent,
-    RequestPostRetry, RequestPreparation, RequestRefusal,
-};
-pub use runtime::server_activity::ServerActivity;
-pub use runtime::step_trials::helper::{
-    PreparedStepHelp, StepHelpPreparation, StepWayCall, StepWayOutcome, StepWayProof,
-};
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
-pub use runtime::work_folders::ProjectWorkFolders;
-pub use runtime::workflow_assistant::WorkflowAssistantEffects;
 pub use runtime::{AgentAccountSwitchPlan, AgentActivityBackfillPlan, ObservedAgentActivity};
-pub use server_health::{ServerHealth, ServerHealthSpan};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
     AgentLaunchCommit, AgentLaunchPlan, AgentResumeCandidate, AgentResumeCompletion,
@@ -135,23 +69,15 @@ pub use session_launch::{
 pub use settings_improvement::{SettingsImproverEntry, settings_entry_kind};
 pub use skills::{SkillCatalogPlan, SkillDeploymentAgent, SkillDeploymentPlan};
 pub use task_source::{
-    ChangeHistoryCount, ChangePair, ChangePullRequestObservation, FollowedTaskChange,
-    JiraTaskProposalCreatePlan, JiraTaskSourceRefreshObserver, PLAYBOOK_ACTIONS_PER_ROUND_MAX,
-    PlaybookActionHost, PlaybookActionOutcome, PlaybookActionPlan, PullRequestLandingObservation,
-    PullRequestOpener, PullRequestVerdictHost, PullRequestWatchObservation, ReleasePullRequest,
-    ReleasePullRequestObservation, TaskSourceBoard, TaskSourceBoardList, TaskSourceBoardObserver,
-    TaskSourceBoardSelection, TaskSourceCandidateSnapshot, TaskSourceCandidateView,
-    TaskSourceConfiguration, TaskSourceDelete, TaskSourceFailure, TaskSourceImport,
-    TaskSourceImportPolicy, TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceMutation,
-    TaskSourceObservation, TaskSourceProvider, TaskSourcePullRequestFacts,
-    TaskSourcePullRequestRefresh, TaskSourceRefreshApply, TaskSourceRefreshObserver,
-    TaskSourceRefreshOutcome, TaskSourceRefreshPlan, TaskSourceRefreshRequest,
+    JiraTaskProposalCreatePlan, JiraTaskSourceRefreshObserver, TaskSourceBoard,
+    TaskSourceBoardList, TaskSourceBoardObserver, TaskSourceBoardSelection,
+    TaskSourceCandidateSnapshot, TaskSourceCandidateView, TaskSourceConfiguration,
+    TaskSourceDelete, TaskSourceFailure, TaskSourceImport, TaskSourceImportPolicy,
+    TaskSourceIssueCreator, TaskSourceJiraObserver, TaskSourceMutation, TaskSourceRefreshApply,
+    TaskSourceRefreshObserver, TaskSourceRefreshOutcome, TaskSourceRefreshPlan,
     TaskSourceRuntimeStatus, TaskSourceStatus, TaskSourceStatusList, TaskSourceStatusSelection,
-    TaskSourceView, UnavailableTaskSourceRefreshObserver, VERDICT_PUBLICATION_ATTEMPTS_MAX,
-    VERDICT_PUBLICATION_WRITES_PER_PASS_MAX, VerdictPublicationFailure, VerdictPublicationOutcome,
-    VerdictPublicationPass, VerdictPublicationView, task_source_candidate_json,
-    task_source_failure_wire, task_source_pull_request_candidate_json,
-    task_source_pull_request_view_json, task_source_view_json, verdict_publication_failure_wire,
+    TaskSourceView, UnavailableTaskSourceRefreshObserver, task_source_candidate_json,
+    task_source_failure_wire, task_source_view_json,
 };
 pub use task_worktree::archive::TaskArchiveRetirementPlan;
 pub use task_worktree::{
@@ -160,31 +86,17 @@ pub use task_worktree::{
     TaskBranchBindingPlan, TaskWorktreeProvisioningDismissPlan, TaskWorktreeProvisioningPlan,
     TaskWorktreeProvisioningProgress, TaskWorktreeProvisioningStep, managed_task_checkout_names,
 };
-pub use termloop_domain::ChangeHistoryFailure;
-pub use termloop_domain::EnvironmentSetupStep;
 pub use termloop_domain::McpToolName;
 pub use termloop_domain::PlaybookStewardRequestKind;
 pub use termloop_domain::ProjectTaskAutomationConfiguration;
 pub use termloop_domain::RoutineActionHandling;
 pub use termloop_domain::RoutineTriggerMode;
-pub use termloop_domain::TaskBranchBinding;
-pub use termloop_domain::valid_image_reference;
-pub use termloop_domain::{
-    AgentWorkFailure, RequestAuthor, RequestBuildNews, RequestDefinition, RequestFailure,
-    RequestPerson, RequestPersonKind,
-};
 pub use termloop_domain::{AutoCompactionSettings, PlaybookEvaluatorSettings};
-pub use termloop_domain::{
-    CONTAINER_ASSISTANT_CONVERSATION_ID, PlaybookDecisionActor, PlaybookHandDecision,
-};
-pub use termloop_domain::{DAEMON_PRODUCT_VARIABLE, DaemonProduct};
 pub use termloop_domain::{ImproverSessionTarget, ImproverSessionTargetKind};
 /// Re-exported so the daemon composition root can map the keep-awake
 /// preference onto its generated contract shape without depending on `domain`.
 pub use termloop_domain::{KeepAwakeMode, KeepAwakePreference};
 pub use termloop_domain::{PlaybookCriterionCheck, PlaybookCriterionStatus};
-pub use termloop_domain::{PlaybookExitProblem, PlaybookExitProblemKind, PlaybookStepAnswer};
-pub use termloop_invocation::REPOSITORY_ACTION_TOOLS;
 pub use termloop_invocation::SettingsEntryKind;
 /// Integration status probes and the daemon-held Azure DevOps PAT handle.
 /// Probes are blocking CLI work and run outside the serialized core lock.
@@ -193,12 +105,6 @@ pub use termloop_providers::{
     probe_azure_devops_cli, probe_github_cli, valid_azure_devops_personal_access_token,
 };
 pub use termloop_providers::{OpenAiVoiceService as VoiceService, VoiceProviderError};
-pub use termloop_teams_containers::images::{EngineKind, EngineMachine};
-pub use termloop_teams_containers::proxy::AllowListState;
-pub use termloop_teams_containers::{
-    CommandUser, ContainerProgram, ContainerRuntime, ContainerRuntimeState, RUN_COMMAND_MAX_BYTES,
-    RunCommandOutput, RunCommandRefusal, RunContainer, RunContainerFailure,
-};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -286,20 +192,12 @@ pub struct AgentDaemonRestartHandoff {
 }
 
 pub struct CoreRuntime {
-    product: DaemonProduct,
     pub(crate) store: Store,
     pub(crate) write_authority: CoreWriteAuthority,
     pub(crate) terminal: TerminalService,
     pub(crate) runtime_epoch: u64,
     pub(crate) observation_transport: Option<AgentObservationTransport>,
     pub(crate) playbook_evaluation: runtime::playbook_evaluation::PlaybookEvaluationRuntime,
-    pub(crate) playbook_fixer: runtime::playbook_fixer::PlaybookFixerRuntime,
-    pub(crate) agent_work: runtime::agent_work::AgentWorkRuntime,
-    pub(crate) step_helpers: runtime::step_trials::helper::StepHelpers,
-    pub(crate) requests: runtime::request::RequestRuntime,
-    pub(crate) workflow_assistant: runtime::workflow_assistant::WorkflowAssistantRuntime,
-    pub(crate) outside_services: outside_services::OutsideServices,
-    pub(crate) outside_actions: runtime::outside_action::OutsideActionRuntime,
     pub(crate) playbook_watches: companion_integrations::playbook_watch::PlaybookWatchRuntime,
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
     pub(crate) provider_observation_ingress:
@@ -376,9 +274,6 @@ pub struct CoreRuntime {
     pub(crate) branch_commit_observations: task_worktree::BranchCommitObservationCache,
     pub(crate) provider_cache: termloop_store::ProviderCacheHandle,
     pub(crate) github_client: Option<termloop_providers::GitHubClient>,
-    pub(crate) github_app: github_app::GitHubAppSetup,
-    pub(crate) package_registries: package_registries::PackageRegistries,
-    pub(crate) slack: slack::SlackConnection,
     pub(crate) azure_devops_client: Option<termloop_providers::AzureDevOpsClient>,
     azure_devops_credential: termloop_providers::AzureDevOpsCredential,
     pub(crate) git_host_local_facts: companion_integrations::GitHostLocalFactsCache,
@@ -788,25 +683,13 @@ fn same_generated_terminal_submission(
 }
 
 impl CoreRuntime {
-    /// A runtime with everything of TermLoop Teams, as tests use it. The
-    /// daemon names its product: `open_for`.
     pub fn open(
         state_path: impl Into<std::path::PathBuf>,
         terminal: TerminalService,
         runtime_epoch: u64,
     ) -> Result<Self, CoreError> {
-        Self::open_for(DaemonProduct::Teams, state_path, terminal, runtime_epoch)
-    }
-
-    pub fn open_for(
-        product: DaemonProduct,
-        state_path: impl Into<std::path::PathBuf>,
-        terminal: TerminalService,
-        runtime_epoch: u64,
-    ) -> Result<Self, CoreError> {
         let store = Store::open(state_path).map_err(store_error)?;
-        Self::new_for(
-            product,
+        Self::new(
             store,
             termloop_store::issue_core_write_authority_for_composition(),
             terminal,
@@ -814,24 +697,7 @@ impl CoreRuntime {
         )
     }
 
-    /// Like `open`, for a Store that is open already.
     pub fn new(
-        store: Store,
-        write_authority: CoreWriteAuthority,
-        terminal: TerminalService,
-        runtime_epoch: u64,
-    ) -> Result<Self, CoreError> {
-        Self::new_for(
-            DaemonProduct::Teams,
-            store,
-            write_authority,
-            terminal,
-            runtime_epoch,
-        )
-    }
-
-    fn new_for(
-        product: DaemonProduct,
         mut store: Store,
         write_authority: CoreWriteAuthority,
         terminal: TerminalService,
@@ -851,26 +717,17 @@ impl CoreRuntime {
                 termloop_platform::current_epoch_ms(),
             )
             .map_err(store_error)?;
-        product::prepare_store(product, &mut store, &write_authority)?;
         let provider_cache = store.open_provider_cache().map_err(store_error)?;
         let (agent_runtime_sender, agent_runtime_signals) = std::sync::mpsc::channel();
         let (ask_to_requests, ask_to_by_source, ask_to_conversations) =
             session_launch::ask_to::restore_ask_to_maps(store.sessions())?;
         let mut runtime = Self {
-            product,
             store,
             write_authority,
             terminal,
             runtime_epoch,
             observation_transport: None,
             playbook_evaluation: Default::default(),
-            playbook_fixer: Default::default(),
-            agent_work: Default::default(),
-            step_helpers: Default::default(),
-            requests: Default::default(),
-            workflow_assistant: Default::default(),
-            outside_services: Default::default(),
-            outside_actions: Default::default(),
             playbook_watches: Default::default(),
             agent_observations: HashMap::new(),
             provider_observation_ingress:
@@ -920,9 +777,6 @@ impl CoreRuntime {
             branch_commit_observations: task_worktree::BranchCommitObservationCache::default(),
             provider_cache,
             github_client: None,
-            github_app: github_app::GitHubAppSetup::default(),
-            package_registries: package_registries::PackageRegistries::default(),
-            slack: slack::SlackConnection::default(),
             azure_devops_client: None,
             azure_devops_credential: termloop_providers::AzureDevOpsCredential::default(),
             git_host_local_facts: companion_integrations::GitHostLocalFactsCache::default(),
@@ -1109,9 +963,6 @@ impl CoreRuntime {
         let capability_runtime_epoch = capability.runtime_epoch;
         let activity_changed = self.record_agent_activity(session_id, previous, signal, next)?;
         self.observe_task_agent_work(session_id, previous, next);
-        self.observe_playbook_evaluator_turn(session_id, capability_runtime_epoch, next.state);
-        self.observe_workflow_assistant_turn(session_id, capability_runtime_epoch, next.state);
-        self.observe_request_turn(session_id, capability_runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(
                 session_id,
@@ -1462,9 +1313,6 @@ impl CoreRuntime {
         capability.last_notification_type = None;
         let activity_changed = self.record_agent_activity(session_id, previous, signal, next)?;
         self.observe_task_agent_work(session_id, previous, next);
-        self.observe_playbook_evaluator_turn(session_id, runtime_epoch, next.state);
-        self.observe_workflow_assistant_turn(session_id, runtime_epoch, next.state);
-        self.observe_request_turn(session_id, runtime_epoch, next.state);
         let generated_input_confirmed = if signal == termloop_agents::AgentSignal::PromptSubmitted {
             self.confirm_generated_input_submission(session_id, runtime_epoch, next.sequence)?
         } else {

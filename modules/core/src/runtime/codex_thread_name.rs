@@ -30,7 +30,7 @@ impl CoreRuntime {
             name.is_empty()
                 || name.trim() != name
                 || name.chars().count() > 80
-                || termloop_domain::first_unsafe_display_character(name).is_some()
+                || name.chars().any(char::is_control)
         }) {
             return Err(CoreError::InvalidParams("name".into()));
         }

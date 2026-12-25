@@ -313,7 +313,6 @@ impl CoreRuntime {
         let name = match params.get("name") {
             Some(Value::Null) => None,
             Some(Value::String(value)) => {
-                let value = crate::display_name("name", value)?;
                 let trimmed = value.trim();
                 if trimmed.chars().count() > 80 {
                     return Err(CoreError::InvalidParams("name".into()));
@@ -485,10 +484,6 @@ impl CoreRuntime {
                 .insert(session_id.clone(), std::time::Instant::now());
         }
         self.record_run_exit(session_id, event.exit_code);
-        self.note_playbook_evaluator_exit(session_id, event.runtime_epoch, event.exit_code);
-        self.note_workflow_assistant_exit(session_id, event.runtime_epoch, event.exit_code);
-        self.note_environment_setup_exit(session_id, event.runtime_epoch);
-        self.note_request_exit(session_id, event.runtime_epoch, event.exit_code);
         result.exited_session_ids.push(session_id.clone());
         if let Some(cwd) = self.session_cwd(session_id) {
             result.changed_cwds.push(cwd);

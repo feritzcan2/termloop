@@ -716,40 +716,6 @@ impl CoreRuntime {
             .and_then(|link| link.url.as_ref())
             .map_or(Value::Null, |url| json!(url));
         value["branches"] = self.task_branches_json(task);
-        // Optional for TermLoop Teams: where a pull-request Task's change
-        // landed, oldest first, and whether its pull request was closed
-        // without merging. Absent for every other Task. A landing without a
-        // pull request has a list of its own: older clients refuse one in the
-        // first list.
-        for landing in self.task_landings(&task.id) {
-            let mut row = json!({
-                "branch": landing.branch,
-                "commit_oid": landing.commit_oid,
-                "short_oid": termloop_domain::short_commit_oid(&landing.commit_oid),
-                "landed_at_epoch_ms": landing.landed_at_epoch_ms,
-            });
-            let list = match landing.pull_request_number {
-                Some(number) => {
-                    row["pull_request_number"] = json!(number);
-                    "pull_request_landings"
-                }
-                None => "direct_merge_landings",
-            };
-            match value[list].as_array_mut() {
-                Some(rows) => rows.push(row),
-                None => value[list] = json!([row]),
-            }
-        }
-        if self.store.issue_links().iter().any(|link| {
-            link.task_id == task.id
-                && link.provider == IssueLinkProvider::PullRequest
-                && link.pull_request_closed_unmerged
-        }) {
-            value["pull_request_closed_unmerged"] = json!(true);
-        }
-        if let Some(changes) = self.change_pull_requests_json(&task.id) {
-            value["change_pull_requests"] = changes;
-        }
         // Current protocol always emits the durable generation. It remains optional in
         // the schema only so a new client can safely detect an older daemon.
         if let Some(operation) = self
@@ -879,7 +845,7 @@ pub(super) fn display_branch_ref(reference: &str) -> Option<String> {
 }
 
 fn normalized_required_text(params: &Value, key: &str, limit: usize) -> Result<String, CoreError> {
-    let value = crate::display_name(key, &required_string(params, key)?)?;
+    let value = required_string(params, key)?;
     let value = value.trim();
     if value.chars().next().is_none() || value.chars().count() > limit {
         return Err(CoreError::InvalidParams(key.into()));

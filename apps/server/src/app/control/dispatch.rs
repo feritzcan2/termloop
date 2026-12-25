@@ -19,8 +19,7 @@ use super::super::invalidation::{
 };
 use super::super::{AppState, current_epoch_ms};
 use super::errors::{
-    git_observation_error_response, playbook_exit_error_response, response_conflict,
-    response_error, source_control_refusal,
+    git_observation_error_response, response_conflict, response_error, source_control_refusal,
 };
 use super::handlers::{
     bind_task_branch, cleanup_task_worktree, close_session, close_task, create_skill_definition,
@@ -771,7 +770,6 @@ pub(in crate::app) async fn dispatch(
             scope,
             origin,
             &account_owner,
-            remote_credential.map(|remote| remote.device_id.as_str()),
         )),
     )
     .await;
@@ -798,36 +796,6 @@ pub(super) fn request_scope(
         Some(ClientScope::Hook)
     } else {
         None
-    }
-}
-
-/// Who is deciding, as core records it: the server's own connection, or the
-/// paired device by its id and its name at this moment. Core never sees the
-/// connection itself.
-fn playbook_hand_decision(
-    state: &AppState,
-    remote_device_id: Option<&str>,
-    reason: Option<String>,
-) -> termloop_core::PlaybookHandDecision {
-    termloop_core::PlaybookHandDecision {
-        actor: connection_actor(state, remote_device_id),
-        reason,
-    }
-}
-
-fn connection_actor(
-    state: &AppState,
-    remote_device_id: Option<&str>,
-) -> termloop_core::PlaybookDecisionActor {
-    match remote_device_id {
-        None => termloop_core::PlaybookDecisionActor::Local,
-        Some(device_id) => termloop_core::PlaybookDecisionActor::Device {
-            device_id: device_id.to_owned(),
-            device_name: state
-                .access_plane
-                .device_name(device_id)
-                .unwrap_or_else(|| device_id.to_owned()),
-        },
     }
 }
 
@@ -868,7 +836,6 @@ async fn dispatch_inner(
     scope: Option<ClientScope>,
     origin: ConnectionOrigin,
     account_owner: &str,
-    remote_device_id: Option<&str>,
 ) -> DispatchOutcome {
     let requested_method = request.method.clone();
     let request_token = request.token.clone();
@@ -902,14 +869,6 @@ async fn dispatch_inner(
         )
     } else if !protocol::METHODS.contains(&request.method.as_str()) {
         response_error(request.id, ErrorCode::MethodNotFound, "method not found")
-    } else if !super::super::product::answers(state.product, &request.method) {
-        // The one place a Desktop daemon refuses what only Teams does. Its
-        // answer is that of a daemon which never knew the method.
-        response_error(
-            request.id,
-            ErrorCode::MethodNotFound,
-            &termloop_core::CoreError::NeedsTeams.to_string(),
-        )
     } else if !protocol::validate_method_params(&request.method, &request.params) {
         response_error(
             request.id,
@@ -954,20 +913,12 @@ async fn dispatch_inner(
         let agent_fork_deadline = Instant::now() + Duration::from_secs(10);
         let result = match request.method.as_str() {
             "system.version" => Ok(
-                json!({ "product": "TermLoop", "version": env!("CARGO_PKG_VERSION"), "protocolVersion": CONTRACT_IDENTITY, "serverMode": state.product.as_str() }),
+                json!({ "product": "TermLoop", "version": env!("CARGO_PKG_VERSION"), "protocolVersion": CONTRACT_IDENTITY }),
             ),
             "system.capabilities" => Ok(
-                json!({ "methods": super::super::product::answered_methods(state.product), "events": protocol::EVENTS, "terminalDataPlane": "binary-websocket" }),
+                json!({ "methods": protocol::METHODS, "events": protocol::EVENTS, "terminalDataPlane": "binary-websocket" }),
             ),
             "system.ping" => Ok(json!({ "pong": true })),
-            "system.connectionIdentity" => super::connection_identity::connection_identity(
-                origin,
-                scope.expect("an authenticated request has a scope"),
-                remote_device_id,
-                |device_id| state.access_plane.device_name(device_id),
-            )
-            .and_then(|identity| serde_json::to_value(identity).map_err(|error| error.to_string()))
-            .map_err(termloop_core::CoreError::Terminal),
             "system.defaultProjectsRoot" => {
                 match tokio::task::spawn_blocking(termloop_platform::default_projects_root).await {
                     Ok(result) => result
@@ -1052,34 +1003,6 @@ async fn dispatch_inner(
                     }
                 }
             }
-            "serverHealth.get" => super::super::server_health::get(request.params, state).await,
-            "containerEngine.capacity" | "containerEngine.get" => {
-                super::super::container_engine::read(&request.method, request.params, state).await
-            }
-            "containerEngine.resize" | "containerEngine.resizeCancel" => {
-                let actor = connection_actor(state, remote_device_id);
-                super::super::engine_resize::change(&request.method, request.params, actor, state)
-                    .await
-            }
-            "containerEngine.setLimits" => {
-                super::super::container_engine::set_limits(request.params, state).await
-            }
-            "containerAssistant.get"
-            | "containerAssistant.send"
-            | "containerAssistant.cancel"
-            | "containerAssistant.apply"
-            | "containerAssistant.discard"
-            | "containerAssistant.clear" => {
-                let actor = connection_actor(state, remote_device_id);
-                super::super::container_engine::assistant(
-                    &request.method,
-                    request.params,
-                    actor,
-                    state,
-                )
-                .await
-            }
-            "outsideTool.list" => super::super::outside_action::list(request.params, state).await,
             "skill.catalogGet" => get_skill_catalog(request.params, state).await,
             "skill.deploymentSet" => set_skill_deployment(request.params, state).await,
             "skill.definitionGet" => get_skill_definition(request.params, state).await,
@@ -1125,35 +1048,12 @@ async fn dispatch_inner(
                 let params =
                     serde_json::from_value::<protocol::AccessPairCreateParams>(request.params)
                         .expect("validated access pairing params");
-                // The device name becomes a stored device record and the
-                // name on its decisions; it must be plain text.
-                match termloop_core::display_name("name", &params.name) {
-                    Err(error) => Err(error),
-                    Ok(name) => state
-                        .access_plane
-                        .create_pairing(name, params.scope)
-                        .await
-                        .and_then(|invitation| {
-                            serde_json::to_value(invitation).map_err(|error| error.to_string())
-                        })
-                        .map_err(termloop_core::CoreError::Terminal),
-                }
-            }
-            "access.browserSet" => {
-                // Absent keeps a value and null clears the web root, a
-                // difference the typed params cannot carry.
-                let web_root = request.params.get("webRoot").map(|value| {
-                    value.as_str().map(str::to_owned)
-                });
-                let params =
-                    serde_json::from_value::<protocol::AccessBrowserSetParams>(request.params)
-                        .expect("validated access browser params");
                 state
                     .access_plane
-                    .set_browser_access(web_root, params.allowed_origins)
+                    .create_pairing(params.name, params.scope)
                     .await
-                    .and_then(|status| {
-                        serde_json::to_value(status).map_err(|error| error.to_string())
+                    .and_then(|invitation| {
+                        serde_json::to_value(invitation).map_err(|error| error.to_string())
                     })
                     .map_err(termloop_core::CoreError::Terminal)
             }
@@ -1475,12 +1375,6 @@ async fn dispatch_inner(
             }
             "taskSource.create" => super::task_source::create(request.params, state).await,
             "taskSource.update" => super::task_source::update(request.params, state).await,
-            "taskSource.pullRequestCreate" => {
-                super::task_source_pull_request::create(request.params, state).await
-            }
-            "taskSource.pullRequestUpdate" => {
-                super::task_source_pull_request::update(request.params, state).await
-            }
             "taskSource.credentialsSet" => {
                 super::task_source::credentials_set(request.params, state).await
             }
@@ -1557,15 +1451,13 @@ async fn dispatch_inner(
                     request.params,
                 )
                 .expect("validated Playbook Task position params");
-                let decision = playbook_hand_decision(state, remote_device_id, params.reason);
                 let mut core = state.core.lock().await;
-                let result = core.set_task_playbook_position_by(
+                let result = core.set_task_playbook_position(
                     &params.project_id,
                     &params.task_id,
                     params.passed_milestone_count,
                     params.expected_playbook_revision,
                     params.expected_revision,
-                    decision,
                     current_epoch_ms(),
                 );
                 let state_revision = core.state_revision();
@@ -1791,9 +1683,6 @@ async fn dispatch_inner(
             "session.pasteImage" => paste_agent_image(request.params, state).await,
             "session.archive" => archive_session(request.params, state).await,
             "project.delete" => delete_project(request.params, state).await,
-            "project.cloneGitHubRepository" => {
-                super::handlers::clone_github_project(request.params, state).await
-            }
             "quickAction.preview" => preview_quick_action(request.params, state).await,
             "quickAction.launch" => launch_quick_action(request.params, state).await,
             "agent.creatorPreview" => {
@@ -1968,60 +1857,6 @@ async fn dispatch_inner(
                     .await
             }
             "project.listLocalBranches" => project_list_local_branches(request.params, state).await,
-            "project.runEnvironmentGet" => {
-                let is_admin = scope == Some(ClientScope::Full);
-                super::super::playbook_run_command::get_environment(request.params, is_admin, state)
-                    .await
-            }
-            "project.runEnvironmentDetect" => {
-                super::super::environment_setup::detect(request.params, state).await
-            }
-            "project.runEnvironmentSetUp" => {
-                super::super::environment_setup::set_up(request.params, state).await
-            }
-            "project.runEnvironmentSetUpCancel" => {
-                super::super::environment_setup::cancel(request.params, state).await
-            }
-            "project.runEnvironmentRetry" => {
-                super::super::environment_setup::retry(request.params, state).await
-            }
-            "project.agentDockerSet" => {
-                super::super::environment_setup::set_docker(request.params, state).await
-            }
-            "project.runCacheWarm" => {
-                super::super::playbook_run_command::warm_cache(request.params, state).await
-            }
-            "agentRun.list" | "agentRun.get" => {
-                let is_admin = scope == Some(ClientScope::Full);
-                let mut core = state.core.lock().await;
-                core.agent_runs(&request.method, request.params, is_admin)
-            }
-            "agentWork.start" => {
-                let requested_by = connection_actor(state, remote_device_id);
-                super::super::agent_work::start(request.params, requested_by, state).await
-            }
-            "workflowAssistant.send"
-            | "workflowAssistant.findChangePath"
-            | "workflowAssistant.cancel"
-            | "workflowAssistant.apply"
-            | "workflowAssistant.discard"
-            | "workflowAssistant.clear" => {
-                let actor = connection_actor(state, remote_device_id);
-                super::super::workflow_assistant::change(
-                    &request.method,
-                    request.params,
-                    actor,
-                    state,
-                )
-                .await
-            }
-            "request.decide" | "request.cancel" | "request.retry" => {
-                let actor = connection_actor(state, remote_device_id);
-                super::super::request::change(&request.method, request.params, actor, state).await
-            }
-            "agentWork.cancel" => {
-                super::super::agent_work::cancel(request.params, state).await
-            }
             "project.worktreeSummary" => project_worktree_summary(request.params, state).await,
             "project.worktreeChangeList" => {
                 project_worktree_change_list(request.params, state).await
@@ -2044,33 +1879,6 @@ async fn dispatch_inner(
             }
             method @ "agent.pendingWakesMute" => {
                 agent_presentation_command(method, "muted", request.params, state).await
-            }
-            "githubApp.status" | "githubApp.repositories" | "githubApp.begin" | "githubApp.complete" | "githubApp.remove" => {
-                let full = scope == Some(ClientScope::Full);
-                super::handlers::github_app(&request.method, request.params, full, state).await
-            }
-            "githubToken.set"
-            | "githubToken.discover"
-            | "githubToken.choose"
-            | "githubToken.choiceCancel"
-            | "githubToken.check"
-            | "githubToken.remove" => {
-                super::handlers::github_token(&request.method, request.params, state).await
-            }
-            "packageRegistry.list"
-            | "packageRegistry.give"
-            | "packageRegistry.replace"
-            | "packageRegistry.remove" => {
-                super::handlers::package_registry(&request.method, request.params, state).await
-            }
-            "slack.status"
-            | "slack.connect"
-            | "slack.disconnect"
-            | "slack.channels"
-            | "slack.people"
-            | "slack.linkPut"
-            | "slack.linkRemove" => {
-                super::handlers::slack(&request.method, request.params, state).await
             }
             "integration.statusList" => {
                 super::handlers::integration_status_list(request.params, state).await
@@ -2111,24 +1919,6 @@ async fn dispatch_inner(
                 capabilities.retain_current(&core, current_epoch_ms());
             }
         }
-        if result.is_ok()
-            && matches!(
-                request.method.as_str(),
-                "playbook.actionRunAgain"
-                    | "playbook.checkAgain"
-                    | "playbook.tryStep"
-                    | "playbook.tryAction"
-                    | "playbook.stepTrialSet"
-            )
-        {
-            state.tracker_runtime_wake.notify_one();
-        }
-        // What an agent is told to do outside TermLoop is for admins.
-        let result = if scope == Some(ClientScope::Full) {
-            result
-        } else {
-            result.map(|value| termloop_core::without_outside_instructions(&request.method, value))
-        };
         if result.is_ok()
             && request.method == "project.delete"
             && let Some(project_id) = requested_project_id.as_deref()
@@ -2216,23 +2006,11 @@ async fn dispatch_inner(
             Err(termloop_core::CoreError::MethodNotFound) => {
                 response_error(request.id, ErrorCode::MethodNotFound, "method not found")
             }
-            Err(error @ termloop_core::CoreError::NeedsTeams) => {
-                response_error(request.id, ErrorCode::MethodNotFound, &error.to_string())
-            }
             Err(termloop_core::CoreError::InvalidParams(message)) => {
                 response_error(request.id, ErrorCode::InvalidMessage, &message)
             }
-            Err(termloop_core::CoreError::PlaybookExitInvalid(problem)) => {
-                playbook_exit_error_response(request.id, &problem)
-            }
             Err(termloop_core::CoreError::NotFound) => {
                 response_error(request.id, ErrorCode::NotFound, "record not found")
-            }
-            Err(error @ termloop_core::CoreError::DeveloperUnknown) => {
-                response_error(request.id, ErrorCode::NotFound, &error.to_string())
-            }
-            Err(error @ termloop_core::CoreError::DeveloperIsOff) => {
-                response_error(request.id, ErrorCode::Conflict, &error.to_string())
             }
             Err(termloop_core::CoreError::RevisionConflict) => response_error(
                 request.id,

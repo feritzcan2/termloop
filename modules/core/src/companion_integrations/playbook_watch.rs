@@ -256,10 +256,9 @@ impl CoreRuntime {
         let current = self
             .watched_waits()
             .into_iter()
-            .map(|wait| ((wait.task_id, wait.key), wait.pull_request))
-            .collect::<HashMap<_, _>>();
+            .map(|wait| (wait.task_id, wait.key))
+            .collect::<HashSet<_>>();
         let mut changed = Vec::new();
-        let mut unseen = Vec::new();
         for observation in observations {
             self.record_watch_readability(&observation);
             // A failed read says nothing about the wait; the evaluator's slow
@@ -274,51 +273,16 @@ impl CoreRuntime {
             // A first read has nothing to compare with: the wait may already
             // have moved between the evaluator's answer (or a daemon restart)
             // and this read, so it brings the check forward once.
-            if previous.as_ref() == Some(&fingerprint) {
-                continue;
-            }
-            for task_id in observation.task_ids {
-                let step = (task_id, observation.key.clone());
-                let Some(pull_request) = current.get(&step) else {
-                    continue;
-                };
-                changed.push(step.0.clone());
-                // What an answer was given for shows whether the Task's own
-                // pull request moved; nothing shows it for any other wait.
-                if previous.is_some()
-                    || pull_request.is_none()
-                    || *pull_request != self.own_pull_request_number(&step.0)
-                {
-                    unseen.push(step.0);
-                }
+            if previous.is_none_or(|previous| previous != fingerprint) {
+                changed.extend(observation.task_ids.into_iter().filter(|task_id| {
+                    current.contains(&(task_id.clone(), observation.key.clone()))
+                }));
             }
         }
         if self.playbook_watches.fingerprints.len() > WATCH_FINGERPRINTS_MAX {
             self.playbook_watches.fingerprints.clear();
         }
-        self.forget_answered_steps(&unseen);
         !changed.is_empty() && self.nudge_playbook_steps(&changed, now_epoch_ms)
-    }
-
-    /// Applies a read of what this Task waits for, as if it was just made.
-    #[cfg(test)]
-    pub(crate) fn observe_own_pull_request_for_test(
-        &mut self,
-        task_id: &str,
-        fingerprint: &str,
-        now_epoch_ms: u64,
-    ) {
-        let wait = self
-            .watched_waits()
-            .into_iter()
-            .find(|wait| wait.task_id == task_id)
-            .expect("the Task waits for its pull request");
-        let observation = PlaybookWatchObservation {
-            key: wait.key,
-            task_ids: vec![wait.task_id],
-            fingerprint: Some(fingerprint.into()),
-        };
-        assert!(self.apply_playbook_watch_observations(vec![observation], now_epoch_ms));
     }
 
     fn record_watch_readability(&mut self, observation: &PlaybookWatchObservation) {
@@ -380,9 +344,6 @@ impl CoreRuntime {
                 continue;
             };
             for (task, milestone) in self.tasks_at_steps(playbook) {
-                if self.task_belongs_to_teams(&task.id) {
-                    continue;
-                }
                 let Some(waiting_on) = self.current_wait(&task.id, milestone) else {
                     continue;
                 };
@@ -422,7 +383,7 @@ impl CoreRuntime {
             .and_then(|answer| answer.waiting_on.as_ref())
     }
 
-    /// Open Tasks and the steps each one is asked, one per line at most.
+    /// Open Tasks and the step each one stands at.
     fn tasks_at_steps<'a>(
         &'a self,
         playbook: &'a termloop_domain::PlaybookConfiguration,
@@ -430,12 +391,25 @@ impl CoreRuntime {
         &'a termloop_domain::TaskRecord,
         &'a termloop_domain::PlaybookMilestone,
     )> {
-        self.pipeline_standings(playbook)
-            .into_iter()
-            .filter(|standing| standing.asks)
-            .filter_map(|standing| match standing.position {
-                PlaybookPosition::At(index) => Some((standing.task, &playbook.milestones[index])),
-                PlaybookPosition::Done | PlaybookPosition::Stopped => None,
+        self.store
+            .tasks()
+            .iter()
+            .filter(|task| {
+                task.project_id == playbook.project_id
+                    && task.status == termloop_domain::TaskStatus::Open
+                    && task.archived_at_epoch_ms.is_none()
+            })
+            .filter_map(|task| {
+                let answers = self
+                    .store
+                    .playbook_step_progress()
+                    .iter()
+                    .filter(|answer| answer.task_id == task.id)
+                    .collect::<Vec<_>>();
+                match termloop_domain::pipeline_position(&playbook.milestones, &answers) {
+                    PlaybookPosition::At(index) => Some((task, &playbook.milestones[index])),
+                    PlaybookPosition::Done => None,
+                }
             })
             .collect()
     }
@@ -456,9 +430,6 @@ impl CoreRuntime {
                 let Some(on_enter) = milestone.on_enter.as_ref() else {
                     continue;
                 };
-                if self.playbook_task_left_out(&playbook.project_id, &task.id) {
-                    continue;
-                }
                 let Some(answer) = self.store.playbook_step_progress().iter().find(|answer| {
                     answer.task_id == task.id
                         && answer.milestone_id == milestone.id
@@ -523,10 +494,9 @@ impl CoreRuntime {
             )
             .map_err(crate::store_error)?;
         if let Some(session_id) = delivery.session_id.as_deref() {
-            let _ = self.record_playbook_steward_request_at(
+            let _ = self.record_playbook_steward_request(
                 &delivery.project_id,
                 &delivery.task_id,
-                Some(&delivery.milestone_id),
                 termloop_domain::PlaybookStewardRequestKind::Message,
                 session_id,
                 &delivery.instruction,

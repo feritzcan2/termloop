@@ -1,23 +1,17 @@
 //! Bounded, read-only pages of visible messages from one exact provider conversation.
 
-mod tool_uses;
-mod transcript;
-pub use tool_uses::AgentToolUse;
-pub use transcript::{AgentEvent, AgentTranscript};
-
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use serde_json::Value;
 use termloop_domain::{ResumeProvider, ResumeRef};
 use termloop_platform::{
-    BoundedHistoryFile, discover_bounded_history_files_cancellable,
-    read_bounded_history_file_window, user_home_directory,
+    discover_bounded_history_files_cancellable, read_bounded_history_file_window,
+    user_home_directory,
 };
 
 use crate::{AgentAccountContext, AgentHistoryPreviewRole};
 
 const WINDOW_BYTES: usize = 4 * 1024 * 1024;
-const HEAD_BYTES: usize = 256 * 1024;
 const PAGE_BYTES: usize = 256 * 1024;
 const MESSAGE_BYTES: usize = 64 * 1024;
 const PAGE_MESSAGES: usize = 50;
@@ -42,39 +36,21 @@ pub fn read_agent_conversation(
     before: Option<u64>,
     cancellation: &AtomicBool,
 ) -> ConversationPage {
-    let Some(file) = find_conversation(account, resume, cancellation) else {
-        return ConversationPage::default();
-    };
-    match read_bounded_history_file_window(&file, before, HEAD_BYTES, WINDOW_BYTES) {
-        Ok(window) if identifies_conversation(&window.head, resume) => {
-            parse_page(&window.bytes, window.start, resume)
-        }
-        _ => ConversationPage::default(),
-    }
-}
-
-fn provider_root(account: &AgentAccountContext) -> Option<std::path::PathBuf> {
-    account
-        .config_directory
-        .clone()
-        .or_else(|| user_home_directory().map(|home| home.join(format!(".{}", account.agent_id))))
-}
-
-/// The provider's own file of this conversation.
-fn find_conversation(
-    account: &AgentAccountContext,
-    resume: &ResumeRef,
-    cancellation: &AtomicBool,
-) -> Option<BoundedHistoryFile> {
     let (provider, directories, depth) = match resume.provider {
         ResumeProvider::Codex => ("codex", &["sessions", "archived_sessions"][..], 5),
         ResumeProvider::Claude => ("claude", &["projects"][..], 3),
-        _ => return None,
+        _ => return ConversationPage::default(),
     };
     if !resume.validate() || account.agent_id != provider {
-        return None;
+        return ConversationPage::default();
     }
-    let root = provider_root(account)?;
+    let Some(root) = account
+        .config_directory
+        .clone()
+        .or_else(|| user_home_directory().map(|home| home.join(format!(".{provider}"))))
+    else {
+        return ConversationPage::default();
+    };
     let suffix = format!("{}.jsonl", resume.native_session_id);
     for directory in directories {
         let Ok(files) = discover_bounded_history_files_cancellable(
@@ -88,7 +64,7 @@ fn find_conversation(
         };
         for file in files {
             if cancellation.load(Ordering::Acquire) {
-                return None;
+                return ConversationPage::default();
             }
             let Some(name) = file.path().file_name().and_then(|name| name.to_str()) else {
                 continue;
@@ -96,15 +72,18 @@ fn find_conversation(
             if name != suffix && !(provider == "codex" && name.ends_with(&format!("-{suffix}"))) {
                 continue;
             }
-            let Ok(window) = read_bounded_history_file_window(&file, None, HEAD_BYTES, 0) else {
-                return None;
+            let Ok(window) =
+                read_bounded_history_file_window(&file, before, 256 * 1024, WINDOW_BYTES)
+            else {
+                return ConversationPage::default();
             };
-            if identifies_conversation(&window.head, resume) {
-                return Some(file);
+            if !identifies_conversation(&window.head, resume) {
+                continue;
             }
+            return parse_page(&window.bytes, window.start, resume);
         }
     }
-    None
+    ConversationPage::default()
 }
 
 /// When each conversation last recorded a user or assistant message, from the
@@ -184,7 +163,15 @@ fn last_message_epoch_ms(bytes: &[u8], resume: &ResumeRef) -> Option<u64> {
             ResumeProvider::Codex => {
                 record.get("type").and_then(Value::as_str) == Some("response_item")
             }
-            _ => is_main_claude_message(record, resume),
+            _ => {
+                record.get("sessionId").and_then(Value::as_str) == Some(&resume.native_session_id)
+                    && record.get("isSidechain").and_then(Value::as_bool) != Some(true)
+                    && record.get("isMeta").and_then(Value::as_bool) != Some(true)
+                    && matches!(
+                        record.get("type").and_then(Value::as_str),
+                        Some("user" | "assistant")
+                    )
+            }
         })
         .find_map(|record| utc_timestamp_epoch_ms(record.get("timestamp")?.as_str()?))
 }
@@ -325,31 +312,6 @@ pub fn claude_conversation_transcript_exists(
     Some(false)
 }
 
-/// Whether the transcript is certainly there for a run about to start in
-/// `environment`, the server user's own provider root included. Anything that
-/// cannot be told counts as gone: whoever asks has another way to start.
-pub fn claude_conversation_is_kept(
-    account: Option<&AgentAccountContext>,
-    resume: &ResumeRef,
-    environment: &termloop_platform::LaunchEnvironment,
-) -> bool {
-    let root = match account.and_then(|account| account.config_directory.clone()) {
-        Some(root) => Some(root),
-        None => environment
-            .entries()
-            .find(|(key, value)| *key == "CLAUDE_CONFIG_DIR" && !value.is_empty())
-            .map(|(_, value)| std::path::PathBuf::from(value))
-            .or_else(|| user_home_directory().map(|home| home.join(".claude"))),
-    };
-    let account = root.map(|root| AgentAccountContext {
-        agent_id: "claude".into(),
-        account_id: String::new(),
-        name: String::new(),
-        config_directory: Some(root),
-    });
-    claude_conversation_transcript_exists(account.as_ref(), resume) == Some(true)
-}
-
 fn identifies_conversation(bytes: &[u8], resume: &ResumeRef) -> bool {
     bytes
         .split(|byte| *byte == b'\n')
@@ -421,17 +383,6 @@ fn parse_page(bytes: &[u8], start: u64, resume: &ResumeRef) -> ConversationPage 
     page
 }
 
-/// Of the conversation itself, not of a helper or of the program.
-fn is_main_claude_message(record: &Value, resume: &ResumeRef) -> bool {
-    record.get("sessionId").and_then(Value::as_str) == Some(&resume.native_session_id)
-        && record.get("isSidechain").and_then(Value::as_bool) != Some(true)
-        && record.get("isMeta").and_then(Value::as_bool) != Some(true)
-        && matches!(
-            record.get("type").and_then(Value::as_str),
-            Some("user" | "assistant")
-        )
-}
-
 fn visible_message(record: &Value, resume: &ResumeRef) -> Option<ConversationMessage> {
     let message = match resume.provider {
         ResumeProvider::Codex => {
@@ -449,7 +400,14 @@ fn visible_message(record: &Value, resume: &ResumeRef) -> Option<ConversationMes
             payload
         }
         ResumeProvider::Claude => {
-            if !is_main_claude_message(record, resume) {
+            if record.get("sessionId")?.as_str()? != resume.native_session_id
+                || record.get("isSidechain").and_then(Value::as_bool) == Some(true)
+                || record.get("isMeta").and_then(Value::as_bool) == Some(true)
+                || !matches!(
+                    record.get("type").and_then(Value::as_str),
+                    Some("user" | "assistant")
+                )
+            {
                 return None;
             }
             record.get("message")?
@@ -629,15 +587,6 @@ mod tests {
             ),
             None
         );
-        // For a launch that has another way, only a certain yes counts, also
-        // in the root the server user's own agent uses.
-        let none = termloop_platform::LaunchEnvironment::isolated_process_baseline();
-        let own = none.clone().with_explicit("CLAUDE_CONFIG_DIR", &root);
-        assert!(claude_conversation_is_kept(Some(&account), &resume, &none));
-        assert!(claude_conversation_is_kept(Some(&ambient), &resume, &own));
-        std::fs::remove_file(project.join(format!("{}.jsonl", resume.native_session_id))).unwrap();
-        assert!(!claude_conversation_is_kept(Some(&account), &resume, &none));
-        assert!(!claude_conversation_is_kept(Some(&ambient), &resume, &own));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -7,7 +7,7 @@ use super::*;
 
 /// Coalesces a burst of observations (checks starting, then finishing) into
 /// one evaluation.
-pub(crate) const NUDGE_DEBOUNCE_MS: u64 = 15_000;
+pub(super) const NUDGE_DEBOUNCE_MS: u64 = 15_000;
 const NUDGES_MAX: usize = 256;
 
 impl CoreRuntime {
@@ -20,7 +20,7 @@ impl CoreRuntime {
             .unwrap_or(u64::MAX)
     }
 
-    /// Brings each Task's current automatic steps forward. Returns whether any
+    /// Brings each Task's current automatic step forward. Returns whether any
     /// step became due earlier, so the caller wakes the step scheduler.
     pub(crate) fn nudge_playbook_steps(&mut self, task_ids: &[String], now_epoch_ms: u64) -> bool {
         self.nudge_playbook_steps_after(task_ids, now_epoch_ms, NUDGE_DEBOUNCE_MS)
@@ -35,40 +35,17 @@ impl CoreRuntime {
         now_epoch_ms: u64,
         delay_ms: u64,
     ) -> bool {
-        let steps = task_ids
-            .iter()
-            .flat_map(|task_id| {
-                self.playbook_automatic_steps_for_task(task_id)
-                    .into_iter()
-                    .map(|(routine_id, _)| (routine_id, task_id.clone()))
-            })
-            .collect::<Vec<_>>();
-        self.nudge_steps_after(&steps, now_epoch_ms, delay_ms)
-    }
-
-    /// The same for one step of each Task, by its Routine, where the Task
-    /// stands at it: another line of the Task keeps its own delay.
-    pub(crate) fn nudge_steps_after(
-        &mut self,
-        steps: &[(String, String)],
-        now_epoch_ms: u64,
-        delay_ms: u64,
-    ) -> bool {
         let wake_at = now_epoch_ms.saturating_add(delay_ms);
         let mut nudged = false;
-        for (routine_id, task_id) in steps {
-            let Some((routine_id, due_at)) = self
-                .playbook_automatic_steps_for_task(task_id)
-                .into_iter()
-                .find(|(asked, _)| asked == routine_id)
-            else {
+        for task_id in task_ids {
+            let Some((routine_id, due_at)) = self.playbook_automatic_step_for_task(task_id) else {
                 continue;
             };
             let active = self.store.tracker_configurations().iter().any(|routine| {
                 routine.id == routine_id
                     && routine.enabled
                     && !routine.trigger_mode.is_scheduled()
-                    && self.playbook_automation_covers_task(&routine.project_id, task_id)
+                    && self.playbook_automation_enabled(&routine.project_id)
             });
             // A step that is already due, or being checked, needs no nudge.
             if !active

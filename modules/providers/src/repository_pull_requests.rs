@@ -39,9 +39,6 @@ impl GitHubClient {
         filter: RepositoryPullRequestFilter,
         timeout: Duration,
     ) -> Result<RepositoryPullRequestList, ProviderFailure> {
-        if let Some((client, timeout)) = self.with_stored_token(repository, timeout)? {
-            return client.list_repository_pull_requests(repository, filter, timeout);
-        }
         self.check_suppression()?;
         let result = self.list_repository_pull_requests_unsuppressed(
             repository,
@@ -298,7 +295,7 @@ fn parse_azure_repository_pull_requests(
     })
 }
 
-pub(crate) fn author_label(value: &str) -> Option<String> {
+fn author_label(value: &str) -> Option<String> {
     let value = value.trim();
     (!value.is_empty() && !value.chars().any(char::is_control))
         .then(|| bounded_text(value, MAX_AUTHOR_CHARS))

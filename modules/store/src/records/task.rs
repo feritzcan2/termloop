@@ -486,38 +486,6 @@ impl Store {
         self.state
             .issue_links
             .retain(|link| link.task_id != task_id);
-        self.state
-            .task_change_pull_requests
-            .retain(|record| record.task_id != task_id);
-        self.state
-            .task_landings
-            .retain(|landing| landing.task_id != task_id);
-        super::project_developer::forget_task(&mut self.state, task_id);
-        self.state
-            .pull_request_carrier_decisions
-            .retain(|decision| decision.task_id != task_id);
-        self.state
-            .direct_merge_absences
-            .retain(|absence| absence.task_id != task_id);
-        self.state
-            .pull_request_verdict_publications
-            .retain(|publication| publication.task_id != task_id);
-        self.state
-            .playbook_manual_moves
-            .retain(|manual_move| manual_move.task_id != task_id);
-        self.state
-            .playbook_task_routes
-            .retain(|route| route.task_id != task_id);
-        self.state
-            .playbook_pull_request_watches
-            .retain(|watch| watch.task_id != task_id);
-        crate::run_history::keep_runs_of_deleted_task(&mut self.state, task_id, &deleted.title);
-        self.state
-            .playbook_action_runs
-            .retain(|run| run.task_id != task_id);
-        self.state
-            .playbook_step_conversations
-            .retain(|known| known.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress
@@ -645,38 +613,6 @@ impl Store {
         self.state
             .issue_links
             .retain(|link| link.task_id != task_id);
-        self.state
-            .task_change_pull_requests
-            .retain(|record| record.task_id != task_id);
-        self.state
-            .task_landings
-            .retain(|landing| landing.task_id != task_id);
-        super::project_developer::forget_task(&mut self.state, task_id);
-        self.state
-            .pull_request_carrier_decisions
-            .retain(|decision| decision.task_id != task_id);
-        self.state
-            .direct_merge_absences
-            .retain(|absence| absence.task_id != task_id);
-        self.state
-            .pull_request_verdict_publications
-            .retain(|publication| publication.task_id != task_id);
-        self.state
-            .playbook_manual_moves
-            .retain(|manual_move| manual_move.task_id != task_id);
-        self.state
-            .playbook_task_routes
-            .retain(|route| route.task_id != task_id);
-        self.state
-            .playbook_pull_request_watches
-            .retain(|watch| watch.task_id != task_id);
-        crate::run_history::keep_runs_of_deleted_task(&mut self.state, task_id, &deleted.title);
-        self.state
-            .playbook_action_runs
-            .retain(|run| run.task_id != task_id);
-        self.state
-            .playbook_step_conversations
-            .retain(|known| known.task_id != task_id);
         // A deleted Task asks no questions, so its pipeline answers go with it.
         self.state
             .playbook_step_progress

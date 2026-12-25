@@ -1,17 +1,11 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 import { TermLoopControlError } from "@termloop/contract/current";
 import { controlErrorMessage, formatHumanOutput, methodFor, parseArgs } from "../dist/index.js";
 import { defaultRuntimeFile } from "../dist/platform/discovery.js";
 import {
   daemonServicePaths,
-  definedProduct,
   launchAgentDefinition,
   systemdUserDefinition,
   windowsInstallScript,
@@ -39,28 +33,6 @@ test("maps nested access lifecycle and pairing commands", () => {
   assert.throws(() => parseArgs(["access", "enable", "--port", "80"], {}), /between 1024 and 65535/);
 });
 
-test("maps browser access settings to access.browserSet", () => {
-  const set = parseArgs(["access", "browser", "--web-root", "/srv/termloop/web", "--allow-origin", "https://teams.example.com", "--allow-origin", "https://box.tail1.ts.net"], {});
-  assert.equal(methodFor(set.command), "access.browserSet");
-  assert.deepEqual(set.params, { webRoot: "/srv/termloop/web", allowedOrigins: ["https://teams.example.com", "https://box.tail1.ts.net"] });
-  assert.deepEqual(parseArgs(["access", "browser", "--clear-web-root"], {}).params, { webRoot: null });
-  assert.deepEqual(parseArgs(["access", "browser", "--clear-origins"], {}).params, { allowedOrigins: [] });
-  assert.deepEqual(parseArgs(["access", "browser", "--allow-origin", "https://teams.example.com"], {}).params, { allowedOrigins: ["https://teams.example.com"] });
-  assert.throws(() => parseArgs(["access", "browser"], {}), /needs --web-root/);
-  assert.throws(() => parseArgs(["access", "browser", "--web-root", "/srv", "--clear-web-root"], {}), /either --web-root/);
-  assert.throws(() => parseArgs(["access", "browser", "--allow-origin", "https://a.example.com", "--clear-origins"], {}), /either --allow-origin/);
-  const output = formatHumanOutput("access-browser", {
-    enabled: true,
-    listening: true,
-    port: 43717,
-    server_fingerprint: `sha256:${"a".repeat(64)}`,
-    error: null,
-    browser_access: { web_root: "/srv/termloop/web", allowed_origins: ["https://teams.example.com"] },
-  });
-  assert.match(output, /Dashboard web root: \/srv\/termloop\/web/);
-  assert.match(output, /Allowed browser origins: https:\/\/teams\.example\.com/);
-});
-
 test("parses local daemon service commands without control credentials", () => {
   const installed = parseArgs(["service", "install", "--server", "/opt/TermLoop/bin/termloop-server", "--json"], {});
   assert.equal(installed.command, "service-install");
@@ -70,10 +42,6 @@ test("parses local daemon service commands without control credentials", () => {
   assert.equal(parseArgs(["service", "uninstall"], {}).command, "service-uninstall");
   assert.throws(() => parseArgs(["service", "start", "--server", "/tmp/server"], {}), /only for service install/);
   assert.throws(() => methodFor(installed.command), /local service command/);
-  assert.deepEqual(parseArgs(["service", "install", "--product", "teams"], {}).params, { product: "teams" });
-  assert.throws(() => parseArgs(["service", "install", "--product", "Teams"], {}), /must be teams or desktop, not 'Teams'/);
-  assert.throws(() => parseArgs(["service", "install", "--product"], {}), /must be teams or desktop/);
-  assert.throws(() => parseArgs(["service", "start", "--product", "teams"], {}), /only for service install/);
 });
 
 test("renders transport guidance only in human access output", () => {
@@ -114,12 +82,12 @@ test("renders user-scoped service definitions for all release platforms", () => 
     { logDirectory: "D:\\Local\\termloop-next\\logs" },
   );
 
-  const launchd = launchAgentDefinition("/Applications/A&B/termloop-server", "/tmp/TermLoop Logs", "/opt/bin:/usr/bin", "desktop");
+  const launchd = launchAgentDefinition("/Applications/A&B/termloop-server", "/tmp/TermLoop Logs", "/opt/bin:/usr/bin");
   assert.match(launchd, /A&amp;B/);
   assert.match(launchd, /SuccessfulExit/);
   assert.doesNotMatch(launchd, /<key>KeepAlive<\/key><true\/>/);
 
-  const systemd = systemdUserDefinition("/opt/Term Loop/%server", "/opt/bin:/usr/bin", "desktop");
+  const systemd = systemdUserDefinition("/opt/Term Loop/%server", "/opt/bin:/usr/bin");
   assert.match(systemd, /ExecStart="\/opt\/Term Loop\/%%server"/);
   assert.match(systemd, /Restart=on-failure/);
 
@@ -128,65 +96,6 @@ test("renders user-scoped service definitions for all release platforms", () => 
   assert.match(windows, /O''Brien/);
   assert.doesNotMatch(windows, /New-Service|sc\.exe/i);
 });
-
-test("a service definition carries the product and gives it back to the next install", () => {
-  const definitions = (product) => [
-    launchAgentDefinition("/opt/termloop-server", "/tmp/logs", "/usr/bin", product),
-    systemdUserDefinition("/opt/termloop-server", "/usr/bin", product),
-  ];
-  for (const definition of definitions("desktop")) {
-    assert.doesNotMatch(definition, /TERMLOOP_PRODUCT/);
-    assert.equal(definedProduct(definition), "desktop");
-  }
-  const [launchd, systemd] = definitions("teams");
-  assert.match(launchd, /<key>TERMLOOP_PRODUCT<\/key><string>teams<\/string><\/dict>/);
-  assert.match(systemd, /^Environment="PATH=\/usr\/bin"\nEnvironment="TERMLOOP_PRODUCT=teams"\nRestart=/m);
-  assert.equal(definedProduct(launchd), "teams");
-  assert.equal(definedProduct(systemd), "teams");
-  // Set by hand, as the documentation said before there was an option.
-  assert.equal(definedProduct("[Service]\nEnvironment=TERMLOOP_PRODUCT=teams\n"), "teams");
-  assert.equal(definedProduct("[Service]\n#Environment=TERMLOOP_PRODUCT=teams\n"), "desktop");
-});
-
-for (const platform of ["darwin", "linux"]) {
-  test(`installing the service again keeps its product on ${platform}`, { skip: process.platform === "win32" }, async (context) => {
-    const home = await mkdtemp(path.join(os.tmpdir(), "termloop-service-"));
-    context.after(() => rm(home, { recursive: true, force: true }));
-    const commands = path.join(home, "commands");
-    const log = path.join(home, "log");
-    await mkdir(commands);
-    // The only programs the command finds, so no real service is touched.
-    for (const name of ["launchctl", "systemctl", "loginctl", "termloop-server"]) {
-      await writeFile(path.join(commands, name), `#!/bin/sh\necho "$*" >> "${log}"\n`, { mode: 0o755 });
-    }
-    const { configuration } = daemonServicePaths(platform, home, {});
-    const install = async (...options) => {
-      await writeFile(log, "");
-      const { stdout } = await promisify(execFile)(process.execPath, [
-        "--import", `data:text/javascript,Object.defineProperty(process,"platform",{value:"${platform}"})`,
-        fileURLToPath(new URL("../dist/index.js", import.meta.url)),
-        "service", "install", "--server", path.join(commands, "termloop-server"), "--json", ...options,
-      ], { env: { HOME: home, PATH: commands } });
-      return {
-        product: JSON.parse(stdout).product,
-        defined: definedProduct(await readFile(configuration, "utf8")),
-        restarted: /^--user restart /m.test(await readFile(log, "utf8")),
-      };
-    };
-    // launchd always starts the daemon again; systemd only when it has to.
-    const restarted = platform === "linux";
-    assert.deepEqual(await install(), { product: "desktop", defined: "desktop", restarted: false });
-    assert.deepEqual(await install("--product", "teams"), { product: "teams", defined: "teams", restarted });
-    assert.deepEqual(await install(), { product: "teams", defined: "teams", restarted: false });
-
-    // A mistyped setting is not taken over, and an explicit product repairs it.
-    const mistyped = (await readFile(configuration, "utf8")).replace(/teams/, "team");
-    await writeFile(configuration, mistyped);
-    await assert.rejects(install(), /must be teams or desktop, not 'team'/);
-    assert.equal(await readFile(configuration, "utf8"), mistyped);
-    assert.deepEqual(await install("--product", "desktop"), { product: "desktop", defined: "desktop", restarted });
-  });
-}
 
 test("requires an explicit bounded acknowledgement for destructive cleanup", () => {
   const cleanup = parseArgs([

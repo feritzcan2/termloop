@@ -1,15 +1,11 @@
 mod context_bank;
 mod git_host;
-mod github_app;
 mod integration;
-mod package_registry;
 mod project;
-mod project_clone;
 mod prompt_improvement;
 mod session;
 mod settings_improvement;
 mod skills;
-mod slack;
 mod source_control;
 mod steward;
 mod task_close;
@@ -36,15 +32,11 @@ pub(in crate::app) use git_host::{
     project_list_local_branches, project_worktree_change_list, project_worktree_diff,
     project_worktree_pre_image, project_worktree_summary,
 };
-pub(super) use github_app::{github_app, github_token};
 pub(in crate::app) use integration::{
     IntegrationStatusCache, integration_azure_devops_token_set, integration_status_list,
     load_azure_devops_credential,
 };
-pub(super) use package_registry::package_registry;
 pub(super) use project::delete_project;
-pub(in crate::app) use project_clone::ProjectCloneGate;
-pub(super) use project_clone::clone_github_project;
 pub(super) use prompt_improvement::{
     launch_assistant_prompt_improver, preview_assistant_prompt_improver,
 };
@@ -71,7 +63,6 @@ pub(super) use skills::{
     create_skill_definition, create_skill_package, get_skill_catalog, get_skill_definition,
     get_skill_package, save_skill_definition, set_skill_deployment,
 };
-pub(super) use slack::slack;
 pub(super) use steward::{delete_steward_configuration, set_steward_configuration};
 pub(in crate::app) use steward::{launch_current_steward, schedule_current_steward};
 pub(in crate::app) use task_close::{

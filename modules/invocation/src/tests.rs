@@ -340,7 +340,6 @@ fn improver_assets_bind_visible_context_and_require_version_tools() {
         },
         ImproverTarget::Playbook {
             project_name: "Nucleus",
-            teams: true,
         },
     ];
     for target in targets {
@@ -414,9 +413,8 @@ fn configuration_improvers_share_the_provider_neutral_task_evidence_policy() {
         (
             ImproverTarget::Playbook {
                 project_name: "Nucleus",
-                teams: true,
             },
-            40,
+            37,
         ),
     ];
 
@@ -457,7 +455,6 @@ fn configuration_builders_write_instructions_a_permission_review_can_authorize()
         },
         ImproverTarget::Playbook {
             project_name: "Nucleus",
-            teams: true,
         },
     ] {
         let template_ref = target.template_ref();
@@ -478,42 +475,16 @@ fn configuration_builders_write_instructions_a_permission_review_can_authorize()
 }
 
 #[test]
-fn only_a_teams_daemon_tells_the_playbook_builder_what_only_teams_can_do() {
-    let delivered = |teams| {
-        prompt_improver_launch(ImproverTarget::Playbook {
-            project_name: "Nucleus",
-            teams,
-        })
-        .delivered_prompt()
-        .unwrap()
-        .to_owned()
-    };
-    let (desktop, teams) = (delivered(false), delivered(true));
-    for only_teams in ["keepWatching", "Keep watching", "teamAgentId", "Team agent"] {
-        assert!(
-            !desktop.contains(only_teams),
-            "Desktop is offered {only_teams}"
-        );
-        assert!(teams.contains(only_teams), "Teams lacks {only_teams}");
-    }
-    assert!(!desktop.contains("{{"));
-    let added = PLAYBOOK_BUILDER_TEAMS_TEMPLATE.body().trim();
-    assert_eq!(teams.replacen(added, "", 1), desktop);
-}
-
-#[test]
 fn playbook_builder_reviews_every_step_and_declares_the_new_snapshot_contract() {
     let target = ImproverTarget::Playbook {
         project_name: "Nucleus",
-        teams: true,
     };
     let template = target.template().unwrap();
     let launch = prompt_improver_launch(target);
     let delivered = launch.delivered_prompt().unwrap();
 
-    assert_eq!(template.version, 40);
-    assert_eq!(launch.provenance().template_version, 40);
-    assert!(delivered.contains("## Keep watching"));
+    assert_eq!(template.version, 37);
+    assert_eq!(launch.provenance().template_version, 37);
     assert!(delivered.contains("configuration_version_patch"));
     assert!(delivered.contains("`stewardDelivery`"));
     assert!(delivered.contains("## Watches and on-enter work"));

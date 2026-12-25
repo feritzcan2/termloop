@@ -36,8 +36,55 @@ impl TaskBranchBindingPlan {
         full_ref.extend_from_slice(self.branch_name.as_bytes());
         GitRefName::from_bytes(full_ref)
             .map_err(|_| CoreError::InvalidParams("branchName".into()))?;
-        let (identity, main_root) =
-            resolve_main_worktree_root(runner, &self.repository_path, &self.project_folder)?;
+        let identity = runner
+            .inspect_repository(&self.repository_path)
+            .map_err(map_repository_input_error)?;
+        if identity.bare {
+            return Err(CoreError::InvalidParams("repositoryPath".into()));
+        }
+        let worktrees = runner
+            .list_worktrees(&identity.resolved_path)
+            .map_err(map_git_observation_error)?;
+        let mut main_records = worktrees.iter().filter(|worktree| worktree.is_main);
+        let main = main_records
+            .next()
+            .ok_or(CoreError::RepositoryUnavailable)?;
+        if main_records.next().is_some() || matches!(main.checkout, WorktreeCheckout::Bare) {
+            return Err(CoreError::RepositoryUnavailable);
+        }
+        let main_root = match &main.path_state {
+            RegisteredPathState::Present { canonical_path } => canonical_path.clone(),
+            RegisteredPathState::Missing | RegisteredPathState::NotDirectory => {
+                return Err(CoreError::RepositoryUnavailable);
+            }
+        };
+        let main_identity = runner
+            .inspect_repository(&main_root)
+            .map_err(map_git_observation_error)?;
+        if main_identity.bare
+            || main_identity.common_dir != identity.common_dir
+            || main_identity.worktree_root.as_ref() != Some(&main_root)
+        {
+            return Err(CoreError::RepositoryUnavailable);
+        }
+        let mut in_project_scope = false;
+        for worktree in &worktrees {
+            let RegisteredPathState::Present { canonical_path } = &worktree.path_state else {
+                continue;
+            };
+            if termloop_platform::canonical_directories_overlap(
+                &self.project_folder,
+                canonical_path,
+            )
+            .map_err(|_| CoreError::RepositoryUnavailable)?
+            {
+                in_project_scope = true;
+                break;
+            }
+        }
+        if !in_project_scope {
+            return Err(CoreError::InvalidParams("repositoryPath".into()));
+        }
         let repository_root = main_root
             .into_os_string()
             .into_string()
@@ -63,62 +110,6 @@ impl TaskBranchBindingPlan {
             binding,
         })
     }
-}
-
-/// The canonical main worktree root of the repository at `repository_path`,
-/// provided one of its worktrees lies within `project_folder`.
-pub(crate) fn resolve_main_worktree_root(
-    runner: &GitRunner,
-    repository_path: &std::path::Path,
-    project_folder: &std::path::Path,
-) -> Result<(termloop_gitio::RepositoryFacts, PathBuf), CoreError> {
-    let identity = runner
-        .inspect_repository(repository_path)
-        .map_err(map_repository_input_error)?;
-    if identity.bare {
-        return Err(CoreError::InvalidParams("repositoryPath".into()));
-    }
-    let worktrees = runner
-        .list_worktrees(&identity.resolved_path)
-        .map_err(map_git_observation_error)?;
-    let mut main_records = worktrees.iter().filter(|worktree| worktree.is_main);
-    let main = main_records
-        .next()
-        .ok_or(CoreError::RepositoryUnavailable)?;
-    if main_records.next().is_some() || matches!(main.checkout, WorktreeCheckout::Bare) {
-        return Err(CoreError::RepositoryUnavailable);
-    }
-    let main_root = match &main.path_state {
-        RegisteredPathState::Present { canonical_path } => canonical_path.clone(),
-        RegisteredPathState::Missing | RegisteredPathState::NotDirectory => {
-            return Err(CoreError::RepositoryUnavailable);
-        }
-    };
-    let main_identity = runner
-        .inspect_repository(&main_root)
-        .map_err(map_git_observation_error)?;
-    if main_identity.bare
-        || main_identity.common_dir != identity.common_dir
-        || main_identity.worktree_root.as_ref() != Some(&main_root)
-    {
-        return Err(CoreError::RepositoryUnavailable);
-    }
-    let mut in_project_scope = false;
-    for worktree in &worktrees {
-        let RegisteredPathState::Present { canonical_path } = &worktree.path_state else {
-            continue;
-        };
-        if termloop_platform::canonical_directories_overlap(project_folder, canonical_path)
-            .map_err(|_| CoreError::RepositoryUnavailable)?
-        {
-            in_project_scope = true;
-            break;
-        }
-    }
-    if !in_project_scope {
-        return Err(CoreError::InvalidParams("repositoryPath".into()));
-    }
-    Ok((identity, main_root))
 }
 
 impl CoreRuntime {

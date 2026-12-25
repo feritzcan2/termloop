@@ -1,8 +1,5 @@
 use serde_json::{Value, json};
-use std::collections::HashMap;
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::{Duration, Instant};
 use termloop_contract::current::{
     PlaybookEvaluationCompleteParams, PlaybookEvaluationCriterionInput, ProjectionTopic,
     RoutineAssignmentStatus,
@@ -11,10 +8,7 @@ use termloop_core::companion_integrations::playbook_watch::WATCH_COMMAND_TIMEOUT
 use termloop_core::companion_integrations::playbook_watch_admission::PlaybookWatchDryRun;
 use termloop_core::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use termloop_core::session_launch::PlaybookEvaluationLaunch;
-use termloop_core::{
-    CoreError, EvaluationWorkspaceFailure, EvaluationWorkspaceStep, PlaybookCriterionCheck,
-    PlaybookCriterionStatus,
-};
+use termloop_core::{CoreError, PlaybookCriterionCheck, PlaybookCriterionStatus};
 
 use super::AppState;
 
@@ -61,9 +55,7 @@ pub(super) async fn route_assignment(
     state: &AppState,
     claim: &mut StewardRoutineClaim,
 ) -> Result<bool, CoreError> {
-    let outcome = plan_in_workspace(state, claim).await;
-    super::playbook_run_command::remove_ended_containers(state).await;
-    let outcome = outcome?;
+    let outcome = state.core.lock().await.plan_playbook_evaluation(claim)?;
     let delegated = match outcome {
         PlaybookEvaluationLaunch::Steward(result) => {
             claim.result = result;
@@ -103,59 +95,6 @@ pub(super) async fn route_assignment(
         .await;
     }
     Ok(delegated)
-}
-
-/// Plans the claimed step's evaluator. An unattended one first gets a
-/// workspace at the commit it judges; preparing that runs Git and the network,
-/// so it happens between two holds of the core lock. A Desktop daemon has no
-/// unattended ones.
-async fn plan_in_workspace(
-    state: &AppState,
-    claim: &mut StewardRoutineClaim,
-) -> Result<PlaybookEvaluationLaunch, CoreError> {
-    if !state.product.is_teams() {
-        return state.core.lock().await.plan_playbook_evaluation(claim);
-    }
-    // Before anything is leased: looking at the account may take seconds.
-    let services = state.core.lock().await.outside_services_of_claim(claim);
-    if !services.is_empty() {
-        super::outside_action::note_services(state, &services, std::time::Instant::now()).await;
-    }
-    let preparation = {
-        let mut core = state.core.lock().await;
-        if !core.ask_change_comparison(claim)? {
-            return Ok(PlaybookEvaluationLaunch::Skipped(claim.result.clone()));
-        }
-        match core.lease_evaluation_workspace(claim)? {
-            EvaluationWorkspaceStep::NotNeeded => return core.plan_playbook_evaluation(claim),
-            EvaluationWorkspaceStep::Answered(result) => {
-                return Ok(PlaybookEvaluationLaunch::Skipped(result));
-            }
-            EvaluationWorkspaceStep::Prepare(preparation) => preparation,
-        }
-    };
-    let prepared = tokio::task::spawn_blocking(move || preparation.prepare())
-        .await
-        .unwrap_or(Err(EvaluationWorkspaceFailure::Failed));
-    match &prepared {
-        Err(failure) => {
-            tracing::warn!(?failure, "Playbook evaluation workspace not prepared");
-        }
-        Ok(prepared) if !prepared.ci_results_were_read() => {
-            tracing::warn!("Playbook evaluation starts without CI results: they were not read");
-        }
-        Ok(_) => {}
-    }
-    let mut core = state.core.lock().await;
-    match core.settle_evaluation_workspace(claim, prepared)? {
-        Some(result) => Ok(PlaybookEvaluationLaunch::Skipped(result)),
-        None => {
-            let planned = core.plan_playbook_evaluation(claim);
-            // Nothing started in it when the plan failed or took another way.
-            core.release_ended_evaluation_workspaces();
-            planned
-        }
-    }
 }
 
 async fn settle_evaluator_launch(
@@ -223,7 +162,6 @@ pub(super) async fn complete(
         ),
         RoutineAssignmentStatus::Rewind => None,
     };
-    let check_id = params.check_id.clone();
     let criteria = criterion_checks(params.criteria.unwrap_or_default())?;
     let proposed_watch = params
         .proposed_watch
@@ -275,11 +213,6 @@ pub(super) async fn complete(
             ),
         }
     };
-    if let Err(error) = &completion {
-        // The evaluator only learns a short reason; the daemon keeps the
-        // whole one. Evidence is never logged.
-        tracing::warn!(check_id = %check_id, %error, "Playbook evaluation verdict refused");
-    }
     let completion = match completion {
         Err(CoreError::TrackerReportStale) => {
             // The fork stops on a stale answer. Retire it and re-queue the
@@ -339,82 +272,16 @@ pub(super) async fn complete(
     Ok(json!({"status": "completed", "stewardReviewRequired": result["stewardReviewRequired"]}))
 }
 
-/// How long an agent whose run is over stays. Mostly the run ended with the
-/// very call the agent is still waiting on, and it should hear that its work
-/// was taken instead of losing the connection.
-const HEARS_ITS_ANSWER: Duration = Duration::from_secs(5);
-
-/// When each Session was first seen without a run.
-pub(super) type RunIsOver = Arc<std::sync::Mutex<HashMap<String, Instant>>>;
-
-/// Those of `sessions` that had their time. For each of the others another
-/// look follows.
-fn had_their_time(state: &AppState, sessions: Vec<(String, bool)>) -> Vec<String> {
-    let now = Instant::now();
-    let mut over = state
-        .run_is_over
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    over.retain(|known, _| sessions.iter().any(|(id, _)| id == known));
-    let (go, stay): (Vec<_>, Vec<_>) = sessions.into_iter().partition(|(id, is_running)| {
-        !is_running
-            || over
-                .get(id)
-                .is_some_and(|since| now.duration_since(*since) >= HEARS_ITS_ANSWER)
-    });
-    let mut is_new = false;
-    for (id, _) in stay {
-        over.entry(id).or_insert_with(|| {
-            is_new = true;
-            now
-        });
-    }
-    if is_new {
-        let state = state.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(HEARS_ITS_ANSWER).await;
-            // Boxed, as this look may ask for the next one.
-            Box::pin(reap_obsolete_evaluators(&state)).await;
-            state.tracker_runtime_wake.notify_one();
-        });
-    }
-    go.into_iter().map(|(id, _)| id).collect()
-}
-
 pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
-    let (sessions, changed_revision, blocked) = {
+    let (sessions, changed_revision) = {
         let mut core = state.core.lock().await;
         let before = core.state_revision();
-        let sessions = core.obsolete_playbook_evaluator_sessions().map(|sessions| {
-            sessions
-                .into_iter()
-                .map(|id| {
-                    let is_running = core.session_is_running(&id);
-                    (id, is_running)
-                })
-                .collect::<Vec<_>>()
-        });
+        let sessions = core.obsolete_playbook_evaluator_sessions();
         (
             sessions,
             (before != core.state_revision()).then_some(core.state_revision()),
-            core.take_unattended_evaluation_verdicts(),
         )
     };
-    // A stuck unattended evaluator's step was recorded as blocked; the
-    // Steward hears about it exactly as about a reported verdict.
-    for (project_id, result) in blocked {
-        super::mcp::finish_routine_report_for(
-            &project_id,
-            state,
-            super::mcp::step_verdict_wake(&result),
-            vec![
-                ProjectionTopic::Routine,
-                ProjectionTopic::Playbook,
-                ProjectionTopic::Task,
-            ],
-        )
-        .await;
-    }
     if let Some(state_revision) = changed_revision {
         super::invalidation::queue_invalidation(
             &state.invalidation_requests,
@@ -433,7 +300,7 @@ pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
             return;
         }
     };
-    for session_id in had_their_time(state, sessions) {
+    for session_id in sessions {
         match super::control::terminate_session(json!({"sessionId": session_id}), state).await {
             Ok(_) | Err(CoreError::NotFound) => {}
             Err(error) => {
@@ -464,18 +331,6 @@ pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
             }
         }
     }
-    // An evaluator that ended or was just stopped leaves its workspace to
-    // whoever waits for one.
-    if state.product.is_teams()
-        && state
-            .core
-            .lock()
-            .await
-            .release_ended_evaluation_workspaces()
-    {
-        state.tracker_runtime_wake.notify_one();
-    }
-    super::playbook_run_command::remove_ended_containers(state).await;
 }
 
 #[cfg(test)]

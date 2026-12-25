@@ -2,12 +2,8 @@ use serde_json::{Value, json};
 
 use super::{AgentLaunchPlan, AgentMcpRole, TaskLaunchGuard};
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
-use crate::runtime::playbook_evaluation::change_comparison;
-use crate::runtime::playbook_evaluation::unchanged::AnswerFacts;
 use crate::{CoreError, CoreRuntime, required_string, store_error};
-use termloop_domain::{
-    AgentRunNote, PlaybookEvaluationOutcome as Outcome, PlaybookEvaluationRecord,
-};
+use termloop_domain::{PlaybookEvaluationOutcome as Outcome, PlaybookEvaluationRecord};
 
 pub enum PlaybookEvaluationLaunch {
     Fork {
@@ -52,74 +48,35 @@ impl CoreRuntime {
                 &evaluation.session_id,
             )));
         }
-        if self.hand_back_off_change(capability) {
-            return Ok(PlaybookEvaluationLaunch::Skipped(
-                serde_json::json!({"status": "idle"}),
-            ));
-        }
-        let trial = self.is_step_trial(&capability.check_id);
-        if !trial {
-            self.playbook_evaluation
-                .waiting
-                .remove(&(capability.tracker_id.clone(), task_id.clone()));
-        }
-        let comparing = change_comparison::pair_of(&claim.result).is_some();
-        let claim = &self.with_compared_bases(claim)?;
+        self.playbook_evaluation
+            .waiting
+            .remove(&(capability.tracker_id.clone(), task_id.clone()));
         // Evaluate through a fork of the Agent that did the work: it knows
         // where the evidence is. A Task with no such Agent waits for one
         // rather than getting an evaluator that never saw the work. A fresh
-        // evaluator only stands in when that Agent exists but cannot fork,
-        // or for a Task imported from a pull request, which never gets an
-        // Agent of its own. Two pull requests are never compared by an agent
-        // that worked on them.
-        let source = if comparing {
-            None
-        } else {
-            self.select_playbook_source(&capability.project_id, &task_id, now)?
+        // evaluator only stands in when that Agent exists but cannot fork.
+        let Some(source) = self.select_playbook_source(&capability.project_id, &task_id, now)?
+        else {
+            return Ok(PlaybookEvaluationLaunch::Skipped(
+                self.defer_playbook_evaluation(claim, "noUnambiguousTaskAgent")?,
+            ));
         };
-        let (mut plan, source) = match source {
-            Some(source) => match self.plan_evaluation_fork(&source) {
-                Ok(plan) => (plan, Some(source)),
-                Err(reason) => {
-                    match self.plan_fresh_playbook_evaluator(&capability.project_id, &task_id)? {
-                        Some(plan) => (plan, None),
-                        None => {
-                            return Ok(PlaybookEvaluationLaunch::Skipped(
-                                self.defer_playbook_evaluation(claim, reason)?,
-                            ));
-                        }
-                    }
-                }
-            },
-            None if self.task_is_pull_request_import(&task_id) => {
-                match self.plan_unattended_playbook_evaluator(
-                    capability,
-                    &task_id,
-                    &claim.result,
-                )? {
-                    Ok(plan) => (plan, None),
-                    Err(reason) => {
+        let (mut plan, source) = match self.plan_evaluation_fork(&source) {
+            Ok(plan) => (plan, Some(source)),
+            Err(reason) => {
+                match self.plan_fresh_playbook_evaluator(&capability.project_id, &task_id)? {
+                    Some(plan) => (plan, None),
+                    None => {
                         return Ok(PlaybookEvaluationLaunch::Skipped(
                             self.defer_playbook_evaluation(claim, reason)?,
                         ));
                     }
                 }
             }
-            None => {
-                return Ok(PlaybookEvaluationLaunch::Skipped(
-                    self.defer_playbook_evaluation(claim, "noUnambiguousTaskAgent")?,
-                ));
-            }
         };
-        let unattended = plan.playbook_evaluator_context.is_some();
         plan.mcp_role = AgentMcpRole::PlaybookEvaluator {
             check_id: capability.check_id.clone(),
         };
-        // A Team agent brings its own model and permission.
-        let team_agent = plan
-            .playbook_evaluator_context
-            .as_ref()
-            .is_some_and(|context| context.team_agent.is_some());
         let settings = self
             .store
             .steward_configurations()
@@ -129,45 +86,19 @@ impl CoreRuntime {
             .unwrap_or_default();
         // The step being evaluated may choose its own model; a provider it
         // leaves unset follows the Project setting.
-        let step_models = if trial {
-            self.claimed_step_milestone(capability)
-                .and_then(|step| step.evaluator_models.clone())
-        } else {
-            self.playbook_step_evaluator_models(&task_id, &capability.tracker_id)
-        };
-        let step_model =
-            step_models.and_then(|models| models.model_for(&plan.agent_id).map(str::to_owned));
+        let step_model = self
+            .playbook_step_evaluator_models(&task_id, &capability.tracker_id)
+            .and_then(|models| models.model_for(&plan.agent_id).map(str::to_owned));
         let model = step_model.or(match plan.agent_id.as_str() {
             "codex" => settings.codex_model,
             "claude" => settings.claude_model,
             _ => None,
         });
         let selection = plan.interactive_options.get_or_insert_default();
-        if !team_agent {
-            if let Some(model) = model {
-                selection.model = model;
-            }
-            selection.permission = settings.permission;
+        if let Some(model) = model {
+            selection.model = model;
         }
-        if comparing {
-            selection.permission = "plan".into();
-        }
-        // Every unattended evaluator of a step; a comparison is asked once,
-        // and a trial never stands in for a check.
-        let facts = plan
-            .playbook_evaluator_context
-            .as_ref()
-            .filter(|_| !comparing && !trial)
-            .map(|context| {
-                let agent = (&plan.agent_id, &plan.interactive_options);
-                let facts = AnswerFacts::of(context, &agent, &claim.result);
-                self.complete_answer_facts(facts, claim, &task_id)
-            });
-        if let Some(facts) = &facts
-            && let Some(kept) = self.keep_unchanged_answer(claim, &task_id, facts, now)?
-        {
-            return Ok(PlaybookEvaluationLaunch::Skipped(kept));
-        }
+        selection.permission = settings.permission;
         // The generated Session name; a fresh evaluator is not a fork.
         plan.fork_name = Some("Playbook evaluation".into());
         match self.reserve_playbook_evaluation(
@@ -183,18 +114,6 @@ impl CoreRuntime {
                 ));
             }
             Err(error) => return Err(error),
-        }
-        if unattended {
-            self.mark_unattended_playbook_evaluation(
-                &capability.check_id,
-                &plan.session_id,
-                plan.runs_headless_playbook_evaluator(),
-                facts,
-            );
-            // No action goes on from a trial.
-            if !trial {
-                self.note_step_conversation(&plan, &capability.check_id);
-            }
         }
         if let Err(error) = self.record_playbook_evaluation_start(&plan, &capability.check_id) {
             self.playbook_evaluation
@@ -250,32 +169,14 @@ impl CoreRuntime {
         let Some(saved) = self.store.last_agent_launch_selection().cloned() else {
             return Ok(None);
         };
-        if !self.can_run_playbook_evaluator(&saved.agent_id) {
-            return Ok(None);
-        }
-        self.plan_fresh_evaluator_launch(project_id, task_id, &saved.agent_id, saved.selection)
-    }
-
-    /// Whether `agent_id` can run an evaluator: a known executable whose
-    /// provider carries the evaluator's MCP tools.
-    pub(crate) fn can_run_playbook_evaluator(&self, agent_id: &str) -> bool {
-        termloop_agents::executable_for(agent_id).is_some()
-            && self
+        if termloop_agents::executable_for(&saved.agent_id).is_none()
+            || !self
                 .observation_transport
                 .as_ref()
-                .is_some_and(|transport| transport.mcp_http_supported(agent_id))
-    }
-
-    /// A fresh, non-forked evaluator launch of `agent_id` with `selection`, in
-    /// the Task's managed worktree or else the Project checkout. `None` when
-    /// that folder is reserved or the launch cannot carry MCP tools.
-    pub(super) fn plan_fresh_evaluator_launch(
-        &self,
-        project_id: &str,
-        task_id: &str,
-        agent_id: &str,
-        selection: termloop_domain::AgentLaunchSelection,
-    ) -> Result<Option<AgentLaunchPlan>, CoreError> {
+                .is_some_and(|transport| transport.mcp_http_supported(&saved.agent_id))
+        {
+            return Ok(None);
+        }
         let task = self
             .store
             .tasks()
@@ -310,18 +211,6 @@ impl CoreRuntime {
                 .folder_path
                 .clone(),
         };
-        self.plan_evaluator_launch_in(project_id, cwd, guard, agent_id, selection)
-    }
-
-    /// A fresh evaluator launch in exactly `cwd`.
-    pub(super) fn plan_evaluator_launch_in(
-        &self,
-        project_id: &str,
-        cwd: String,
-        guard: Option<TaskLaunchGuard>,
-        agent_id: &str,
-        selection: termloop_domain::AgentLaunchSelection,
-    ) -> Result<Option<AgentLaunchPlan>, CoreError> {
         if self
             .ensure_launch_not_reserved(std::path::Path::new(&cwd))
             .is_err()
@@ -331,15 +220,17 @@ impl CoreRuntime {
         let mut plan = match self.plan_agent_launch_at(
             project_id.to_owned(),
             cwd,
-            agent_id.to_owned(),
+            saved.agent_id.clone(),
             uuid::Uuid::new_v4().to_string(),
             AgentMcpRole::Interactive,
         ) {
             Ok(plan) if plan.mcp_token.is_some() => plan,
             _ => return Ok(None),
         };
-        plan.set_account(self.resolve_agent_account(agent_id, selection.account_id.as_deref())?);
-        plan.interactive_options = Some(selection);
+        plan.set_account(
+            self.resolve_agent_account(&saved.agent_id, saved.selection.account_id.as_deref())?,
+        );
+        plan.interactive_options = Some(saved.selection);
         plan.task_guard_requires_observation = guard.is_some();
         plan.task_guard = guard;
         Ok(Some(plan))
@@ -396,39 +287,10 @@ impl CoreRuntime {
             pull_request_number: None,
             rewound_to: None,
             steward_wake: None,
-            exit_taken: None,
-            commands: None,
-            trial: self.is_step_trial(check_id),
-            reading_only: plan
-                .playbook_evaluator_context
-                .as_ref()
-                .is_some_and(|context| context.reading_only),
-            team_agent_id: plan
-                .playbook_evaluator_context
-                .as_ref()
-                .filter(|context| context.team_agent.is_some())
-                .and_then(|_| {
-                    self.assigned_team_agent_id(
-                        &evaluation.capability.project_id,
-                        &evaluation.assignment,
-                    )
-                })
-                .map(str::to_owned),
         };
-        let note = AgentRunNote {
-            asked: step["completeWhen"].as_str().map(str::to_owned),
-            commit: self
-                .evaluation_workspace(check_id)
-                .map(|(prepared, _)| prepared.workspace.commit.clone()),
-            ..AgentRunNote::default()
-        };
-        let agent = self.team_agent(record.team_agent_id.as_deref());
-        let (project_id, task_id) = (record.project_id.clone(), record.task_id.clone());
         self.store
             .start_playbook_evaluation(&self.write_authority, record)
-            .map_err(store_error)?;
-        self.note_agent_run(&project_id, check_id, Some(&task_id), agent.as_ref(), note);
-        Ok(())
+            .map_err(store_error)
     }
 
     pub(super) fn revalidate_playbook_evaluator_launch(
@@ -445,91 +307,8 @@ impl CoreRuntime {
                 })
                 .ok_or(CoreError::TrackerReportStale)?;
             self.validate_playbook_evaluation(evaluation, termloop_platform::current_epoch_ms())?;
-            // An admin may have taken a tool back since the run was planned.
-            let outside_tools = plan
-                .playbook_evaluator_context
-                .as_ref()
-                .and_then(|context| context.team_agent.as_ref())
-                .map_or(&[][..], |agent| &agent.outside_tools);
-            if !outside_tools.is_empty()
-                && !self
-                    .assigned_team_agent(&evaluation.capability.project_id, &evaluation.assignment)
-                    .is_some_and(|agent| {
-                        agent.is_ok_and(|(agent, _)| agent.outside_tools == outside_tools)
-                    })
-            {
-                return Err(CoreError::TrackerReportStale);
-            }
         }
         Ok(())
-    }
-}
-
-impl AgentLaunchPlan {
-    /// An unattended evaluator, a fresh one for a Task without its own Agent,
-    /// that runs once and non-interactively instead of in the provider's
-    /// terminal interface: nobody could answer a prompt there. Only the
-    /// read-only `plan` selection runs this way; a Project that set a wider
-    /// evaluator permission keeps its interactive launch.
-    pub(super) fn runs_headless_playbook_evaluator(&self) -> bool {
-        self.playbook_evaluator_context.is_some()
-            && self.fork_source_ref.is_none()
-            && matches!(self.agent_id.as_str(), "claude" | "codex")
-            && self
-                .interactive_options
-                .as_ref()
-                .is_some_and(|selection| selection.permission == "plan")
-    }
-}
-
-/// The evaluator launch for `plan`. Only a fresh evaluator of a Task without
-/// its own Agent carries Task context, and runs headless under the read-only
-/// selection; every other evaluator, forks included, gets the evaluator
-/// prompt alone in the provider's terminal interface.
-pub(super) fn playbook_evaluator_launch(
-    plan: &AgentLaunchPlan,
-    conversation: termloop_invocation::AgentConversationLaunch<'_>,
-    observation: Option<termloop_invocation::AgentObservationLaunch<'_>>,
-    mcp: termloop_invocation::AgentMcpLaunch<'_>,
-    managed_worktree: bool,
-) -> Result<termloop_invocation::LaunchPayload, termloop_invocation::InvocationError> {
-    let selection = plan.interactive_options.clone().unwrap_or_default();
-    let conversation = conversation.in_account(plan.account.as_ref());
-    match plan.playbook_evaluator_context.as_ref() {
-        Some(context) if plan.runs_headless_playbook_evaluator() => {
-            termloop_invocation::playbook_evaluator_headless(
-                &plan.agent_id,
-                &plan.cwd,
-                &selection,
-                conversation,
-                // Codex exec reports through neither hooks nor an App Server.
-                observation.filter(|_| plan.agent_id == "claude"),
-                mcp,
-                managed_worktree,
-                context,
-            )
-        }
-        Some(context) if plan.fork_source_ref.is_none() => {
-            termloop_invocation::playbook_evaluator_with_task_context(
-                &plan.agent_id,
-                &plan.cwd,
-                &selection,
-                conversation,
-                observation,
-                mcp,
-                managed_worktree,
-                context,
-            )
-        }
-        _ => termloop_invocation::playbook_evaluator_for_conversation(
-            &plan.agent_id,
-            &plan.cwd,
-            &selection,
-            conversation,
-            observation,
-            mcp,
-            managed_worktree,
-        ),
     }
 }
 
@@ -556,8 +335,6 @@ fn recorded_agent_report(report: &Value) -> Option<termloop_domain::PlaybookEval
     .filter(termloop_domain::PlaybookEvaluationAgentReport::is_valid)
 }
 
-#[cfg(test)]
-mod desktop_state_tests;
 #[cfg(test)]
 mod tests {
     use super::*;

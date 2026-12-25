@@ -6,7 +6,6 @@ use termloop_contract::current::{
     ProjectionInvalidatedPayload, ProjectionTopic, TaskProjectionEntityScopeDto,
     TaskProjectionTopic,
 };
-use termloop_core::DaemonProduct;
 use tokio::sync::{broadcast, mpsc};
 use tokio::time::Duration;
 
@@ -99,46 +98,6 @@ impl CommitImpact {
             Self::Workflow => vec![ProjectionTopic::Workflow],
         }
     }
-
-    /// Whether a write of this kind can change when the Routine loop next has
-    /// work. Playbook step due times are derived from the Tasks standing at a
-    /// step and from whether the Project's automation is on (an enabled
-    /// Steward or an enabled pull-request Task Source), so every Task, Task
-    /// Source, Playbook, Steward, Routine, or Project write may move them. The
-    /// loop parks until told, so these writes must wake it; a spurious wake
-    /// only recomputes the next due time.
-    pub(super) fn moves_tracker_schedule(self) -> bool {
-        matches!(
-            self,
-            Self::Project
-                | Self::Task
-                | Self::StewardTask
-                | Self::TaskSessionAgent
-                | Self::Steward
-                | Self::Routine
-                | Self::TaskSource
-                | Self::TaskSourceImport
-                | Self::Playbook
-        )
-    }
-}
-
-/// The Routine loop's wake as commits signal it. A Desktop daemon has none:
-/// there only the handlers that name the wake themselves signal it.
-pub(super) fn commit_tracker_wake(
-    product: DaemonProduct,
-    wake: &tokio::sync::Notify,
-) -> Option<&tokio::sync::Notify> {
-    product.is_teams().then_some(wake)
-}
-
-/// Wakes the Routine loop after a committed write that may move its schedule.
-pub(super) fn wake_tracker_runtime_after(wake: Option<&tokio::sync::Notify>, impact: CommitImpact) {
-    if let Some(wake) = wake
-        && impact.moves_tracker_schedule()
-    {
-        wake.notify_one();
-    }
 }
 
 pub(super) fn commit_invalidation(
@@ -174,10 +133,6 @@ pub(super) async fn queue_commit_invalidation(
         commit_invalidation(impact, state_revision, observation_sequence),
     )
     .await;
-    wake_tracker_runtime_after(
-        commit_tracker_wake(state.product, &state.tracker_runtime_wake),
-        impact,
-    );
 }
 
 /// Await backpressure so a full queue cannot silently lose a committed
@@ -218,10 +173,6 @@ pub(super) async fn queue_changed_commit_invalidation(
         state.observation_sequence.load(Ordering::Relaxed),
     ) {
         queue_invalidation(&state.invalidation_requests, invalidation).await;
-        wake_tracker_runtime_after(
-            commit_tracker_wake(state.product, &state.tracker_runtime_wake),
-            impact,
-        );
     }
 }
 
@@ -453,13 +404,7 @@ pub(super) fn fallback_mutation_impact(method: &str) -> Option<CommitImpact> {
         Some(CommitImpact::Workflow)
     } else if method.starts_with("routine.configuration") || method == "routine.contextUpdate" {
         Some(CommitImpact::Routine)
-    } else if method.starts_with("playbook.")
-        || method.starts_with("playbookCheck.")
-        || method.starts_with("teamAgent.")
-        || method.starts_with("outsideTool.")
-        || method == "developer.setEnabled"
-        || method == "developer.contactSet"
-    {
+    } else if method.starts_with("playbook.") {
         Some(CommitImpact::Playbook)
     } else if method.starts_with("companion.transcript") {
         Some(CommitImpact::Companion)
@@ -527,52 +472,6 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn task_source_and_task_writes_wake_the_parked_routine_loop() {
-        let signalled = |wake: &tokio::sync::Notify| {
-            let notified = wake.notified();
-            tokio::pin!(notified);
-            // A stored permit completes the first poll.
-            notified.as_mut().enable()
-        };
-        // Task Source create, update, delete, and refresh; imports; Task
-        // close, archive, restore, reopen, delete; position and Playbook edits.
-        for impact in [
-            CommitImpact::TaskSource,
-            CommitImpact::TaskSourceImport,
-            CommitImpact::Task,
-            CommitImpact::StewardTask,
-            CommitImpact::TaskSessionAgent,
-            CommitImpact::Playbook,
-            CommitImpact::Steward,
-            CommitImpact::Routine,
-            CommitImpact::Project,
-        ] {
-            let wake = tokio::sync::Notify::new();
-            wake_tracker_runtime_after(Some(&wake), impact);
-            assert!(signalled(&wake), "{impact:?} left the loop parked");
-        }
-        // Session and status chatter never touches the schedule.
-        for impact in [
-            CommitImpact::Session,
-            CommitImpact::SessionAgent,
-            CommitImpact::AgentStatus,
-            CommitImpact::AgentLibrary,
-            CommitImpact::Run,
-        ] {
-            let wake = tokio::sync::Notify::new();
-            wake_tracker_runtime_after(Some(&wake), impact);
-            assert!(!signalled(&wake), "{impact:?} woke the loop");
-        }
-    }
-
-    #[test]
-    fn only_a_teams_daemon_wakes_its_routine_loop_after_every_commit() {
-        let wake = tokio::sync::Notify::new();
-        assert!(commit_tracker_wake(DaemonProduct::Teams, &wake).is_some());
-        assert!(commit_tracker_wake(DaemonProduct::Desktop, &wake).is_none());
-    }
-
     #[test]
     fn changed_commit_invalidates_the_new_revision_and_no_op_does_not() {
         assert_eq!(
@@ -621,26 +520,6 @@ mod tests {
 
     #[test]
     fn fallback_policy_contains_only_lifecycles_dispatched_through_core_handle() {
-        for method in [
-            "playbookCheck.save",
-            "playbookCheck.delete",
-            "teamAgent.create",
-            "teamAgent.update",
-            "teamAgent.delete",
-            "outsideTool.update",
-            "playbook.checkAgain",
-            "playbook.tryStep",
-            "playbook.tryAction",
-            "playbook.stepTrialSet",
-            "playbook.actionRunAgain",
-            "developer.setEnabled",
-            "developer.contactSet",
-        ] {
-            assert_eq!(
-                fallback_mutation_impact(method),
-                Some(CommitImpact::Playbook)
-            );
-        }
         assert_eq!(
             fallback_mutation_impact("task.abandonArchive"),
             Some(CommitImpact::TaskSessionAgent)

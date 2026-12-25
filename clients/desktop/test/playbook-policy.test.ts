@@ -368,10 +368,6 @@ describe("Task Agent step reports", () => {
   });
 
   it("drops the new-pull-request restart when a step becomes a human gate", () => {
-    const watched = { ...automatic(), keepWatching: true };
-    expect(playbookMilestoneFieldIssues(watched).gate).toHaveLength(0);
-    expect(playbookMilestoneWithGate(watched, "human", "ferit").keepWatching).toBe(false);
-    expect(playbookMilestoneFieldIssues({ ...milestone(), keepWatching: true }).gate).not.toHaveLength(0);
     const restarting = { ...automatic(), restartOnNewPullRequest: true };
     expect(playbookMilestoneFieldIssues(restarting).gate).toHaveLength(0);
     expect(playbookMilestoneWithGate(restarting, "human", "ferit").restartOnNewPullRequest).toBe(false);

@@ -1,10 +1,9 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use termloop_domain::{
-    ImproverSessionTarget, ImproverSessionTargetKind, McpToolDescription, PlaybookStepAction,
-    RoutineActionHandling, RoutineTriggerMode, RunConfiguration, RunConfigurationEnvVar,
-    RunConfigurationKind, RunSetupPolicy, StewardAgentId, StewardConfiguration,
-    TrackerConfiguration,
+    ImproverSessionTarget, ImproverSessionTargetKind, McpToolDescription, RoutineActionHandling,
+    RoutineTriggerMode, RunConfiguration, RunConfigurationEnvVar, RunConfigurationKind,
+    RunSetupPolicy, StewardAgentId, StewardConfiguration, TrackerConfiguration,
 };
 
 mod patch;
@@ -59,15 +58,6 @@ struct PlaybookSnapshot {
     /// none; an absent value keeps the current watches.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     watches: Option<Vec<termloop_domain::PlaybookWatch>>,
-    /// Absent in versions that follow the default.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    max_step_entries: Option<u32>,
-    /// Absent in versions that said nothing about it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    change_path: Option<termloop_domain::PlaybookChangePath>,
-    /// Absent in versions with one chain of steps.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    independent_lines: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -224,20 +214,10 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             agent_report: termloop_domain::PlaybookAgentReportPolicy::default(),
             rewind: None,
             restart_on_new_pull_request: false,
-            keep_watching: None,
             evaluator_models: None,
-            team_agent_id: None,
-            fixer_team_agent_id: None,
-            fixer_job: None,
             active_hours: None,
             steward_delivery: termloop_domain::PlaybookStewardDelivery::default(),
             on_enter: None,
-            check_id: None,
-            on_yes: Default::default(),
-            on_no: Default::default(),
-            on_yes_actions: None,
-            on_no_actions: None,
-            ways: None,
         })
     }
 }
@@ -280,9 +260,6 @@ impl TryFrom<LegacyPlaybookSnapshot> for PlaybookSnapshot {
                 .collect::<Result<_, CoreError>>()?,
             active_hours: None,
             watches: None,
-            max_step_entries: None,
-            change_path: None,
-            independent_lines: None,
         })
     }
 }
@@ -442,9 +419,6 @@ impl CoreRuntime {
         }
         let content =
             self.canonicalize_configuration_content(&session.project_id, target, &content)?;
-        if target.target_kind == ImproverSessionTargetKind::Playbook {
-            self.require_known_agent_actions(&session.project_id, &content)?;
-        }
         Ok(ConfigurationApplicationPlan {
             project_id: session.project_id,
             target: target.clone(),
@@ -455,56 +429,6 @@ impl CoreRuntime {
             source_session_id: Some(session_id.to_owned()),
             selected_existing_version_id: None,
         })
-    }
-
-    /// An agent that improves a Playbook may keep or remove what an agent does
-    /// outside TermLoop or as a pull request of its own, never add or change it: that takes an admin's own
-    /// request.
-    fn require_known_agent_actions(
-        &self,
-        project_id: &str,
-        content: &str,
-    ) -> Result<(), CoreError> {
-        let snapshot: PlaybookSnapshot = parse_snapshot(content)?;
-        let current = self.store.playbook_for_project(project_id);
-        let is_known = |step: &PlaybookMilestoneDraft, yes: bool, action: &PlaybookStepAction| {
-            current.is_some_and(|current| {
-                current.all_milestones().any(|known| {
-                    step.id == known.id
-                        && if yes {
-                            known.on_yes_actions.contains(action)
-                        } else {
-                            known.on_no_actions.contains(action)
-                        }
-                })
-            })
-        };
-        let steps = snapshot.milestones.iter().chain(
-            snapshot
-                .saved_pipelines
-                .iter()
-                .flat_map(|pipeline| &pipeline.milestones),
-        );
-        for step in steps {
-            if step.ways.is_some() {
-                return Err(CoreError::InvalidParams(format!(
-                    "step \"{}\": how it is done is not part of a version; leave ways out",
-                    step.title
-                )));
-            }
-            for (yes, actions) in [(true, &step.on_yes_actions), (false, &step.on_no_actions)] {
-                if actions.iter().flatten().any(|action| {
-                    !matches!(action, PlaybookStepAction::Comment { .. })
-                        && !is_known(step, yes, action)
-                }) {
-                    return Err(CoreError::InvalidParams(format!(
-                        "step \"{}\": only an admin adds or changes what an agent does outside TermLoop or as a new pull request; keep that action exactly as it is or remove it",
-                        step.title
-                    )));
-                }
-            }
-        }
-        Ok(())
     }
 
     pub fn prepare_configuration_version_restore(
@@ -693,12 +617,6 @@ impl CoreRuntime {
             }
             ImproverSessionTargetKind::Playbook => {
                 let snapshot: PlaybookSnapshot = parse_snapshot(&plan.content)?;
-                // Going back to a version is itself something to go back from.
-                if plan.selected_existing_version_id.is_some() {
-                    self.store
-                        .keep_active_playbook_version(&self.write_authority, &plan.project_id)
-                        .map_err(store_error)?;
-                }
                 let current = self.store.playbook_for_project(&plan.project_id);
                 let before_steward = self.capture_steward_change(&plan.project_id);
                 let routine_capacity = snapshot.milestones.len()
@@ -711,20 +629,10 @@ impl CoreRuntime {
                     json!({
                         "projectId": plan.project_id,
                         "activePipelineName": snapshot.active_pipeline_name,
-                        "milestones": naming_actions(json!(snapshot.milestones)),
-                        "savedPipelines": snapshot
-                            .saved_pipelines
-                            .iter()
-                            .map(|pipeline| json!({
-                                "name": pipeline.name,
-                                "milestones": naming_actions(json!(pipeline.milestones)),
-                            }))
-                            .collect::<Vec<_>>(),
+                        "milestones": snapshot.milestones,
+                        "savedPipelines": snapshot.saved_pipelines,
                         "activeHours": snapshot.active_hours,
                         "watches": snapshot.watches,
-                        "maxStepEntries": snapshot.max_step_entries,
-                        "changePath": snapshot.change_path,
-                        "independentLines": snapshot.independent_lines.unwrap_or(false),
                         "expectedPlaybookRevision": current.map_or(0, |value| value.revision),
                         "expectedRevision": self.store.revision(),
                     }),
@@ -1083,26 +991,6 @@ fn parse_new_routine_snapshot(content: &str) -> Result<NewRoutineSnapshot, CoreE
         .try_into()
 }
 
-/// A version is the whole Playbook: a step without actions there has none and
-/// one that names no watch is not watched, where an update that leaves them
-/// out would keep the current ones.
-pub(crate) fn naming_actions(mut milestones: Value) -> Value {
-    for step in milestones.as_array_mut().into_iter().flatten() {
-        for field in ["onYesActions", "onNoActions"] {
-            if step.get(field).is_none() {
-                step[field] = json!([]);
-            }
-        }
-        if step.get("fixerJob").is_none() {
-            step["fixerJob"] = Value::Null;
-        }
-        if step.get("keepWatching").is_none() {
-            step["keepWatching"] = json!(false);
-        }
-    }
-    milestones
-}
-
 fn parse_playbook_snapshot(content: &str) -> Result<PlaybookSnapshot, CoreError> {
     if let Ok(snapshot) = serde_json::from_str(content) {
         return Ok(snapshot);
@@ -1201,7 +1089,7 @@ fn target_value(target: &ImproverSessionTarget) -> Value {
 }
 
 fn version_value(version: &termloop_domain::ConfigurationVersion) -> Value {
-    let mut value = json!({
+    json!({
         "id": version.id,
         "target": target_value(&version.target),
         "sequence": version.sequence,
@@ -1209,14 +1097,7 @@ fn version_value(version: &termloop_domain::ConfigurationVersion) -> Value {
         "summary": version.summary,
         "sourceSessionId": version.source_session_id,
         "createdAtEpochMs": version.created_at_epoch_ms,
-    });
-    if let Some(actor) = &version.applied_by {
-        value["appliedBy"] = json!(actor);
-    }
-    if !version.also_changed.is_empty() {
-        value["alsoChanged"] = json!(version.also_changed);
-    }
-    value
+    })
 }
 
 fn run_candidate(
@@ -1255,7 +1136,7 @@ fn serialize(value: &impl Serialize) -> Result<String, CoreError> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use termloop_domain::{ProcessDescriptor, SessionKind, SessionRecord};
     use termloop_store::{Store, issue_core_write_authority_for_composition};
@@ -1319,7 +1200,7 @@ pub(crate) mod tests {
         (runtime, state_path, target)
     }
 
-    pub(crate) fn insert_improver_session(
+    fn insert_improver_session(
         runtime: &mut CoreRuntime,
         session_id: &str,
         project_id: String,
@@ -1439,86 +1320,6 @@ pub(crate) mod tests {
             .unwrap();
         assert_eq!(listed["activeVersionId"], second_id);
         assert_eq!(listed["versions"].as_array().unwrap().len(), 1);
-        let _ = std::fs::remove_file(&state_path);
-        let _ = std::fs::remove_dir_all(state_path.with_extension("project"));
-    }
-
-    #[test]
-    fn a_builder_can_remove_but_never_add_or_change_an_agent_action() {
-        const SEND: &str = "mcp__claude_ai_Chat__send_message";
-        let (mut runtime, state_path, _) = runtime();
-        let project = runtime.store.projects()[0].clone();
-        let target = ImproverSessionTarget {
-            target_kind: ImproverSessionTargetKind::Playbook,
-            target_id: None,
-        };
-        insert_improver_session(
-            &mut runtime,
-            "playbook-builder",
-            project.id.clone(),
-            &project.folder_path,
-            &target,
-            "builtin.builder.playbook",
-        );
-        runtime
-            .handle(
-                "outsideTool.update",
-                json!({"allowed": [SEND], "expectedRevision": 0}),
-            )
-            .unwrap();
-        let act = |instructions: &str| {
-            json!([{
-                "kind": "agent", "name": "Tell Dana",
-                "instructions": instructions, "tools": [SEND],
-            }])
-        };
-        let snapshot = |actions: Value| {
-            json!({
-                "activePipelineName": "Delivery",
-                "milestones": [{
-                    "id": "review",
-                    "title": "Reviewed",
-                    "gate": "automatic",
-                    "completeWhen": "It is reviewed.",
-                    "whileWaiting": {"mode": "off", "instructions": ""},
-                    "retryDelaySeconds": 300,
-                    "approver": null,
-                    "deterministicCheck": null,
-                    "agentReport": "off",
-                    "onYesActions": actions,
-                }],
-                "savedPipelines": [],
-            })
-        };
-        let write = |runtime: &CoreRuntime, actions: Value| {
-            let active = runtime
-                .read_improver_configuration_version("playbook-builder", &target)
-                .unwrap()["activeVersionId"]
-                .as_str()
-                .map(str::to_owned);
-            runtime
-                .prepare_improver_configuration_write(
-                    "playbook-builder",
-                    &target,
-                    active,
-                    snapshot(actions).to_string(),
-                    "Change it".into(),
-                )
-                .map(|_| ())
-        };
-        let refused = |result: Result<(), CoreError>| matches!(result, Err(CoreError::InvalidParams(problem)) if problem.contains("only an admin"));
-        assert!(refused(write(&runtime, act("Write Dana."))));
-        // An admin's own request may.
-        let mut saved = snapshot(act("Write Dana."));
-        saved["projectId"] = json!(project.id);
-        saved["expectedPlaybookRevision"] = json!(0);
-        saved["expectedRevision"] = json!(runtime.store.revision());
-        runtime
-            .update_playbook(saved, vec!["routine".into()], 5)
-            .unwrap();
-        write(&runtime, act("Write Dana.")).unwrap();
-        write(&runtime, json!([])).unwrap();
-        assert!(refused(write(&runtime, act("Write everyone."))));
         let _ = std::fs::remove_file(&state_path);
         let _ = std::fs::remove_dir_all(state_path.with_extension("project"));
     }

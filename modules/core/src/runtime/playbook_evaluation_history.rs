@@ -22,7 +22,7 @@ impl CoreRuntime {
             .store
             .playbook_evaluations()
             .iter()
-            .filter(|record| record.project_id == project_id && !record.trial)
+            .filter(|record| record.project_id == project_id)
             .collect::<Vec<_>>();
         entries.sort_by(|a, b| (b.started_at_epoch_ms, &b.id).cmp(&(a.started_at_epoch_ms, &a.id)));
         Ok(
@@ -66,9 +66,7 @@ impl CoreRuntime {
             .store
             .playbook_evaluations()
             .iter()
-            .filter(|record| {
-                record.project_id == project_id && record.task_id == task_id && !record.trial
-            })
+            .filter(|record| record.project_id == project_id && record.task_id == task_id)
             .collect::<Vec<_>>();
         for record in &evaluations {
             let at = record
@@ -92,16 +90,6 @@ impl CoreRuntime {
                 .iter()
                 .filter(|answer| answer.evaluator != PlaybookStepEvaluator::Routine)
             {
-                let mut decision = json!({
-                    "verdict": answer.verdict,
-                    "evaluator": answer.evaluator,
-                    "evidence": answer.evidence,
-                    "pullRequestNumber": answer.pull_request_number,
-                });
-                crate::companion_integrations::playbook_runtime::project_hand_decision(
-                    answer,
-                    &mut decision,
-                );
                 entries.push((
                     answer.decided_at_epoch_ms,
                     json!({
@@ -109,37 +97,15 @@ impl CoreRuntime {
                         "atEpochMs": answer.decided_at_epoch_ms,
                         "milestoneId": answer.milestone_id,
                         "milestoneTitle": title_of(&answer.milestone_id),
-                        "decision": decision,
+                        "decision": {
+                            "verdict": answer.verdict,
+                            "evaluator": answer.evaluator,
+                            "evidence": answer.evidence,
+                            "pullRequestNumber": answer.pull_request_number,
+                        },
                     }),
                 ));
             }
-        }
-        // An exit is told by the check that took it. The last one is told on its
-        // own when no check did: TermLoop's own read, a trusted Agent report,
-        // or a no that first waited for the step's fixer.
-        for exit in self
-            .store
-            .playbook_task_routes()
-            .iter()
-            .filter(|route| route.task_id == task_id)
-            .filter_map(|route| route.last_exit.as_ref())
-        {
-            if evaluations
-                .iter()
-                .any(|record| record.exit_taken.as_ref() == Some(exit))
-            {
-                continue;
-            }
-            entries.push((
-                exit.taken_at_epoch_ms,
-                json!({
-                    "kind": "exit",
-                    "atEpochMs": exit.taken_at_epoch_ms,
-                    "milestoneId": exit.milestone_id,
-                    "milestoneTitle": exit.milestone_title,
-                    "exit": exit,
-                }),
-            ));
         }
         if let Some(report) = self.agent_step_report_for_timeline(&task_id) {
             let reported_at = report["reportedAtEpochMs"].as_u64().unwrap_or_default();
@@ -190,7 +156,7 @@ impl CoreRuntime {
                     "steward": {
                         "messageId": message.id,
                         "messageKind": message.kind,
-                        "content": termloop_domain::bounded_excerpt(
+                        "content": crate::companion_integrations::steward::bounded_excerpt(
                             &message.content,
                             PLAYBOOK_TASK_TIMELINE_STEWARD_MAX_BYTES,
                         ),
@@ -207,15 +173,6 @@ impl CoreRuntime {
             "truncated": truncated,
             "stateRevision": self.store.revision(),
         }))
-    }
-
-    /// Whether this running check's agent only reads because its Project had
-    /// no run environment when the check was planned.
-    pub(crate) fn check_only_reads(&self, check_id: &str) -> bool {
-        self.store
-            .playbook_evaluations()
-            .iter()
-            .any(|r| r.id == check_id && r.outcome == Outcome::InProgress && r.reading_only)
     }
 
     pub(crate) fn completed_evaluation_record(
@@ -237,8 +194,12 @@ impl CoreRuntime {
         record.finished_at_epoch_ms = Some(answer.decided_at_epoch_ms);
         record.evidence = answer.evidence.clone();
         record.pull_request_number = answer.pull_request_number;
-        record.criteria = self.staged_evaluation_criteria(check_id);
-        record.commands = self.noted_run_commands(check_id);
+        record.criteria = self
+            .playbook_evaluation
+            .evaluations
+            .get(check_id)
+            .map(|evaluation| evaluation.criteria.clone())
+            .unwrap_or_default();
         Some(record)
     }
 
@@ -259,7 +220,6 @@ impl CoreRuntime {
         };
         record.outcome = outcome;
         record.evidence = evidence.into();
-        record.commands = self.noted_run_commands(check_id);
         record.finished_at_epoch_ms =
             Some(termloop_platform::current_epoch_ms().max(record.started_at_epoch_ms));
         self.store

@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID, sign } from "node:crypto";
-import { mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
-import http from "node:http";
+import { mkdir, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -405,201 +404,6 @@ try {
   assert.equal(readOnlyForwardDenied.code, "forwardDenied");
   readOnlyForward.socket.close();
 
-  // Browser access is off until configured: no dashboard, and every request
-  // that carries an Origin is refused, while native clients are unchanged.
-  const accessHttp = `http://127.0.0.1:${accessPort}`;
-  const accessWs = `ws://127.0.0.1:${accessPort}`;
-  const teamsOrigin = "https://teams.example.com";
-  const initialBrowser = await localCall(runtime, "access.status");
-  assert.deepEqual(initialBrowser.browser_access, { web_root: null, allowed_origins: [] });
-  assert.equal((await rawGet(accessPort, "/")).status, 404);
-  assert.equal((await rawGet(accessPort, "/dashboard.js")).status, 404);
-  for (const route of ["/control", "/terminal", "/pair", "/forward", "/enroll"]) {
-    assert.equal(await upgradeStatus(`${accessWs}${route}`, teamsOrigin), 403, `${route} admitted an unlisted origin`);
-  }
-  assert.equal((await fetch(`${accessHttp}/attachments`, {
-    method: "POST",
-    headers: { origin: teamsOrigin, authorization: "Bearer x", "content-type": "image/png" },
-    body: png,
-  })).status, 403);
-  assert.equal(await upgradeStatus(`${accessWs}/control`), "open");
-
-  const webRoot = path.join(temporary, "web");
-  await mkdir(webRoot);
-  await writeFile(path.join(webRoot, "index.html"), "<!doctype html><title>Teams</title>");
-  await writeFile(path.join(webRoot, "dashboard.js"), "export {};");
-  await writeFile(path.join(webRoot, "dashboard.css"), "body{}");
-  await writeFile(path.join(webRoot, "notes.txt"), "not part of the bundle");
-  if (process.platform !== "win32") await symlink(path.join(stateDirectory, "access-plane.json"), path.join(webRoot, "dashboard.css.map"));
-  const configured = await localCall(runtime, "access.browserSet", {
-    webRoot: await realpath(webRoot),
-    allowedOrigins: ["https://Teams.Example.com:443"],
-  });
-  assert.deepEqual(configured.browser_access, { web_root: await realpath(webRoot), allowed_origins: [teamsOrigin] });
-  const index = await rawGet(accessPort, "/");
-  assert.equal(index.status, 200);
-  assert.equal(index.headers["content-type"], "text/html; charset=utf-8");
-  assert.equal(index.headers["x-content-type-options"], "nosniff");
-  assert.equal(index.headers["referrer-policy"], "no-referrer");
-  assert.equal(index.headers["x-frame-options"], "DENY");
-  assert.match(index.headers["content-security-policy"], /^default-src 'none'; script-src 'self'; style-src 'self';.*connect-src 'self';.*frame-ancestors 'none'$/);
-  assert.equal(index.body, "<!doctype html><title>Teams</title>");
-  assert.equal((await rawGet(accessPort, "/dashboard.js")).headers["content-type"], "text/javascript; charset=utf-8");
-  assert.equal((await rawGet(accessPort, "/dashboard.css")).headers["content-type"], "text/css; charset=utf-8");
-  if (process.platform !== "win32") {
-    // A bundle file that links outside the root is not followed, and a web
-    // root that is itself a link is refused.
-    await writeFile(path.join(temporary, "outside.js"), "secret");
-    await rm(path.join(webRoot, "dashboard.js"));
-    await symlink(path.join(temporary, "outside.js"), path.join(webRoot, "dashboard.js"));
-    const linkedFile = await rawGet(accessPort, "/dashboard.js");
-    assert.equal(linkedFile.status, 404);
-    assert.equal(linkedFile.body.includes("secret"), false);
-    await rm(path.join(webRoot, "dashboard.js"));
-    await writeFile(path.join(webRoot, "dashboard.js"), "export {};");
-    const linkedRoot = path.join(temporary, "linked-web");
-    await symlink(webRoot, linkedRoot);
-    await assert.rejects(localCall(runtime, "access.browserSet", { webRoot: linkedRoot }), /access\.browserSet failed/);
-  }
-  for (const target of ["/notes.txt", "/dashboard.css.map", "/../state/access-plane.json", "/%2e%2e/state/access-plane.json", "/web/", "/index.html/", "//etc/passwd"]) {
-    assert.equal((await rawGet(accessPort, target)).status, 404, `${target} was served`);
-  }
-
-  // A listed origin reaches the routes; an unlisted one and code-free
-  // enrollment still do not.
-  assert.equal(await upgradeStatus(`${accessWs}/control`, "https://evil.example.com"), 403);
-  assert.equal(await upgradeStatus(`${accessWs}/enroll`, teamsOrigin), 403);
-  assert.equal(await upgradeStatus(`${accessWs}/control`), "open");
-  const browserViewer = await authenticate(`${accessWs}/control`, secondDevice.deviceId, secondKeys.privateKey, "control", undefined, teamsOrigin);
-  assert.equal(browserViewer.response.kind, "authenticated");
-  assert.equal(browserViewer.response.scope, "readOnly");
-  const viewerToken = browserViewer.response.connectionToken;
-  const viewerProjects = await remoteCall(browserViewer.socket, viewerToken, "project.list");
-  assert.equal(viewerProjects.ok, true);
-  // A viewer learns its own id, name and scope, and nothing about others.
-  const viewerIdentity = await remoteCall(browserViewer.socket, viewerToken, "system.connectionIdentity");
-  assert.equal(viewerIdentity.ok, true);
-  assert.deepEqual(viewerIdentity.result, {
-    origin: "device",
-    scope: "readOnly",
-    device: { deviceId: secondDevice.deviceId, deviceName: "Persistent laptop" },
-  });
-  const localIdentity = await localCall(runtime, "system.connectionIdentity");
-  assert.deepEqual(localIdentity, { origin: "local", scope: "full" });
-  for (const [method, params] of [
-    ["task.list", { projectId: project.id }],
-    ["taskSource.list", { projectId: project.id }],
-    ["playbook.get", { projectId: project.id }],
-    ["playbook.runtime", { projectId: project.id }],
-  ]) {
-    const read = await remoteCall(browserViewer.socket, viewerToken, method, params);
-    assert.notEqual(read.error?.code, "capabilityDenied", `${method} was denied to a viewer`);
-  }
-  for (const [method, params] of [
-    ["playbook.taskPositionSet", { projectId: project.id, taskId: "task", passedMilestoneCount: 1, expectedPlaybookRevision: 0, expectedRevision: 0, reason: "Looks done." }],
-    ["playbook.taskTimeline", { projectId: project.id, taskId: "task" }],
-    ["access.browserSet", { allowedOrigins: [] }],
-  ]) {
-    const denied = await remoteCall(browserViewer.socket, viewerToken, method, params);
-    assert.equal(denied.error?.code, "capabilityDenied", `${method} was allowed to a viewer`);
-  }
-  browserViewer.socket.close();
-
-  // Browser login is the code-based pairing, from a listed origin. Wrong
-  // codes destroy every pending invitation once their budget is spent.
-  const adminInvitation = await localCall(runtime, "access.pairCreate", { name: "Ayşe", scope: "full" });
-  const adminKeys = generateKeyPairSync("ed25519");
-  const adminPublic = adminKeys.publicKey.export({ format: "jwk" }).x;
-  const browserPaired = await pair(`${accessWs}/pair`, adminInvitation.pairing_code, adminPublic, adminInvitation.server_fingerprint, teamsOrigin);
-  assert.equal(browserPaired.kind, "paired");
-  assert.equal(browserPaired.scope, "full");
-  const guessedInvitation = await localCall(runtime, "access.pairCreate", { name: "Guessed", scope: "readOnly" });
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const wrong = await pair(`${accessWs}/pair`, "ZZZZ-ZZZZ", adminPublic, guessedInvitation.server_fingerprint);
-    assert.equal(wrong.code, "pairingDenied");
-  }
-  const destroyed = await pair(`${accessWs}/pair`, guessedInvitation.pairing_code, adminPublic, guessedInvitation.server_fingerprint);
-  assert.equal(destroyed.kind, "error");
-  assert.equal(destroyed.code, "pairingDenied");
-
-  // A paired admin's hand decision must carry a reason.
-  const browserAdmin = await authenticate(`${accessWs}/control`, browserPaired.deviceId, adminKeys.privateKey, "control", undefined, teamsOrigin);
-  assert.equal(browserAdmin.response.kind, "authenticated");
-  const adminToken = browserAdmin.response.connectionToken;
-  const adminIdentity = await remoteCall(browserAdmin.socket, adminToken, "system.connectionIdentity");
-  assert.deepEqual(adminIdentity.result, {
-    origin: "device",
-    scope: "full",
-    device: { deviceId: browserPaired.deviceId, deviceName: "Ayşe" },
-  });
-  assert.equal(JSON.stringify(adminIdentity.result).includes(secondDevice.deviceId), false);
-
-  // A hand-given move backward leaves a last-manual-move record that a
-  // viewer reads from the runtime view.
-  const decided = await localCall(runtime, "task.create", { projectId: project.id, title: "Decide by hand", worktreeIntent: "none", worktreePrefix: null, baseRef: null, agentId: null, model: null, permission: null, reasoning: null, kickoffMessage: null });
-  const before = await localCall(runtime, "playbook.get", { projectId: project.id });
-  const humanStep = (id, title) => ({ id, title, gate: "human", completeWhen: `${title} is confirmed by a person.`, whileWaiting: { mode: "off", instructions: "" }, retryDelaySeconds: 3600, approver: "Release captain", deterministicCheck: null });
-  const playbook = await localCall(runtime, "playbook.update", {
-    projectId: project.id,
-    activePipelineName: "Delivery",
-    milestones: [humanStep("review", "Review"), humanStep("release", "Release")],
-    savedPipelines: [],
-    expectedPlaybookRevision: before.playbook?.revision ?? 0,
-    expectedRevision: before.stateRevision,
-  });
-  const forwardRuntime = await localCall(runtime, "playbook.runtime", { projectId: project.id });
-  const forward = await remoteCall(browserAdmin.socket, adminToken, "playbook.taskPositionSet", {
-    projectId: project.id, taskId: decided.id, passedMilestoneCount: 2,
-    expectedPlaybookRevision: playbook.playbook.revision, expectedRevision: forwardRuntime.stateRevision, reason: "Shipped.",
-  });
-  assert.equal(forward.ok, true, JSON.stringify(forward.error));
-  const backward = await remoteCall(browserAdmin.socket, adminToken, "playbook.taskPositionSet", {
-    projectId: project.id, taskId: decided.id, passedMilestoneCount: 1,
-    expectedPlaybookRevision: playbook.playbook.revision, expectedRevision: forward.result.stateRevision, reason: "Release <b>failed</b>.",
-  });
-  assert.equal(backward.ok, true, JSON.stringify(backward.error));
-  const viewerAgain = await authenticate(`${accessWs}/control`, secondDevice.deviceId, secondKeys.privateKey, "control", undefined, teamsOrigin);
-  const viewerRuntime = await remoteCall(viewerAgain.socket, viewerAgain.response.connectionToken, "playbook.runtime", { projectId: project.id });
-  assert.equal(viewerRuntime.ok, true);
-  assert.deepEqual(viewerRuntime.result.lastManualMoves.find((entry) => entry.taskId === decided.id), {
-    taskId: decided.id,
-    movedBy: { kind: "device", deviceId: browserPaired.deviceId, deviceName: "Ayşe" },
-    reason: "Release <b>failed</b>.",
-    fromPassedMilestoneCount: 2,
-    toPassedMilestoneCount: 1,
-    playbookRevision: playbook.playbook.revision,
-    movedAtEpochMs: viewerRuntime.result.lastManualMoves.find((entry) => entry.taskId === decided.id).movedAtEpochMs,
-  });
-  const reviewRow = viewerRuntime.result.steps[0].progress.find((row) => row.taskId === decided.id);
-  assert.equal(reviewRow.decisionReason, "Shipped.");
-  const viewerWrite = await remoteCall(viewerAgain.socket, viewerAgain.response.connectionToken, "playbook.taskPositionSet", {
-    projectId: project.id, taskId: decided.id, passedMilestoneCount: 0,
-    expectedPlaybookRevision: playbook.playbook.revision, expectedRevision: viewerRuntime.result.stateRevision, reason: "Not mine to decide.",
-  });
-  assert.equal(viewerWrite.error?.code, "capabilityDenied");
-  viewerAgain.socket.close();
-  const positionParams = { projectId: project.id, taskId: "missing-task", passedMilestoneCount: 1, expectedPlaybookRevision: 0, expectedRevision: 0 };
-  const reasonless = await remoteCall(browserAdmin.socket, browserAdmin.response.connectionToken, "playbook.taskPositionSet", positionParams);
-  assert.equal(reasonless.ok, false);
-  assert.equal(reasonless.error.code, "invalidMessage");
-  assert.match(reasonless.error.message, /reason is required/);
-  const reasoned = await remoteCall(browserAdmin.socket, browserAdmin.response.connectionToken, "playbook.taskPositionSet", { ...positionParams, reason: "Reviewed by hand." });
-  assert.notEqual(reasoned.error?.message ?? "", "reason is required for a decision from a paired device");
-  const remoteBrowserSet = await remoteCall(browserAdmin.socket, browserAdmin.response.connectionToken, "access.browserSet", { allowedOrigins: [] });
-  assert.equal(remoteBrowserSet.error?.code, "capabilityDenied");
-  browserAdmin.socket.close();
-  const localReasonless = await openSocket(runtime.controlUrl);
-  const localDecision = await remoteCall(localReasonless, runtime.token, "playbook.taskPositionSet", positionParams);
-  assert.doesNotMatch(localDecision.error?.message ?? "", /reason is required/);
-  localReasonless.close();
-
-  const browserFile = path.join(stateDirectory, "access-browser.json");
-  if (process.platform !== "win32") assert.equal((await stat(browserFile)).mode & 0o777, 0o600);
-  const cleared = await localCall(runtime, "access.browserSet", { webRoot: null, allowedOrigins: [] });
-  assert.deepEqual(cleared.browser_access, { web_root: null, allowed_origins: [] });
-  assert.equal((await rawGet(accessPort, "/")).status, 404);
-  assert.equal(await upgradeStatus(`${accessWs}/control`, teamsOrigin), 403);
-
   const controlClosedAfterDisable = onceClosed(restored.socket);
   const disabledAgain = await localCall(runtime, "access.disable");
   assert.equal(disabledAgain.enabled, false);
@@ -622,7 +426,7 @@ try {
 async function startServer() {
   const child = spawn(serverBinary, [], {
     cwd: root,
-    env: { ...process.env, TERMLOOP_PRODUCT: "teams", TERMLOOP_RUNTIME_DIR: runtimeDirectory, TERMLOOP_STATE_DIR: stateDirectory },
+    env: { ...process.env, TERMLOOP_RUNTIME_DIR: runtimeDirectory, TERMLOOP_STATE_DIR: stateDirectory },
     stdio: ["ignore", "ignore", "pipe"],
   });
   let stderr = "";
@@ -649,15 +453,15 @@ async function localCall(runtime, method, params = {}) {
     const id = randomUUID();
     socket.send(JSON.stringify({ id, protocolVersion: CONTRACT_IDENTITY, token: runtime.token, method, params }));
     const response = await bounded(nextJson(socket), 12_000, `${method} timed out`);
-    if (!response.ok) throw new Error(`${method} failed: ${response.error?.code ?? "unknown"} ${response.error?.message ?? ""}`);
+    if (!response.ok) throw new Error(`${method} failed: ${response.error?.code ?? "unknown"}`);
     return response.result;
   } finally {
     socket.close();
   }
 }
 
-async function pair(url, pairingCode, publicKey, serverFingerprint, origin) {
-  const socket = await openSocket(url, origin);
+async function pair(url, pairingCode, publicKey, serverFingerprint) {
+  const socket = await openSocket(url);
   try {
     const challenge = await bounded(nextJson(socket), 3_000, "pairing challenge timed out");
     assert.equal(challenge.kind, "pairChallenge");
@@ -698,8 +502,8 @@ async function enroll(url, deviceName, publicKey, serverFingerprint) {
   }
 }
 
-async function authenticate(url, deviceId, privateKey, proofChannel, proofServerFingerprint, origin) {
-  const socket = await openSocket(url, origin);
+async function authenticate(url, deviceId, privateKey, proofChannel, proofServerFingerprint) {
+  const socket = await openSocket(url);
   const challenge = await bounded(nextJson(socket), 3_000, "challenge timed out");
   assert.equal(challenge.kind, "challenge");
   assert.equal(challenge.protocolVersion, ACCESS_PROTOCOL_IDENTITY);
@@ -731,9 +535,9 @@ async function remoteCall(socket, token, method, params = {}) {
   }
 }
 
-function openSocket(url, origin) {
+function openSocket(url) {
   return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url, origin ? { origin } : undefined);
+    const socket = new WebSocket(url);
     ensureSocketReader(socket);
     socket.once("open", () => resolve(socket));
     socket.once("error", reject);
@@ -814,39 +618,6 @@ function ensureSocketReader(socket) {
     socket.once("error", end);
   }
   return reader;
-}
-
-/** The HTTP status a WebSocket upgrade was refused with, or "open". */
-function upgradeStatus(url, origin) {
-  return new Promise((resolve, reject) => {
-    const socket = new WebSocket(url, origin ? { origin } : undefined);
-    socket.once("unexpected-response", (_request, response) => {
-      resolve(response.statusCode);
-      response.resume();
-      socket.terminate();
-    });
-    socket.once("open", () => {
-      resolve("open");
-      socket.terminate();
-    });
-    socket.once("error", (error) => {
-      if (!String(error.message).includes("Unexpected server response")) reject(error);
-    });
-  });
-}
-
-/** A GET with the request target sent exactly as given, unnormalised. */
-function rawGet(port, target) {
-  return new Promise((resolve, reject) => {
-    const request = http.request({ host: "127.0.0.1", port, method: "GET", path: target }, (response) => {
-      let body = "";
-      response.setEncoding("utf8");
-      response.on("data", (chunk) => { body += chunk; });
-      response.on("end", () => resolve({ status: response.statusCode, headers: response.headers, body }));
-    });
-    request.once("error", reject);
-    request.end();
-  });
 }
 
 function onceClosed(socket) {
