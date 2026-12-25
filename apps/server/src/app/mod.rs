@@ -164,6 +164,7 @@ struct AppState {
     steward_launch_gate: StewardLaunchGate,
     tracker_runtime_wake: Arc<tokio::sync::Notify>,
     environment_setup_wake: Arc<tokio::sync::Notify>,
+    run_is_over: playbook_evaluation::RunIsOver,
     /// A request may have something to say in its thread.
     request_posts: Arc<tokio::sync::Notify>,
     resume_shutdown: tokio::sync::watch::Receiver<bool>,
@@ -687,6 +688,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
         steward_launch_gate: StewardLaunchGate::default(),
         tracker_runtime_wake: Arc::new(tokio::sync::Notify::new()),
         environment_setup_wake: Arc::new(tokio::sync::Notify::new()),
+        run_is_over: Default::default(),
         request_posts: Arc::default(),
         resume_shutdown,
         provider_process_directory: Arc::new(provider_process_directory.clone()),

@@ -1,5 +1,8 @@
 use serde_json::{Value, json};
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
+use std::time::{Duration, Instant};
 use termloop_contract::current::{
     PlaybookEvaluationCompleteParams, PlaybookEvaluationCriterionInput, ProjectionTopic,
     RoutineAssignmentStatus,
@@ -336,11 +339,61 @@ pub(super) async fn complete(
     Ok(json!({"status": "completed", "stewardReviewRequired": result["stewardReviewRequired"]}))
 }
 
+/// How long an agent whose run is over stays. Mostly the run ended with the
+/// very call the agent is still waiting on, and it should hear that its work
+/// was taken instead of losing the connection.
+const HEARS_ITS_ANSWER: Duration = Duration::from_secs(5);
+
+/// When each Session was first seen without a run.
+pub(super) type RunIsOver = Arc<std::sync::Mutex<HashMap<String, Instant>>>;
+
+/// Those of `sessions` that had their time. For each of the others another
+/// look follows.
+fn had_their_time(state: &AppState, sessions: Vec<(String, bool)>) -> Vec<String> {
+    let now = Instant::now();
+    let mut over = state
+        .run_is_over
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    over.retain(|known, _| sessions.iter().any(|(id, _)| id == known));
+    let (go, stay): (Vec<_>, Vec<_>) = sessions.into_iter().partition(|(id, is_running)| {
+        !is_running
+            || over
+                .get(id)
+                .is_some_and(|since| now.duration_since(*since) >= HEARS_ITS_ANSWER)
+    });
+    let mut is_new = false;
+    for (id, _) in stay {
+        over.entry(id).or_insert_with(|| {
+            is_new = true;
+            now
+        });
+    }
+    if is_new {
+        let state = state.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(HEARS_ITS_ANSWER).await;
+            // Boxed, as this look may ask for the next one.
+            Box::pin(reap_obsolete_evaluators(&state)).await;
+            state.tracker_runtime_wake.notify_one();
+        });
+    }
+    go.into_iter().map(|(id, _)| id).collect()
+}
+
 pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
     let (sessions, changed_revision, blocked) = {
         let mut core = state.core.lock().await;
         let before = core.state_revision();
-        let sessions = core.obsolete_playbook_evaluator_sessions();
+        let sessions = core.obsolete_playbook_evaluator_sessions().map(|sessions| {
+            sessions
+                .into_iter()
+                .map(|id| {
+                    let is_running = core.session_is_running(&id);
+                    (id, is_running)
+                })
+                .collect::<Vec<_>>()
+        });
         (
             sessions,
             (before != core.state_revision()).then_some(core.state_revision()),
@@ -380,7 +433,7 @@ pub(super) async fn reap_obsolete_evaluators(state: &AppState) {
             return;
         }
     };
-    for session_id in sessions {
+    for session_id in had_their_time(state, sessions) {
         match super::control::terminate_session(json!({"sessionId": session_id}), state).await {
             Ok(_) | Err(CoreError::NotFound) => {}
             Err(error) => {
