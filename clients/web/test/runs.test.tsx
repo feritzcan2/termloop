@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { formatDuration } from "../src/renderer/model/duration.js";
 import { runDays, runDetailView, runView } from "../src/renderer/model/run-model.js";
-import { activityView } from "../src/renderer/model/run-activity.js";
+import { activityView, nowWords } from "../src/renderer/model/run-activity.js";
 import { withNewest, withOlder, type RunFilter, type RunsPort } from "../src/renderer/state/runs.js";
 import { daemonRuns, RUN_METHODS } from "../src/renderer/transport/daemon/runs.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
@@ -80,6 +80,32 @@ describe("one run", () => {
     expect(activityView({ run: { ...run({ outcome: "running" }), finishedAtEpochMs: undefined } as never })).toBeNull();
     const long = view([{ kind: "command", text: "x", output: Array.from({ length: 20 }, (_, line) => `line ${line}`).join("\n"), exitCode: 0, atEpochMs: at }]).entries[0]!.output!;
     expect(long.part).toBe("line 14\nline 15\nline 16\nline 17\nline 18\nline 19");
+  });
+
+  it("shows every use of a tool by its name, what it was given and how it went", () => {
+    const at = NOW - 60_000;
+    const inputs = [{ name: "channel", text: "releases" }, { name: "message", text: "One\nTwo\nThree\nFour" }];
+    const entries: AgentRunActivityEntryDto[] = [
+      { kind: "tool", server: "Slack", text: "send message", inputs, atEpochMs: at, finishedAtEpochMs: at + 1_000 },
+      { kind: "tool", text: "Read", count: 12, failed: 1, inputs: [{ name: "file_path", text: "a.ts" }], inputsCut: true, atEpochMs: at, finishedAtEpochMs: at },
+      { kind: "tool", server: "Slack", text: "send message", withheld: true, failed: 1, atEpochMs: at, finishedAtEpochMs: at },
+      { kind: "tool", withheld: true, atEpochMs: at },
+    ];
+    const views = activityView({ run: run(), activity: { leftOut: 0, entries } })!.entries;
+    expect(views.map((entry) => [entry.name, entry.text.all, entry.result?.label])).toEqual([["Slack", "send message", ""], ["Read", "×12", "1 failed"], ["Slack", "send message", "failed"], ["", "A tool, hidden because it may hold a secret", "Not finished"]]);
+    expect(views[0]!.output).toEqual({ all: "channel: releases\nmessage: One\nTwo\nThree\nFour", part: "channel: releases\nmessage: One\nTwo\nThree" });
+    expect(views[1]!.output!.all).toBe("file_path: a.ts\n…");
+    const html = page({ run: run(), activity: { leftOut: 0, entries } });
+    expect(html).toContain("<strong>Slack</strong> send message");
+    expect(html).toContain("Input hidden, it may hold a secret");
+    const working = { ...run({ outcome: "running", result: "running", now: { kind: "tool", server: "Slack", tool: "send message", sinceEpochMs: at } }), finishedAtEpochMs: undefined } as never;
+    expect(activityView({ run: working })!.now).toEqual({ words: "Using Slack send message", sinceEpochMs: at });
+    expect(nowWords({ kind: "tool", sinceEpochMs: at })).toBe("Using a tool");
+  });
+
+  it("has no title over a course that is empty", () => {
+    expect(page({ run: run(), activity: { leftOut: 0, entries: [] } })).not.toContain("What it did");
+    expect(page({ run: run(), activity: { leftOut: 2, entries: [] } })).toContain("What it did");
   });
 
   it("names a turn of a request by its channel, and leads to the request", () => {

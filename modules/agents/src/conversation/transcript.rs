@@ -1,4 +1,4 @@
-//! What an agent says while it works, read on from where the last look ended.
+//! What an agent says and which tools it uses while it works, read on from where the last look ended.
 
 use std::sync::atomic::AtomicBool;
 
@@ -8,6 +8,7 @@ use termloop_platform::{
     BoundedHistoryFile, discover_bounded_history_files_cancellable, read_bounded_history_file_after,
 };
 
+use super::tool_uses::{AgentToolUse, ToolRecord, ended_by_long_line, tool_records};
 use super::{
     HEAD_BYTES, find_conversation, provider_root, utc_timestamp_epoch_ms, visible_message,
 };
@@ -17,11 +18,21 @@ const PART_BYTES: usize = 1024 * 1024;
 /// Of one look; the next one goes on.
 const PARTS_MAX: usize = 8;
 
-/// Text the agent wrote, not what it thought or what its tools did.
-#[derive(Debug, PartialEq, Eq)]
-pub struct AgentStatement {
-    pub at_epoch_ms: u64,
-    pub text: String,
+/// Never what the agent thought or what a tool answered.
+#[derive(Debug, PartialEq)]
+pub enum AgentEvent {
+    /// Text it wrote.
+    Said { at_epoch_ms: u64, text: String },
+    ToolBegan {
+        at_epoch_ms: u64,
+        tool_use: AgentToolUse,
+    },
+    /// Also of uses that were left out.
+    ToolEnded {
+        at_epoch_ms: u64,
+        id: String,
+        failed: bool,
+    },
 }
 
 pub struct AgentTranscript {
@@ -82,8 +93,8 @@ impl AgentTranscript {
     }
 
     /// Blocking. A line that is still being written is read the next time.
-    pub fn read_on(&mut self) -> Vec<AgentStatement> {
-        let mut statements = Vec::new();
+    pub fn read_on(&mut self) -> Vec<AgentEvent> {
+        let mut events = Vec::new();
         for _ in 0..PARTS_MAX {
             let Ok(part) = read_bounded_history_file_after(&self.file, self.position, PART_BYTES)
             else {
@@ -94,25 +105,57 @@ impl AgentTranscript {
                     break;
                 }
                 // A picture or a long output; its rest is no record either.
+                add_long_line_end(&part, &mut events);
                 self.position += part.len() as u64;
                 continue;
             };
             self.position += end as u64 + 1;
             let lines = part[..end].split(|byte| *byte == b'\n');
-            statements.extend(lines.filter_map(|line| self.statement(line)));
+            for line in lines {
+                self.add_events(line, &mut events);
+            }
         }
-        statements
+        events
     }
 
-    fn statement(&self, line: &[u8]) -> Option<AgentStatement> {
-        let record = serde_json::from_slice::<Value>(line).ok()?;
-        let message = visible_message(&record, &self.conversation)?;
-        (message.role == AgentHistoryPreviewRole::Assistant).then_some(())?;
-        Some(AgentStatement {
-            at_epoch_ms: utc_timestamp_epoch_ms(record.get("timestamp")?.as_str()?)?,
-            text: message.text,
-        })
+    fn add_events(&self, line: &[u8], events: &mut Vec<AgentEvent>) {
+        let Ok(record) = serde_json::from_slice::<Value>(line) else {
+            // The rest of a line that was too long.
+            return add_long_line_end(line, events);
+        };
+        let stamp = record.get("timestamp").and_then(Value::as_str);
+        let Some(at_epoch_ms) = stamp.and_then(utc_timestamp_epoch_ms) else {
+            return;
+        };
+        if let Some(message) = visible_message(&record, &self.conversation)
+            && message.role == AgentHistoryPreviewRole::Assistant
+        {
+            events.push(AgentEvent::Said {
+                at_epoch_ms,
+                text: message.text,
+            });
+        }
+        let tools = tool_records(line, &record, &self.conversation);
+        events.extend(tools.into_iter().map(|tool| match tool {
+            ToolRecord::Began(tool_use) => AgentEvent::ToolBegan {
+                at_epoch_ms,
+                tool_use,
+            },
+            ToolRecord::Ended { id, failed } => AgentEvent::ToolEnded {
+                at_epoch_ms,
+                id,
+                failed,
+            },
+        }));
     }
+}
+
+fn add_long_line_end(piece: &[u8], events: &mut Vec<AgentEvent>) {
+    events.extend(ended_by_long_line(piece).map(|id| AgentEvent::ToolEnded {
+        at_epoch_ms: termloop_platform::current_epoch_ms(),
+        id,
+        failed: false,
+    }));
 }
 
 /// The conversation of `file` when an agent that no other one started began it
@@ -141,7 +184,7 @@ mod tests {
     const ID: &str = "019f1dae-3bf3-73d1-b3c7-08ddbbd1f035";
 
     #[test]
-    fn it_reads_only_what_is_new_and_only_what_the_agent_said() {
+    fn it_reads_only_what_is_new_and_nothing_the_agent_thought() {
         let root = std::env::temp_dir().join(format!(
             "termloop-transcript-{}",
             termloop_platform::generate_uuid_v4()
@@ -173,7 +216,7 @@ mod tests {
         let thinks = json!([{"type": "thinking", "thinking": "Hm."}]);
         writeln!(file, "{}", record("assistant", 3, thinks)).unwrap();
         let mut transcript = AgentTranscript::find(&account, &conversation, &cancellation).unwrap();
-        let said = |at_epoch_ms: u64, text: &str| AgentStatement {
+        let said = |at_epoch_ms: u64, text: &str| AgentEvent::Said {
             at_epoch_ms,
             text: text.into(),
         };
@@ -181,12 +224,18 @@ mod tests {
         assert_eq!(transcript.read_on(), []);
 
         // One line is longer than what is read at once, the last not whole.
-        let long = json!([{"type": "tool_result", "content": "x".repeat(PART_BYTES * 2)}]);
+        let long = json!([{"type": "tool_result", "tool_use_id": "t1",
+            "content": "x".repeat(PART_BYTES * 2)}]);
         writeln!(file, "{}", record("user", 4, long)).unwrap();
         writeln!(file, "{}", record("assistant", 5, text("It builds."))).unwrap();
         let last = record("assistant", 6, text("Done."));
         write!(file, "{}", &last[..40]).unwrap();
-        assert_eq!(transcript.read_on(), [said(5_000, "It builds.")]);
+        let events = transcript.read_on();
+        assert!(
+            matches!(&events[0], AgentEvent::ToolEnded { id, failed: false, .. } if id == "t1"),
+            "a picture ends its tool"
+        );
+        assert_eq!(events[1..], [said(5_000, "It builds.")]);
         writeln!(file, "{}", &last[40..]).unwrap();
         assert_eq!(transcript.read_on(), [said(6_000, "Done.")]);
         let _ = std::fs::remove_dir_all(root);
@@ -232,7 +281,9 @@ mod tests {
         assert!(find().is_none());
         write(ID, 11, "/work/1", json!({"source": "exec"}));
         let said = find().unwrap().read_on();
-        assert_eq!(said[0].text, format!("From {ID}."));
+        assert!(
+            matches!(&said[0], AgentEvent::Said { text, .. } if *text == format!("From {ID}."))
+        );
         // Two at once in one folder cannot be told apart.
         write("another", 13, "/work/1", json!({}));
         assert!(find().is_none());

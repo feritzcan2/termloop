@@ -1,22 +1,28 @@
-//! Reads what the agents at work say from their providers' own records, and
-//! hands what is over to the history. The files are read off the core lock.
+//! Reads what the agents at work say, and which tools they use, from their
+//! providers' own records, and hands what is over to the history. The files
+//! are read off the core lock.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::AtomicBool;
+use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use termloop_agents::{AgentAccountContext, AgentTranscript};
+use termloop_agents::{AgentAccountContext, AgentEvent, AgentTranscript};
 use termloop_domain::{
     AgentRun, AgentRunActivity, AgentRunActivityKind, AgentRunKind, EnvironmentSetupAgentRun,
     EnvironmentSetupState, PlaybookRunCommands, ResumeRef, bounded_excerpt, one_line,
 };
 
+use crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE;
 use crate::signed_in_accounts::SignedInAccounts;
 use crate::{CoreError, CoreRuntime, store_error};
-use termloop_teams_containers::journals::RunJournals;
+use termloop_teams_containers::journals::{RunJournals, ToolBegins};
 
 /// Finding a record walks the provider's whole folder.
 const LOOKS_BETWEEN_SEARCHES: u32 = 4;
+/// An agent writes on after it reported its result. One that does not end is
+/// read no longer than this.
+const LAST_WORDS_WITHIN: Duration = Duration::from_secs(2 * 60);
 
 /// One run whose agent is at work.
 #[derive(Clone)]
@@ -25,6 +31,7 @@ struct RunAtWork {
     project_id: String,
     kind: AgentRunKind,
     id: String,
+    session_id: String,
     /// What its conversation holds from before is another run's.
     since_epoch_ms: u64,
     /// `None` until its Session is there.
@@ -42,6 +49,8 @@ struct ToldIn {
 
 pub struct RunsAtWork {
     runs: Vec<RunAtWork>,
+    /// The Sessions whose agent runs, its run over or not.
+    agents: HashSet<String>,
     journals: RunJournals,
     signed_in: SignedInAccounts,
 }
@@ -50,21 +59,27 @@ struct Followed {
     run: RunAtWork,
     transcript: Option<AgentTranscript>,
     looks: u32,
+    /// Since when its agent only finishes what it was saying.
+    over_since: Option<Instant>,
+    /// What the history has of it.
+    kept: Option<AgentRunActivity>,
 }
 
 impl Followed {
+    /// Reads on, up to `until` where another run took the conversation over.
     fn read(
         &mut self,
         journals: &RunJournals,
         signed_in: &SignedInAccounts,
-        is_last: bool,
+        searches: bool,
+        until: Option<u64>,
         cancellation: &AtomicBool,
     ) {
         let Some(told_in) = &self.run.told_in else {
             return;
         };
         if self.transcript.is_none() {
-            let searches = is_last || self.looks.is_multiple_of(LOOKS_BETWEEN_SEARCHES);
+            let searches = searches || self.looks.is_multiple_of(LOOKS_BETWEEN_SEARCHES);
             self.looks = self.looks.wrapping_add(1);
             if searches {
                 self.transcript = match &told_in.conversation {
@@ -83,19 +98,57 @@ impl Followed {
         let Some(transcript) = &mut self.transcript else {
             return;
         };
-        let mut last = self.run.since_epoch_ms;
-        let statements = transcript.read_on();
-        if !statements.is_empty() {
+        let run_id = &self.run.run_id;
+        let since = self.run.since_epoch_ms;
+        let is_its = |at: u64| at >= since && until.is_none_or(|until| at < until);
+        let mut last = since;
+        let events = transcript.read_on();
+        if !events.is_empty() {
             // Somebody may have signed in since the last time.
             journals.hide(signed_in.addresses());
         }
-        for statement in statements {
-            if statement.at_epoch_ms >= self.run.since_epoch_ms {
-                journals.said(&self.run.run_id, statement.at_epoch_ms, &statement.text);
-                last = last.max(statement.at_epoch_ms + 1);
+        for event in events {
+            match event {
+                AgentEvent::Said { at_epoch_ms, text } if is_its(at_epoch_ms) => {
+                    journals.said(run_id, at_epoch_ms, &text);
+                    last = last.max(at_epoch_ms + 1);
+                }
+                AgentEvent::ToolBegan {
+                    at_epoch_ms,
+                    tool_use,
+                } if is_its(at_epoch_ms) => {
+                    let begins = ToolBegins {
+                        at_epoch_ms,
+                        id: &tool_use.id,
+                        server: tool_use.server.as_deref(),
+                        tool: &tool_use.tool,
+                        inputs: &tool_use.inputs,
+                    };
+                    journals.tool_begins(run_id, &begins);
+                    last = last.max(at_epoch_ms + 1);
+                }
+                // Only what began in this run is known by its id.
+                AgentEvent::ToolEnded {
+                    at_epoch_ms,
+                    id,
+                    failed,
+                } => journals.tool_ends(run_id, &id, at_epoch_ms, failed),
+                AgentEvent::Said { .. } | AgentEvent::ToolBegan { .. } => {}
             }
         }
         self.run.since_epoch_ms = last;
+    }
+
+    /// When the run began that now has this one's Session or conversation.
+    fn taken_over_at(&self, runs: &[RunAtWork]) -> Option<u64> {
+        let conversation = |run: &RunAtWork| run.told_in.as_ref()?.conversation.clone();
+        let its = conversation(&self.run);
+        runs.iter()
+            .filter(|run| run.run_id != self.run.run_id)
+            .find(|run| {
+                run.session_id == self.run.session_id || its.is_some() && conversation(run) == its
+            })
+            .map(|run| run.since_epoch_ms)
     }
 }
 
@@ -110,8 +163,13 @@ pub struct EndedRunActivity {
     project_id: String,
     kind: AgentRunKind,
     id: String,
-    activity: AgentRunActivity,
+    /// `None` when the history has all of it.
+    activity: Option<AgentRunActivity>,
     run_id: String,
+    /// The run was at work until now. Later only its activity grows.
+    ended_now: bool,
+    /// Its agent says no more.
+    is_last: bool,
 }
 
 /// What one look found.
@@ -133,6 +191,7 @@ impl RunWatch {
     pub fn look(&mut self, at_work: RunsAtWork, cancellation: &AtomicBool) -> RunsLooked {
         let RunsAtWork {
             runs,
+            agents,
             journals,
             signed_in,
         } = at_work;
@@ -146,21 +205,26 @@ impl RunWatch {
             .iter()
             .map(|run| run.run_id.clone())
             .collect::<HashSet<_>>();
-        for run in runs {
+        for run in &runs {
             match self.followed.get_mut(&run.run_id) {
                 Some(followed) => {
+                    // Another attempt may begin while the last one finishes.
+                    followed.over_since = None;
+                    followed.run.session_id.clone_from(&run.session_id);
                     if run.told_in.is_some() && run.told_in != followed.run.told_in {
                         followed.transcript = None;
                         followed.looks = 0;
-                        followed.run.told_in = run.told_in;
+                        followed.run.told_in.clone_from(&run.told_in);
                     }
                 }
                 None => {
                     journals.list_as(&run.run_id, run.kind, &run.id);
                     let followed = Followed {
-                        run,
+                        run: run.clone(),
                         transcript: None,
                         looks: 0,
+                        over_since: None,
+                        kept: None,
                     };
                     self.followed.insert(followed.run.run_id.clone(), followed);
                 }
@@ -168,21 +232,46 @@ impl RunWatch {
         }
         let mut ended = Vec::new();
         self.followed.retain(|run_id, followed| {
-            let is_over = !now.contains(run_id);
-            followed.read(&journals, &signed_in, is_over, cancellation);
-            if is_over && let Some(activity) = journals.activity(run_id) {
-                ended.push(EndedRunActivity {
-                    project_id: followed.run.project_id.clone(),
-                    kind: followed.run.kind,
-                    id: followed.run.id.clone(),
-                    activity,
-                    run_id: run_id.clone(),
-                });
+            if now.contains(run_id) {
+                followed.read(&journals, &signed_in, false, None, cancellation);
+                return true;
             }
-            !is_over
+            let ended_now = followed.over_since.is_none();
+            let over_since = *followed.over_since.get_or_insert_with(Instant::now);
+            let taken_over_at = followed.taken_over_at(&runs);
+            let is_last = taken_over_at.is_some()
+                || !agents.contains(&followed.run.session_id)
+                || over_since.elapsed() >= LAST_WORDS_WITHIN;
+            followed.read(
+                &journals,
+                &signed_in,
+                ended_now || is_last,
+                // It is not always known when a run began.
+                taken_over_at.filter(|at| *at > 0),
+                cancellation,
+            );
+            if let Some(activity) = journals.activity(run_id) {
+                let grew = followed.kept.as_ref() != Some(&activity);
+                if grew || is_last {
+                    // Kept at once, for the server may stop before the end.
+                    if grew && !is_last {
+                        followed.kept = Some(activity.clone());
+                    }
+                    ended.push(EndedRunActivity {
+                        project_id: followed.run.project_id.clone(),
+                        kind: followed.run.kind,
+                        id: followed.run.id.clone(),
+                        activity: grew.then_some(activity),
+                        run_id: run_id.clone(),
+                        ended_now,
+                        is_last,
+                    });
+                }
+            }
+            !is_last
         });
         journals.drop_unused(|run_id| {
-            now.contains(run_id) || ended.iter().any(|ended| ended.run_id == run_id)
+            self.followed.contains_key(run_id) || ended.iter().any(|ended| ended.run_id == run_id)
         });
         let changes = journals.changes();
         let changed = std::mem::replace(&mut self.changes, changes) != changes;
@@ -218,14 +307,27 @@ impl CoreRuntime {
                         })
                     }),
                     run_id: run_id.to_owned(),
+                    session_id: session_id.to_owned(),
                     project_id,
                     kind,
                     id,
                 })
             })
             .collect();
+        let agents = self
+            .store
+            .sessions()
+            .iter()
+            .filter(|session| {
+                session.process.template_ref.as_deref() == Some(EVALUATOR_TEMPLATE)
+                    && session.lifecycle_state == "running"
+                    && session.runtime_epoch == self.runtime_epoch
+            })
+            .map(|session| session.id.clone())
+            .collect();
         RunsAtWork {
             runs,
+            agents,
             journals: self.playbook_evaluation.journals().clone(),
             signed_in: self.signed_in_accounts(),
         }
@@ -283,22 +385,28 @@ impl CoreRuntime {
         let journals = self.playbook_evaluation.journals().clone();
         let mut told = false;
         for ended in ended {
-            if let Some(words) = last_words(&ended.activity) {
-                let kept = self.store.keep_last_words(
+            if let Some(activity) = ended.activity {
+                if ended.ended_now
+                    && let Some(words) = last_words(&activity)
+                {
+                    let kept = self.store.keep_last_words(
+                        &self.write_authority,
+                        ended.kind,
+                        &ended.id,
+                        |max| bounded_excerpt(&words, max),
+                    );
+                    told |= kept.unwrap_or(false);
+                }
+                self.store.keep_agent_run_activity(
                     &self.write_authority,
-                    ended.kind,
-                    &ended.id,
-                    |max| bounded_excerpt(&words, max),
+                    &ended.project_id,
+                    (ended.kind, &ended.id),
+                    activity,
                 );
-                told |= kept.unwrap_or(false);
             }
-            self.store.keep_agent_run_activity(
-                &self.write_authority,
-                &ended.project_id,
-                (ended.kind, &ended.id),
-                ended.activity,
-            );
-            journals.forget(&ended.run_id);
+            if ended.is_last {
+                journals.forget(&ended.run_id);
+            }
         }
         told
     }

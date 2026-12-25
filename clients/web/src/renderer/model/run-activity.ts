@@ -8,13 +8,16 @@ export type FoldedText = Readonly<{ all: string; /** The same as `all` when it i
 /** One thing an agent said or did. */
 export type ActivityEntryView = Readonly<{
   key: string;
-  kind: "said" | "command" | "submission";
-  /** What it said, or the command. */
+  kind: "said" | "command" | "submission" | "tool";
+  /** Whose tool it used, or the tool of the agent program itself. */
+  name: string;
+  /** What it said, the command, or what a tool of a server is called. */
   text: FoldedText;
   /** Words of this page stand where the text is not there. */
   hidden: boolean;
+  /** Of a tool: what it was given. */
   output: FoldedText | null;
-  /** Its output is kept back. */
+  /** Its output, or what a tool was given, is kept back. */
   outputHidden: boolean;
   /** How it ended; null for what was only said. */
   result: Readonly<{ label: string; tone: StatusTone }> | null;
@@ -53,7 +56,14 @@ const ANSWERS: Record<NonNullable<AgentRunActivityEntryDto["answer"]>, Readonly<
 };
 const UNFINISHED = { label: "Not finished", tone: "notRecorded" } as const;
 
+function toolResult({ failed = 0, count = 1, finishedAtEpochMs }: AgentRunActivityEntryDto, goesOn: boolean): ActivityEntryView["result"] {
+  if (failed > 0) return { label: count > 1 ? `${failed} failed` : "failed", tone: "blocked" };
+  if (goesOn) return { label: "", tone: "evaluating" };
+  return finishedAtEpochMs === undefined ? UNFINISHED : { label: "", tone: "passed" };
+}
+
 function resultOf(entry: AgentRunActivityEntryDto, goesOn: boolean): ActivityEntryView["result"] {
+  if (entry.kind === "tool") return toolResult(entry, goesOn);
   if (entry.kind !== "command" && entry.kind !== "submission") return null;
   if (goesOn) return { label: entry.kind === "submission" ? "Submitted, and the server is trying it" : "", tone: "evaluating" };
   if (entry.kind === "submission") return (entry.answer && ANSWERS[entry.answer]) ?? { label: "Submitted", tone: "notRecorded" };
@@ -62,20 +72,36 @@ function resultOf(entry: AgentRunActivityEntryDto, goesOn: boolean): ActivityEnt
   return { label: `exit ${entry.exitCode}`, tone: entry.exitCode === 0 ? "passed" : "blocked" };
 }
 
-const NAMES = { said: "A message", command: "A command", submission: "What it submitted" } as const;
+const NAMES = { said: "A message", command: "A command", submission: "What it submitted", tool: "A tool" } as const;
+
+/** What a tool was given, one field after the other. */
+function inputsOf({ inputs = [], inputsCut }: AgentRunActivityEntryDto): string {
+  const lines = inputs.map((input) => `${cleanLine(input.name, 100)}: ${cleanText(input.text, 1_000).trimEnd()}`);
+  return [...lines, ...(inputsCut ? ["…"] : [])].join("\n");
+}
+
+/** Its server and what it is called there; a tool of the agent program has no server. */
+function toolName(server: string | undefined, tool: string | undefined): readonly [string, string] {
+  const [whose, called] = [cleanLine(server, 100), cleanLine(tool, 100)];
+  return whose ? [whose, called] : [called, ""];
+}
 
 function entryView(entry: AgentRunActivityEntryDto, index: number, running: boolean): ActivityEntryView {
-  const kind = entry.kind === "command" || entry.kind === "submission" ? entry.kind : "said";
+  const kind = entry.kind === "command" || entry.kind === "submission" || entry.kind === "tool" ? entry.kind : "said";
   const goesOn = running && kind !== "said" && entry.finishedAtEpochMs === undefined;
-  const text = cleanText(entry.text, 4_096).trim();
-  const output = cleanText(entry.output, 4_096).trimEnd();
+  const [name, called] = kind === "tool" ? toolName(entry.server, entry.text) : ["", ""];
+  const times = kind === "tool" && entry.count ? `×${entry.count}` : "";
+  const text = kind === "tool" ? [called, times].filter(Boolean).join(" ") : cleanText(entry.text, 4_096).trim();
+  const output = kind === "tool" ? inputsOf(entry) : cleanText(entry.output, 4_096).trimEnd();
+  const known = text !== "" || name !== "";
   return {
     key: `${entry.atEpochMs}:${entry.kind}:${index}`,
     kind,
-    text: folded(text || `${NAMES[kind]}${entry.withheld ? ", hidden because it may hold a secret" : ""}`, "start"),
-    hidden: !text,
-    output: output ? folded(output, "end") : null,
-    outputHidden: entry.withheld === true && text !== "" && !output,
+    name,
+    text: folded(known ? text : `${NAMES[kind]}${entry.withheld ? ", hidden because it may hold a secret" : ""}`, "start"),
+    hidden: !known,
+    output: output ? folded(output, kind === "tool" ? "start" : "end") : null,
+    outputHidden: entry.withheld === true && known && !output,
     result: resultOf(entry, goesOn),
     reason: cleanText(entry.reason, 1_000),
     sinceEpochMs: entry.atEpochMs,
@@ -88,6 +114,7 @@ function entryView(entry: AgentRunActivityEntryDto, index: number, running: bool
 export function nowWords(now: AgentRunNowDto | undefined): string {
   if (!now) return "Thinking";
   if (now.kind === "submission") return "The server is trying what it submitted";
+  if (now.kind === "tool") return `Using ${toolName(now.server, now.tool).filter(Boolean).join(" ") || "a tool"}`;
   const command = cleanLine(now.command, 200);
   return command ? `Running ${command}` : "Running a command";
 }
@@ -101,6 +128,8 @@ export function activityView({ run, activity, commands }: AgentRunGetResult): Ac
   const leftOut = activity?.leftOut ?? 0;
   // Counted from the first one there ever was: a row stays itself when older ones go.
   const entries = (activity?.entries ?? []).map((entry, index) => entryView(entry, leftOut + index, running));
+  // Nothing would stand under its title.
+  if (!running && !leftOut && !entries.length) return null;
   const told = entries.some((entry) => entry.goesOn);
   return { entries, leftOut, now: running && !told ? { words: nowWords(run.now), sinceEpochMs: run.now?.sinceEpochMs ?? null } : null };
 }

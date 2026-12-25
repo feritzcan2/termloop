@@ -120,15 +120,7 @@ impl CoreRuntime {
         let Some(way) = way else {
             return evidence;
         };
-        let commands = self
-            .playbook_evaluation
-            .journals()
-            .activity(run_id)
-            .into_iter()
-            .flat_map(|activity| activity.entries)
-            .filter(|entry| entry.kind == termloop_domain::AgentRunActivityKind::Command)
-            .map(|entry| entry.text)
-            .collect::<Vec<_>>();
+        let commands = self.playbook_evaluation.journals().commands_shown(run_id);
         // One that is not shown in full may have left out anything.
         let ran_without = |left_out: &PlaybookStepLeftOut| {
             commands.iter().any(|text| {

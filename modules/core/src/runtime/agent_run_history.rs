@@ -833,7 +833,9 @@ impl CoreRuntime {
 fn without_what_agents_say(answer: &mut Value) {
     let hide = |run: &mut Value| {
         if let Some(now) = run.get_mut("now").and_then(Value::as_object_mut) {
-            now.remove("command");
+            for said in ["command", "server", "tool"] {
+                now.remove(said);
+            }
         }
     };
     if let Some(answer) = answer.as_object_mut() {
