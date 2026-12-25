@@ -19,6 +19,10 @@ fn initial_helper_selection_matches_manifest_and_provider_arguments() {
     for managed in [false, true] {
         for (provider, model, reasoning) in [
             ("codex", "default", "default"),
+            ("codex", "gpt-6.3-astra", "default"),
+            ("codex", "gpt-6.2-sol", "default"),
+            ("codex", "gpt-6.2-astra", "default"),
+            ("codex", "gpt-6.1-terra", "default"),
             ("codex", "gpt-6-astra", "default"),
             ("codex", "gpt-6.1-sol", "default"),
             ("codex", "gpt-6.1-sol", "max"),

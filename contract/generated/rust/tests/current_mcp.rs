@@ -192,6 +192,10 @@ fn ask_to_selection_is_optional_provider_scoped_and_initial_only() {
     for params in [
         json!({"target":"codex","message":"review"}),
         json!({"target":"codex","message":"review","model":"default","reasoning":"default"}),
+        json!({"target":"codex","message":"review","model":"gpt-6.3-astra"}),
+        json!({"target":"codex","message":"review","model":"gpt-6.2-sol"}),
+        json!({"target":"codex","message":"review","model":"gpt-6.2-astra"}),
+        json!({"target":"codex","message":"review","model":"gpt-6.1-terra"}),
         json!({"target":"codex","message":"review","model":"gpt-6-astra"}),
         json!({"target":"codex","message":"review","model":"gpt-6.1-sol"}),
         json!({"target":"codex","message":"review","model":"gpt-6-sol"}),
@@ -208,6 +212,10 @@ fn ask_to_selection_is_optional_provider_scoped_and_initial_only() {
     }
     for params in [
         json!({"target":"codex","message":"review","model":"opus"}),
+        json!({"target":"claude","message":"review","model":"gpt-6.3-astra"}),
+        json!({"target":"claude","message":"review","model":"gpt-6.2-sol"}),
+        json!({"target":"claude","message":"review","model":"gpt-6.2-astra"}),
+        json!({"target":"claude","message":"review","model":"gpt-6.1-terra"}),
         json!({"target":"claude","message":"review","model":"gpt-6-astra"}),
         json!({"target":"claude","message":"review","model":"gpt-6.1-sol"}),
         json!({"target":"claude","message":"review","model":"gpt-6-sol"}),

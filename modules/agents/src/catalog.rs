@@ -42,6 +42,10 @@ const OPENCODE_EXECUTABLE_CANDIDATES: &[&str] = &["opencode"];
 const CLAUDE_MODELS: &[&str] = &["default", "opus[1m]", "fable", "sonnet", "haiku", "opus"];
 const CODEX_MODELS: &[&str] = &[
     "default",
+    "gpt-6.3-astra",
+    "gpt-6.2-sol",
+    "gpt-6.2-astra",
+    "gpt-6.1-terra",
     "gpt-6-astra",
     "gpt-6.1-sol",
     "gpt-6-sol",
@@ -246,6 +250,10 @@ mod tests {
             Some(
                 [
                     "default",
+                    "gpt-6.3-astra",
+                    "gpt-6.2-sol",
+                    "gpt-6.2-astra",
+                    "gpt-6.1-terra",
                     "gpt-6-astra",
                     "gpt-6.1-sol",
                     "gpt-6-sol",
