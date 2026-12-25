@@ -117,6 +117,9 @@ fn confinement(request: &RunContainerRequest) -> Vec<String> {
         memory,
         "--cpus".into(),
         request.environment.cpus.to_string(),
+        // When the engine itself has none left, a run goes before anything
+        // else that people have there.
+        "--oom-score-adj=500".into(),
         "--read-only".into(),
     ]
 }

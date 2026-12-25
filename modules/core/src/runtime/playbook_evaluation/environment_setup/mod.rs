@@ -202,6 +202,10 @@ impl EnvironmentDetection {
             .to_string()
             .as_bytes(),
         );
+        engine.containers.note_memory_guess(
+            &self.project_id,
+            is_possible.then(|| guessed_need(&recipe, size.as_ref()).per_run_mb),
+        );
         recipe.missing.clear();
         let look = (branch.as_str(), commit.as_str(), size.as_ref());
         let proposal = is_possible
@@ -342,18 +346,10 @@ impl EnvironmentDetection {
                 .as_bytes(),
         );
         // Advice, and no part of what is done.
-        let need = self.measured.clone().unwrap_or_else(|| {
-            sizing::guess(
-                recipe
-                    .memory_mb
-                    .iter()
-                    .copied()
-                    .max()
-                    .unwrap_or(GENERAL_MEMORY_MB),
-                recipe.tools.iter().filter_map(|tool| language(tool.name)),
-                size,
-            )
-        });
+        let need = self
+            .measured
+            .clone()
+            .unwrap_or_else(|| guessed_need(&recipe, size));
         shown["sizing"] = json!(sizing::sizing(
             need,
             Some(machine),
@@ -486,6 +482,15 @@ fn dependencies_of(found: &TreeFiles) -> String {
         })
         .collect::<Vec<_>>();
     sha256_hex(json!(locked).to_string().as_bytes())
+}
+
+fn guessed_need(recipe: &Recipe, size: Option<&SourceSize>) -> Need {
+    let wanted = recipe.memory_mb.iter().copied().max();
+    sizing::guess(
+        wanted.unwrap_or(GENERAL_MEMORY_MB),
+        recipe.tools.iter().filter_map(|tool| language(tool.name)),
+        size,
+    )
 }
 
 /// Of all that is in the image, also who runs there.

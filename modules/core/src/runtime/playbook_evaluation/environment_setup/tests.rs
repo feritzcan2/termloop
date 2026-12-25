@@ -669,7 +669,7 @@ fn a_proposal_says_everything_the_press_will_do() {
     // The machine has less than Node.js projects usually need.
     assert_eq!(proposal["notes"], json!(["memoryTight", "diskUnknown"]));
     let environment = &proposal["configuration"];
-    assert_eq!(environment["memoryMb"], 2_048);
+    assert_eq!(environment["memoryMb"], 3_328);
     assert_eq!(environment["network"], "internet");
     assert_eq!(environment["warmUpNetwork"], "internet");
     // Looking changes nothing on the engine.
@@ -1147,3 +1147,4 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
 
 mod agent;
 mod automation;
+mod killed;

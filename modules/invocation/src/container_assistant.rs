@@ -7,7 +7,7 @@ use super::*;
 
 pub(super) const CONTAINER_ASSISTANT_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.agent.container-assistant",
-    version: 2,
+    version: 3,
     authored_body: include_str!("../../../resources/prompts/builtin.agent.container-assistant.md"),
 };
 

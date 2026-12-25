@@ -42,6 +42,8 @@ pub(crate) struct RunMeasure {
     /// `None` while the engine was not asked, or did not say.
     pub(crate) killed_for_memory: Option<bool>,
     pub(crate) disk_peak_mb: Option<u64>,
+    /// One of its commands was killed and would get the memory to itself now.
+    pub(crate) to_try_alone: bool,
     pub(crate) commands: Vec<ContainerCommandRecord>,
     /// How long commands waited for memory, together.
     pub(crate) waited_ms: u64,
@@ -239,6 +241,21 @@ impl ContainerRuntime {
         watch.runs.get(run_id).map(|run| run.measure.clone())
     }
 
+    /// Whether a command of it was killed since the last time this was asked
+    /// that would get the memory to itself now. The caller begins again, so
+    /// what was lost then does not count.
+    pub(crate) fn take_to_try_alone(&self, run_id: &str) -> bool {
+        let mut watch = self.measures.watch();
+        let run = watch.runs.get_mut(run_id);
+        run.is_some_and(|run| {
+            let is_so = std::mem::take(&mut run.measure.to_try_alone);
+            if is_so {
+                run.measure.killed_for_memory = None;
+            }
+            is_so
+        })
+    }
+
     /// The same once the run is over. It is forgotten here.
     pub(crate) fn take_measured(&self, run_id: &str) -> Option<RunMeasure> {
         self.measures
@@ -319,8 +336,11 @@ impl RunContainer {
     /// Asks, before the container goes, whether anything in it was killed for
     /// want of memory: the engine forgets it with the container.
     pub(super) fn note_killed(&self) {
-        if std::mem::replace(&mut lock(&self.state).asked_if_killed, true) {
-            return;
+        {
+            let mut state = lock(&self.state);
+            if std::mem::replace(&mut state.asked_if_killed, true) || state.knows_of_kill {
+                return;
+            }
         }
         let Some(killed) = self.was_ever_killed() else {
             return;
@@ -332,7 +352,7 @@ impl RunContainer {
 
     /// Whether anything in it was killed for want of memory so far. `None`
     /// when the engine does not say.
-    fn was_ever_killed(&self) -> Option<bool> {
+    pub(super) fn was_ever_killed(&self) -> Option<bool> {
         let format = "{{.State.OOMKilled}}";
         let ask = ["inspect", "--type", "container", "--format", format, "--"];
         let answer = self
@@ -346,20 +366,28 @@ impl RunContainer {
         }
     }
 
-    /// Whether the command that just failed lost something to that. The engine
-    /// only knows it of the whole run, so it counts for the first one.
-    pub(super) fn was_killed_just_now(&self) -> bool {
-        let is_known = |measure: RunMeasure| measure.killed_for_memory == Some(true);
-        if self.runtime.measured(&self.run_id).is_some_and(is_known) {
-            return false;
+    /// Counts a command that was killed for memory until the same one runs to
+    /// its end: then the run lost nothing.
+    pub(super) fn note_kill(&self, text: &str, was_killed: bool) {
+        let mut state = lock(&self.state);
+        if !state.knows_of_kill {
+            return;
         }
-        let killed = self.was_ever_killed() == Some(true);
-        if killed {
-            self.runtime.measures.note(&self.run_id, |measure| {
-                measure.killed_for_memory = Some(true);
-            });
+        if was_killed {
+            state.killed.insert(text.to_owned());
+        } else {
+            state.killed.remove(text);
         }
-        killed
+        let killed = !state.killed.is_empty();
+        drop(state);
+        self.runtime.measures.note(&self.run_id, |measure| {
+            measure.killed_for_memory = Some(killed);
+        });
+    }
+
+    pub(super) fn note_to_try_alone(&self) {
+        let note = |measure: &mut RunMeasure| measure.to_try_alone = true;
+        self.runtime.measures.note(&self.run_id, note);
     }
 
     /// Its containers are gone, so nothing of it is measured any more.

@@ -180,6 +180,11 @@ impl ContainerRuntime {
         self.gate.note_machine(machine);
     }
 
+    /// Takes the first guess of what a run of the Project needs at most.
+    pub(crate) fn note_memory_guess(&self, project_id: &str, mb: Option<u32>) {
+        self.gate.note_guess(project_id, mb);
+    }
+
     pub(crate) fn learn(&self, runs: &[ContainerRunRecord], commands: &[ContainerCommandRecord]) {
         runs.iter().for_each(|run| self.gate.learn_run(run));
         self.gate.learn_commands(commands);

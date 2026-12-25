@@ -265,6 +265,30 @@ fn a_run_killed_for_memory_blames_the_limit_or_the_engine() {
     let larger = view(15_900, roomy.projects.clone());
     assert_eq!(capacity::of(&larger, &runs, NOW)["state"], "ok");
 
+    // The limit is all this engine has: only a larger one helps, whether the
+    // run reached it or others had a part of the memory.
+    let whole = view(7_936, vec![project("payments", 7_168, 7_168)]);
+    let killed_in_whole = |peak, used| ContainerRunRecord {
+        memory_limit_mb: 7_168,
+        ..killed(peak, used)
+    };
+    for (run, code) in [
+        (killed_in_whole(7_100, 7_200), None),
+        (killed_in_whole(3_000, 3_100), None),
+        (killed_in_whole(4_000, 7_800), Some("killedForMemory")),
+    ] {
+        let state = capacity::of(&whole, &[run], NOW);
+        assert_eq!(state["state"], "tooSmall");
+        let expected = code.into_iter().chain(["runDoesNotFit"]);
+        assert_eq!(codes(&state), expected.collect::<Vec<_>>());
+        for reason in state["reasons"].as_array().unwrap() {
+            assert_eq!(reason["projectIds"], json!(["payments"]));
+        }
+        // From here an admin is offered a larger engine.
+        assert_eq!(state["sizing"]["perRunMb"], 10_752);
+        assert!(state["sizing"]["recommendedMb"].as_u64().unwrap() > 7_936);
+    }
+
     let mut full = view(7_936, vec![project("payments", 4_096, 3_400)]);
     full.machine.as_mut().unwrap().free_disk_mb = Some(2_000);
     assert_eq!(codes(&capacity::of(&full, &[], NOW)), ["diskLow"]);
