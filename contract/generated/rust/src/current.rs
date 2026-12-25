@@ -275,7 +275,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:9e7d07e2ee344c5576131bca64f3afdcf9b060866adf17acd8d3f23e3c410f3d";
+    "sha256:a3a15308241bc450b5949199cd5554653c8170927482aca9adb7e1427ca60bba";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -11636,6 +11636,8 @@ pub struct PlaybookTryStepParams {
 pub struct PlaybookTryStepResult {
     #[serde(rename = "trialId")]
     pub trial_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub counts: Option<bool>,
     #[serde(rename = "stateRevision")]
     pub state_revision: u64,
 }
@@ -44977,14 +44979,16 @@ fn validate_playbook_try_step_result(value: &Value) -> bool {
             field
                 .as_str()
                 .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 128)
-        }) && object.get("stateRevision").is_some_and(|field| {
-            field.as_number().is_some_and(|number| {
-                (number.as_i64().is_some() || number.as_u64().is_some())
-                    && (number.as_u64().is_some_and(|number| number >= 0_u64))
+        }) && object.get("counts").is_none_or(|field| field.is_boolean())
+            && object.get("stateRevision").is_some_and(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 0_u64))
+                })
             })
-        }) && object
-            .keys()
-            .all(|key| ["trialId", "stateRevision"].contains(&key.as_str()))
+            && object
+                .keys()
+                .all(|key| ["trialId", "counts", "stateRevision"].contains(&key.as_str()))
     })
 }
 

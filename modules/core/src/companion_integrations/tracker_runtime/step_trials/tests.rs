@@ -1,7 +1,7 @@
 use serde_json::{Value, json};
 use termloop_domain::{
     PlaybookEvaluationOutcome, PlaybookFixerOutcome, PlaybookNoExit, PlaybookStepAction,
-    PlaybookStepVerdict,
+    PlaybookStepTrialState as State, PlaybookStepVerdict,
 };
 
 use super::{STEP_TRIAL_CHANGED, StewardRoutineClaim};
@@ -43,7 +43,7 @@ fn step_id(run: &Run, index: usize) -> String {
     playbook.unwrap().milestones[index].id.clone()
 }
 
-fn try_step(run: &mut Run, index: usize) -> Result<Value, CoreError> {
+fn run_trial(run: &mut Run, index: usize) -> Result<Value, CoreError> {
     let step = step_id(run, index);
     run.runtime.handle(
         "playbook.tryStep",
@@ -53,10 +53,10 @@ fn try_step(run: &mut Run, index: usize) -> Result<Value, CoreError> {
 
 /// Asks for a trial and takes it as the server does.
 fn requested(run: &mut Run, index: usize) -> (String, StewardRoutineClaim) {
-    let id = try_step(run, index).unwrap()["trialId"]
-        .as_str()
-        .unwrap()
-        .to_owned();
+    let started = run_trial(run, index).unwrap();
+    // The change stands at the first step.
+    assert_eq!(started["counts"], index == 0);
+    let id = started["trialId"].as_str().unwrap().to_owned();
     // The server's loop wakes for it at once.
     let due = run.runtime.next_tracker_deadline_epoch_ms().unwrap();
     assert!(due <= termloop_platform::current_epoch_ms());
@@ -81,6 +81,34 @@ fn board(run: &Run) -> Value {
     fields.remove("stepTrials");
     fields.remove("stateRevision");
     view
+}
+
+fn look(run: &mut Run) {
+    let now = termloop_platform::current_epoch_ms();
+    run.runtime.advance_step_trials(now);
+}
+
+fn state(run: &Run, index: usize) -> State {
+    let playbook = run.runtime.store.playbook_for_project(&run.project);
+    playbook.unwrap().milestones[index].trials[0].state
+}
+
+/// Somebody else's answer lets the change go on to the second step.
+fn moves_on(run: &mut Run) {
+    let playbook = run.runtime.store.playbook_for_project(&run.project);
+    let step = &playbook.unwrap().milestones[0];
+    let answer = serde_json::from_value(json!({
+        "taskId": TASK, "milestoneId": step.id, "routineId": step.routine_id,
+        "verdict": "passed", "evidence": "Dana looked.",
+        "decidedAtEpochMs": termloop_platform::current_epoch_ms(),
+    }))
+    .unwrap();
+    let (runtime, project) = (&mut run.runtime, &run.project);
+    let revision = runtime.store.revision();
+    runtime
+        .store
+        .record_playbook_step_progress(&runtime.write_authority, project, vec![answer], revision)
+        .unwrap();
 }
 
 fn trial(run: &Run) -> Value {
@@ -147,39 +175,174 @@ fn a_trial_shows_the_answer_and_nothing_follows_from_it() {
         assert_eq!(listed["run"]["trial"], true);
         // The step itself is still asked, by a check of its own.
         assert!(run.claim("real").capability.is_some());
-        assert!(try_step(&mut run, 1).is_ok());
+        look(&mut run);
+        assert_eq!(state(&run, 1), State::Done);
+        assert!(run_trial(&mut run, 1).is_ok());
     }
 }
 
 #[test]
-fn a_real_check_of_the_same_step_goes_on_beside_a_trial() {
+fn a_trial_the_change_waits_for_is_the_steps_own_check() {
     let mut run = with_steps();
-    let real = run.claim("real");
-    let checked = board(&run);
     let (id, claim) = requested(&mut run, 0);
-    assert_eq!(board(&run), checked);
-    let tried = run.plan(&claim);
-    run.answer(&tried.session_id, &id, PlaybookStepVerdict::Blocked);
-    assert_eq!(board(&run), checked);
-
-    crate::runtime::playbook_evaluation::workspace::tests::free_workspaces(&mut run.runtime);
-    let planned = run.plan(&real);
-    run.answer(&planned.session_id, "real", PlaybookStepVerdict::Passed);
+    assert!(!run.runtime.is_step_trial(&id));
+    assert_eq!(trial(&run)["outcome"], "inProgress");
+    assert_eq!(
+        (&trial(&run)["first"], &trial(&run)["hasRun"]),
+        (&json!(true), &json!(false))
+    );
+    // It is not asked a second time beside it.
+    let now = termloop_platform::current_epoch_ms();
+    let project = run.project.clone();
+    let another = run
+        .runtime
+        .claim_next_playbook_step_or_idle(&project, "another".into(), now);
+    assert!(another.unwrap().capability.is_none());
+    let planned = run.plan(&claim);
+    run.answer(&planned.session_id, &id, PlaybookStepVerdict::Passed);
+    look(&mut run);
+    assert_eq!(state(&run, 0), State::Done);
+    assert_eq!(trial(&run)["first"], true);
     let rows = run.runtime.store.playbook_step_progress();
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].verdict, PlaybookStepVerdict::Passed);
+    // The change went on, so another one is only shown.
+    assert_eq!(run_trial(&mut run, 0).unwrap()["counts"], false);
+    assert_eq!(run.runtime.store.playbook_evaluations().len(), 1);
 }
 
 #[test]
-fn a_step_is_tried_once_at_a_time_and_only_where_an_agent_answers() {
+fn a_check_that_runs_already_becomes_the_trial() {
     let mut run = with_steps();
-    try_step(&mut run, 0).unwrap();
+    let claim = run.claim("real");
+    let started = run_trial(&mut run, 0).unwrap();
+    assert_eq!(
+        (&started["trialId"], &started["counts"]),
+        (&json!("real"), &json!(true))
+    );
+    assert!(run.runtime.take_requested_step_trials().is_empty());
+    let planned = run.plan(&claim);
+    look(&mut run);
+    assert_eq!(state(&run, 0), State::Running);
+    run.answer(&planned.session_id, "real", PlaybookStepVerdict::Passed);
+    look(&mut run);
+    assert_eq!(state(&run, 0), State::Done);
+    assert_eq!(run.runtime.store.playbook_step_progress().len(), 1);
+}
+
+#[test]
+fn a_trial_whose_change_moved_on_is_only_shown() {
+    for (reads_before, sweeps) in [(true, true), (true, false), (false, false)] {
+        let mut run = with_steps();
+        let (id, claim) = requested(&mut run, 0);
+        let planned = run.plan(&claim);
+        let token = format!("{id}-token");
+        if reads_before {
+            run.register(&planned.session_id, &id, &token);
+            run.runtime.read_playbook_evaluation(&token).unwrap();
+        }
+        moves_on(&mut run);
+        if sweeps {
+            run.runtime.obsolete_playbook_evaluator_sessions().unwrap();
+            assert!(run.runtime.is_step_trial(&id));
+        }
+        let before = board(&run);
+        if reads_before {
+            run.runtime
+                .complete_playbook_evaluation(
+                    &token,
+                    &id,
+                    PlaybookStepVerdict::Blocked,
+                    "Read the change.".into(),
+                    vec![],
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .unwrap();
+        } else {
+            run.answer(&planned.session_id, &id, PlaybookStepVerdict::Blocked);
+        }
+        let shown = trial(&run);
+        assert_eq!(shown["outcome"], "blocked");
+        assert_eq!(shown.get("first"), None);
+        assert!(run.runtime.store.playbook_evaluations()[0].trial);
+        // No answer, no way back, and no action of its no.
+        let store = &run.runtime.store;
+        assert_eq!(store.playbook_step_progress().len(), 1);
+        assert_eq!(store.playbook_step_progress()[0].evidence, "Dana looked.");
+        assert!(store.playbook_action_runs().is_empty());
+        assert!(store.playbook_fixer_runs().is_empty());
+        if sweeps {
+            assert_eq!(board(&run), before);
+        }
+        look(&mut run);
+        assert_eq!(state(&run, 0), State::Done);
+        // The next step is asked by itself.
+        assert!(run.claim("next").capability.is_some());
+    }
+}
+
+#[test]
+fn a_check_nobody_started_ends_when_its_change_moves_on() {
+    let mut run = with_steps();
+    let claim = run.claim("real");
+    let planned = run.plan(&claim);
+    run.register(&planned.session_id, "real", "token");
+    moves_on(&mut run);
+    run.runtime.obsolete_playbook_evaluator_sessions().unwrap();
+    assert!(!run.runtime.is_step_trial("real"));
+    assert!(run.runtime.playbook_evaluation.evaluations.is_empty());
+}
+
+#[test]
+fn a_trial_turned_off_runs_by_hand_and_is_off_again() {
+    let mut run = with_steps();
+    look(&mut run);
+    let step = step_id(&run, 1);
+    let off = json!({"projectId": run.project, "milestoneId": step, "on": false});
+    run.runtime.handle("playbook.stepTrialSet", off).unwrap();
+    let (id, claim) = requested(&mut run, 1);
+    look(&mut run);
+    assert_eq!(state(&run, 1), State::Running);
+    let planned = run.plan(&claim);
+    run.answer(&planned.session_id, &id, PlaybookStepVerdict::Passed);
+    look(&mut run);
+    assert_eq!(state(&run, 1), State::Off);
+}
+
+#[test]
+fn a_trial_the_restart_lost_says_so() {
+    let mut run = with_steps();
+    run_trial(&mut run, 1).unwrap();
+    look(&mut run);
+    assert_eq!(state(&run, 1), State::Running);
+    run.runtime.tracker_runtime = Default::default();
+    look(&mut run);
+    assert_eq!(state(&run, 1), State::Failed);
+    let playbook = run.runtime.store.playbook_for_project(&run.project);
+    let trial = &playbook.unwrap().milestones[1].trials[0];
+    assert!(
+        trial
+            .missing
+            .as_deref()
+            .unwrap()
+            .contains("Run the trial again")
+    );
+    assert!(!trial.by_hand && !trial.only_shown);
+}
+
+#[test]
+fn a_step_has_one_trial_at_a_time_and_only_where_an_agent_answers() {
+    let mut run = with_steps();
+    run_trial(&mut run, 0).unwrap();
     assert!(matches!(
-        try_step(&mut run, 0),
+        run_trial(&mut run, 0),
         Err(CoreError::InvalidParams(_))
     ));
     // Another step is another trial.
-    try_step(&mut run, 1).unwrap();
+    run_trial(&mut run, 1).unwrap();
     assert_eq!(view(&run)["stepTrials"].as_array().unwrap().len(), 2);
 
     let mut run = with_steps();
@@ -191,7 +354,7 @@ fn a_step_is_tried_once_at_a_time_and_only_where_an_agent_answers() {
         steps[1].team_agent_id = None;
     });
     assert!(matches!(
-        try_step(&mut run, 1),
+        run_trial(&mut run, 1),
         Err(CoreError::InvalidParams(_))
     ));
     let (project, step) = (run.project.clone(), step_id(&run, 0));
@@ -212,7 +375,7 @@ fn a_step_is_tried_once_at_a_time_and_only_where_an_agent_answers() {
 fn a_trial_that_cannot_start_says_why_and_leaves_the_step_alone() {
     let mut run = with_steps();
     let before = board(&run);
-    let (id, claim) = requested(&mut run, 0);
+    let (id, claim) = requested(&mut run, 1);
     run.plan(&claim);
     run.runtime.fail_playbook_evaluation_launch(&id).unwrap();
     let shown = trial(&run);
@@ -222,8 +385,11 @@ fn a_trial_that_cannot_start_says_why_and_leaves_the_step_alone() {
     assert_eq!(board(&run), before);
     assert!(run.runtime.playbook_evaluation.evaluations.is_empty());
 
+    look(&mut run);
+    assert_eq!(state(&run, 1), State::Failed);
+
     // Without a run there is no receipt either.
-    let (_, claim) = requested(&mut run, 0);
+    let (_, claim) = requested(&mut run, 1);
     run.runtime
         .defer_playbook_evaluation(&claim, "evaluationCapacity")
         .unwrap();
@@ -235,14 +401,17 @@ fn a_trial_that_cannot_start_says_why_and_leaves_the_step_alone() {
     assert!(shown["evidence"].as_str().unwrap().contains("work folder"));
     assert_eq!(board(&run), before);
 
-    // A route that broke is told too, and the step can be tried again.
-    let (_, claim) = requested(&mut run, 0);
+    look(&mut run);
+
+    // A route that broke is told too, and the trial can run again.
+    let (_, claim) = requested(&mut run, 1);
     run.runtime
         .postpone_playbook_step(claim.capability.as_ref().unwrap(), u64::MAX);
     assert_eq!(trial(&run)["evidence"], STEP_TRIAL_CHANGED);
     assert_eq!(board(&run), before);
     assert!(run.claim("real").capability.is_some());
-    assert!(try_step(&mut run, 0).is_ok());
+    look(&mut run);
+    assert!(run_trial(&mut run, 1).is_ok());
 }
 
 #[test]
@@ -285,5 +454,6 @@ fn a_trial_whose_agent_ended_without_an_answer_says_so() {
     assert_eq!(shown["outcome"], "failed");
     assert!(shown["evidence"].as_str().unwrap().contains("exited"));
     assert_eq!(board(&run), before);
-    assert!(try_step(&mut run, 1).is_ok());
+    look(&mut run);
+    assert!(run_trial(&mut run, 1).is_ok());
 }

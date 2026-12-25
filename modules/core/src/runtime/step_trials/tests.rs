@@ -194,6 +194,29 @@ impl Learning {
         id
     }
 
+    /// A person starts the trial for the change, which the server then runs.
+    fn by_hand(&mut self, step: usize) -> (String, PlannedEvaluator) {
+        self.sweep();
+        let id = self.step_id(step);
+        let started = self
+            .run
+            .runtime
+            .handle(
+                "playbook.tryStep",
+                json!({"projectId": self.run.project, "taskId": "pr-task", "milestoneId": id}),
+            )
+            .unwrap();
+        let id = started["trialId"].as_str().unwrap().to_owned();
+        (id, self.requested())
+    }
+
+    fn requested(&mut self) -> PlannedEvaluator {
+        self.sweep();
+        let claim = self.run.runtime.take_requested_step_trials().remove(0);
+        install_fake(&mut self.run.runtime, &claim);
+        self.run.plan(&claim)
+    }
+
     fn helper(&mut self) -> Option<(String, PlannedEvaluator)> {
         self.sweep();
         let now = self.now();
@@ -307,7 +330,7 @@ fn the_first_run_of_a_step_is_its_trial_and_counts() {
             json!({"projectId": project, "kind": "check", "id": id}),
         )
         .unwrap();
-    // Unlike one a person tried, it counts.
+    // Unlike one that is only shown, it counts.
     assert_eq!(listed["run"]["first"], true);
     assert_eq!(listed["run"].get("trial"), None);
     assert!(!learning.pass());
@@ -902,4 +925,111 @@ fn the_memory_of_a_first_run_is_kept_and_told() {
     let runtime = &mut learning.run.runtime;
     runtime.note_trial_memory(&project, &run_id, 1_900);
     assert_eq!(learning.trial().usage.memory_mb, Some(1_900));
+}
+
+#[test]
+fn a_trial_by_hand_keeps_the_way_until_a_helper_proved_another() {
+    let mut learning = Learning::new();
+    learning.check_answers(PlaybookStepVerdict::Waiting);
+    learning.helper().unwrap();
+    learning.submit(json!({"way": way("npm test")}));
+    let command = |learning: &Learning| {
+        let way = learning.trial().way.unwrap();
+        way.commands[0].command.clone()
+    };
+
+    // The change waits there, so this one counts. Its agent knows the way.
+    let (id, plan) = learning.by_hand(0);
+    assert!(plan.launch.delivered_prompt().unwrap().contains("npm test"));
+    assert_eq!(command(&learning), "npm test");
+    learning.ran_a_command(&id);
+    learning
+        .run
+        .answer(&plan.session_id, &id, PlaybookStepVerdict::Waiting);
+    learning.pass();
+    assert_eq!(learning.trial().state, State::Helping);
+    assert_eq!(command(&learning), "npm test");
+    learning.helper().unwrap();
+    // It is refused while the helper works.
+    let step = learning.step_id(0);
+    let again =
+        json!({"projectId": learning.run.project, "taskId": "pr-task", "milestoneId": step});
+    let refused = learning.run.runtime.handle("playbook.tryStep", again);
+    assert!(matches!(refused, Err(CoreError::InvalidParams(_))));
+    learning.submit(json!({"missing": "Nothing better was found."}));
+    assert_eq!(command(&learning), "npm test");
+
+    let (id, plan) = learning.by_hand(0);
+    learning.ran_a_command(&id);
+    learning
+        .run
+        .answer(&plan.session_id, &id, PlaybookStepVerdict::Waiting);
+    learning.pass();
+    learning.helper().unwrap();
+    let saved = learning.submit(json!({"way": way("npm run quick")}));
+    assert_eq!(saved["status"], "saved");
+    assert_eq!(command(&learning), "npm run quick");
+    assert!(!learning.trial().by_hand);
+}
+
+#[test]
+fn a_trial_elsewhere_is_repeated_with_the_way_and_moves_nothing() {
+    let mut learning = Learning::new();
+    learning.set(1, false).unwrap();
+    let (id, _) = learning.by_hand(1);
+    learning
+        .run
+        .runtime
+        .fail_playbook_evaluation_launch(&id)
+        .unwrap();
+    learning.pass();
+    let trial = learning.trial_of(1);
+    assert_eq!((trial.state, trial.technical), (State::Helping, true));
+    // The change does not wait for this.
+    assert!(learning.is_asked());
+    learning.helper().unwrap();
+    learning.submit(json!({"way": way("npm test")}));
+    let trial = learning.trial_of(1);
+    assert_eq!((trial.state, trial.runs.len()), (State::Running, 2));
+    let plan = learning.requested();
+    assert!(plan.launch.delivered_prompt().unwrap().contains("npm test"));
+    let id = trial.runs[1].clone();
+    learning
+        .run
+        .answer(&plan.session_id, &id, PlaybookStepVerdict::Passed);
+    learning.pass();
+    // It was off, and is again. What it learnt stays.
+    let trial = learning.trial_of(1);
+    assert_eq!((trial.state, trial.by_hand), (State::Off, false));
+    assert!(trial.way.is_some());
+    assert!(
+        learning
+            .run
+            .runtime
+            .store
+            .playbook_step_progress()
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_trial_that_counts_and_breaks_is_asked_again_once_it_has_a_way() {
+    let mut learning = Learning::new();
+    let (id, _) = learning.by_hand(0);
+    learning
+        .run
+        .runtime
+        .fail_playbook_evaluation_launch(&id)
+        .unwrap();
+    learning.pass();
+    assert_eq!(learning.trial().state, State::Helping);
+    assert!(!learning.is_asked());
+    learning.helper().unwrap();
+    learning.submit(json!({"way": way("npm test")}));
+    learning.pass();
+    assert_eq!(learning.trial().state, State::Running);
+    let second = learning.check_answers(PlaybookStepVerdict::Passed);
+    let trial = learning.trial();
+    assert_eq!(trial.runs, [id, second]);
+    assert!(trial.way.is_some());
 }

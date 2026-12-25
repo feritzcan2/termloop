@@ -1,8 +1,8 @@
-//! An action a person tries is the real one, but follows no answer.
+//! The trial of an action a person starts is the real one, but follows no answer.
 
 use super::*;
 
-fn try_it(fixture: &mut Fixture, extra: Value) -> Result<Value, CoreError> {
+fn run_trial(fixture: &mut Fixture, extra: Value) -> Result<Value, CoreError> {
     let project = fixture.run.project.clone();
     let playbook = fixture.runtime().store.playbook_for_project(&project);
     let step = playbook.unwrap().milestones[0].id.clone();
@@ -23,15 +23,15 @@ fn trials(fixture: &Fixture) -> Value {
 }
 
 #[test]
-fn a_tried_action_is_the_real_one_and_follows_no_answer() {
+fn a_trial_by_hand_acts_once_for_real_and_follows_no_answer() {
     let mut fixture = Fixture::new();
     fixture.runtime().keep_run_history(true);
     let position = fixture.position();
-    try_it(&mut fixture, json!({})).unwrap();
+    run_trial(&mut fixture, json!({})).unwrap();
     assert_eq!(trials(&fixture)[0]["state"], "waiting");
     // One at a time.
     assert!(matches!(
-        try_it(&mut fixture, json!({})),
+        run_trial(&mut fixture, json!({})),
         Err(CoreError::InvalidParams(_))
     ));
 
@@ -51,15 +51,25 @@ fn a_tried_action_is_the_real_one_and_follows_no_answer() {
     let listed = fixture.runtime().handle("agentRun.list", json!({}));
     assert_eq!(listed.unwrap()["entries"][0]["trial"], true);
 
-    // The answer still gets its own, and the action can be tried again.
+    // It acts once, and no helper has it act again.
+    fixture.runtime().advance_step_trials(now + 3);
+    let trial = first_run(&fixture);
+    assert_eq!(
+        (trial.state, trial.by_hand),
+        (termloop_domain::PlaybookStepTrialState::Done, false)
+    );
+    assert!(fixture.runtime().plan_due_step_helps(now + 3).0.is_empty());
+    assert!(fixture.nothing_starts(now + 3));
+
+    // The answer still gets its own, and the trial can run again.
     fixture.answer(PlaybookStepVerdict::Passed, now + 3);
     assert_eq!(fixture.view()["state"], "waiting");
-    try_it(&mut fixture, json!({})).unwrap();
+    run_trial(&mut fixture, json!({})).unwrap();
     assert_eq!(trials(&fixture).as_array().unwrap().len(), 2);
 }
 
 #[test]
-fn only_an_action_the_step_has_is_tried() {
+fn only_an_action_the_step_has_gets_a_trial() {
     let mut fixture = Fixture::new();
     for missing in [
         json!({"answer": "no"}),
@@ -68,17 +78,17 @@ fn only_an_action_the_step_has_is_tried() {
         json!({"taskId": "gone"}),
     ] {
         assert!(matches!(
-            try_it(&mut fixture, missing),
+            run_trial(&mut fixture, missing),
             Err(CoreError::NotFound)
         ));
     }
     assert!(matches!(
-        try_it(&mut fixture, json!({"expectedRevision": 0})),
+        run_trial(&mut fixture, json!({"expectedRevision": 0})),
         Err(CoreError::RevisionConflict)
     ));
     // It has no pull request.
     assert!(matches!(
-        try_it(&mut fixture, json!({"taskId": "task-1"})),
+        run_trial(&mut fixture, json!({"taskId": "task-1"})),
         Err(CoreError::InvalidParams(_))
     ));
     assert!(trials(&fixture).is_null());

@@ -66,8 +66,8 @@ pub struct PlaybookEvaluationRecord {
     /// turned on when the check was planned, so it only read.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reading_only: bool,
-    /// An admin tried the step with this change: it answered nothing, and
-    /// nothing followed.
+    /// A trial of the step with a change that does not stand there: its answer
+    /// is only shown.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub trial: bool,
 }

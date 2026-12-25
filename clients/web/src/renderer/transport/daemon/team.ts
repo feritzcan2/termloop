@@ -118,15 +118,15 @@ export function daemonTeam(current: () => Live | null): TeamPort {
       await send(live, "playbook.checkAgain", { projectId, taskId, milestoneId });
       return null;
     }),
-    tryStep: (projectId, taskId, milestoneId) => attempt("Trying the step", async (live) => {
+    tryStep: (projectId, taskId, milestoneId) => attempt("Running the trial", async (live) => {
       await send(live, "playbook.tryStep", { projectId, taskId, milestoneId });
       return null;
     }),
-    tryAction: (projectId, taskId, milestoneId, answer, kind) => attempt("Trying the action", async (live) => {
+    tryAction: (projectId, taskId, milestoneId, answer, kind) => attempt("Running the trial", async (live) => {
       await send(live, "playbook.tryAction", { projectId, taskId, milestoneId, answer, kind });
       return null;
     }),
-    setStepTrial: (projectId, milestoneId, action, on) => attempt(on ? "Trying it again" : "Turning the trial off", async (live) => {
+    setStepTrial: (projectId, milestoneId, action, on) => attempt(on ? "Turning the trial on" : "Turning the trial off", async (live) => {
       await send(live, "playbook.stepTrialSet", { projectId, milestoneId, ...action ?? {}, on });
       return null;
     }),

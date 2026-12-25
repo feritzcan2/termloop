@@ -26,9 +26,9 @@ export interface TeamPort {
   allowOutsideTools(allowed: readonly string[], expectedRevision: number, /** Absent leaves them as they are. */ allowedServices?: readonly string[]): Promise<TeamResult<OutsideToolUpdateResult>>;
   /** Has a step asked now about one change. */
   checkAgain(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
-  /** Has a step's agent look at one change, with nothing following from it. */
+  /** Runs the trial of the agent that answers a step with one change. */
   tryStep(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
-  /** Carries out one action of a step for one change, for real. */
+  /** The same for one action of a step, which is really carried out. */
   tryAction(projectId: string, taskId: string, milestoneId: string, answer: PlaybookStepAnswer, kind: PlaybookStepActionKind): Promise<TeamResult<null>>;
   /** Turns the trial of one of a step's agents off, or has its next run be
       one. Without an action it is the agent that answers. */

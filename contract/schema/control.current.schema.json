@@ -6690,8 +6690,8 @@
         "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "stepTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "actionName": { "description": "What a step's action does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 400 },
-        "trial": { "description": "True for a check that only tried its step, so that nothing followed from it, and for an action a person tried.", "type": "boolean" },
-        "first": { "description": "True for the trial of its step's agent: its own first run, which counts like any other.", "type": "boolean" },
+        "trial": { "description": "True for a trial that did not count, so that nothing followed from it, and for the trial of an action a person started.", "type": "boolean" },
+        "first": { "description": "True for the trial of its step's agent that counts like any other run.", "type": "boolean" },
         "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
@@ -22428,7 +22428,7 @@
     "playbookTryStepParams": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookTryStepParams",
-      "description": "Has the agent of a step look at a pull request's Task now, wherever that Task stands, without anything following from it: no answer is stored, the Task does not move, and no action, fixer, or message starts. The trial and what came of it are in playbook.runtime's stepTrials. Refused while the step is being tried, and for a step no agent answers.",
+      "description": "Runs the trial of the agent that answers a step now, with a pull request's Task. Where the Task waits for that answer the run is the step's ordinary check and counts. Wherever else it stands, and once it moved on meanwhile, the answer is only shown: none is stored, the Task does not move, and no action, fixer, or message starts. Then a helper may look for the best way to do it; the way known so far stays until another is proven. The trial is in playbook.runtime's stepTrials. Refused while a trial of this agent is at work, its helper included, and for a step no agent answers.",
       "type": "object",
       "additionalProperties": false,
       "required": ["projectId", "taskId", "milestoneId"],
@@ -22447,13 +22447,14 @@
       "required": ["trialId", "stateRevision"],
       "properties": {
         "trialId": { "description": "The id of its entry in stepTrials.", "type": "string", "minLength": 1, "maxLength": 128 },
+        "counts": { "description": "Whether the Task waits for this answer. It is only shown after all once the Task moves on before it comes. Absent from an older server, where none counts.", "type": "boolean" },
         "stateRevision": { "type": "integer", "minimum": 0, "x-rust-type": "u64" }
       }
     },
     "playbookTryActionParams": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookTryActionParams",
-      "description": "Carries out one action of a step for a pull request's Task now, wherever that Task stands. It is done for real, exactly as after an answer: the message is sent, the comment posted, the pull request opened. The Task does not move and does not wait for it. It is in playbook.runtime's actionTrials. Refused while the same action is being tried.",
+      "description": "Runs the trial of one action of a step for a pull request's Task now, wherever that Task stands. It is done for real, exactly as after an answer: the message is sent, the comment posted, the pull request opened. The Task does not move and does not wait for it. It is never repeated by itself; a helper may look for the best way to do it. It is in playbook.runtime's actionTrials. Refused while a trial of the same action is at work, its helper included.",
       "type": "object",
       "additionalProperties": false,
       "required": ["projectId", "taskId", "milestoneId", "answer", "kind"],
@@ -22540,7 +22541,7 @@
     "playbookStepLearningDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookStepLearningDto",
-      "description": "The trial of one of a step's agents: its first run, which is an ordinary one, and what a helper learned from it.",
+      "description": "The trial of one of a step's agents: its own first run, or one a person started, and what a helper learned from it.",
       "type": "object",
       "additionalProperties": false,
       "required": ["state"],
@@ -22558,7 +22559,7 @@
     "playbookStepTrialSetParams": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookStepTrialSetParams",
-      "description": "Turns the trial of one of a step's agents off, or has it tried again: then what was learned is removed and its next run is the trial. Nothing is started by this. Refused while the trial is at work.",
+      "description": "Turns the trial of one of a step's agents off, or on: then its next run is the trial. What was learned stays. Nothing is started by this. Refused while the trial is at work.",
       "type": "object",
       "additionalProperties": false,
       "required": ["projectId", "milestoneId", "on"],
@@ -22584,7 +22585,7 @@
     "playbookStepTrialDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookStepTrialDto",
-      "description": "One trial of a step. It is no answer of the step.",
+      "description": "One trial of a step.",
       "type": "object",
       "additionalProperties": false,
       "required": ["id", "milestoneId", "taskId", "taskTitle", "outcome", "startedAtEpochMs", "hasRun"],
@@ -22597,7 +22598,7 @@
         "startedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "finishedAtEpochMs": { "description": "Absent while it runs, like evidence.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "evidence": { "description": "What the agent said, or why it said nothing. Untrusted.", "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
-        "first": { "description": "true: the step's own first run, whose answer counts. Absent for one a person asked for.", "type": "boolean" },
+        "first": { "description": "true: the step's own check, whose answer counts. Absent for one that is only shown.", "type": "boolean" },
         "hasRun": { "description": "Whether agentRun.get has it, as a check with this id. False before its agent starts and when that never happened.", "type": "boolean" }
       }
     },
@@ -23699,7 +23700,7 @@
           "items": { "$ref": "#/$defs/playbookStepTrialDto" }
         },
         "actionTrials": {
-          "description": "What actions did or wait for that a person tried, the newest first and at most five for one action. No answer asked for them, so they are not in actionRuns. Absent when there was none.",
+          "description": "What actions did or wait for in a trial, the newest first and at most five for one action. No answer asked for them, so they are not in actionRuns. Absent when there was none.",
           "type": "array",
           "maxItems": 200,
           "items": { "$ref": "#/$defs/playbookActionRunDto" }

@@ -123,3 +123,49 @@ fn work_that_pushed_nothing_runs_again_and_what_was_pushed_never_does() {
     flow.advance();
     assert_eq!(flow.work().len(), 1);
 }
+
+#[test]
+fn a_trial_by_hand_gets_its_helper_and_never_pushes_twice() {
+    let mut flow = answered_no();
+    let project = flow.working.run.project.clone();
+    let playbook = flow.runtime().store.playbook_for_project(&project);
+    let step = playbook.unwrap().milestones[0].id.clone();
+    let params = json!({
+        "projectId": project, "taskId": TASK, "milestoneId": step,
+        "answer": "no", "kind": "pullRequest",
+    });
+    // The step's own one is over first.
+    let run_id = flow.agent_starts();
+    flow.look();
+    let refused = flow.runtime().handle("playbook.tryAction", params.clone());
+    assert!(matches!(refused, Err(crate::CoreError::InvalidParams(_))));
+    flow.runtime().fail_agent_work_launch(&run_id);
+    flow.advance();
+    flow.look();
+    // Its helper is at work, too.
+    assert_eq!(flow.trial().state, State::Helping);
+    let refused = flow.runtime().handle("playbook.tryAction", params.clone());
+    assert!(matches!(refused, Err(crate::CoreError::InvalidParams(_))));
+    assert!(flow.helper());
+    let missing = json!({"missing": "The agent needs a database."});
+    submits(flow.runtime(), missing);
+    assert_eq!(flow.trial().state, State::Failed);
+
+    flow.runtime().handle("playbook.tryAction", params).unwrap();
+    assert!(flow.trial().by_hand);
+    let works = flow.work().len();
+    flow.advance();
+    assert_eq!(flow.work().len(), works + 1);
+    let run_id = flow.agent_starts();
+    flow.runtime().fail_agent_work_launch(&run_id);
+    flow.advance();
+    flow.look();
+    assert_eq!(flow.trial().state, State::Helping);
+    assert!(flow.helper());
+    submits(flow.runtime(), json!({"way": way("npm test")}));
+    let trial = flow.trial();
+    assert_eq!(trial.state, State::Done);
+    assert!(trial.way.is_some());
+    flow.advance();
+    assert_eq!(flow.work().len(), works + 1);
+}

@@ -292,6 +292,16 @@ pub struct PlaybookStepTrial {
     /// Runs that began before say nothing about this trial, and once it is
     /// settled, only what ended later counts.
     pub since_epoch_ms: u64,
+    /// A person started it for a chosen change.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub by_hand: bool,
+    /// The change does not stand at the step, so that what its run says is
+    /// only shown.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub only_shown: bool,
+    /// It was turned off when a person started it, and is again afterwards.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub stays_off: bool,
     /// The runs of this trial, its repeats included, the oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub runs: Vec<String>,
@@ -338,6 +348,9 @@ impl PlaybookStepTrial {
             asked_for,
             state: PlaybookStepTrialState::Open,
             since_epoch_ms: now,
+            by_hand: false,
+            only_shown: false,
+            stays_off: false,
             runs: Vec::new(),
             task_id: None,
             technical: false,
@@ -349,6 +362,27 @@ impl PlaybookStepTrial {
             way: None,
             usage: PlaybookStepUsage::default(),
         }
+    }
+
+    /// A run of it is at work, or its helper.
+    pub fn is_at_work(&self) -> bool {
+        matches!(
+            self.state,
+            PlaybookStepTrialState::Running | PlaybookStepTrialState::Helping
+        )
+    }
+
+    /// Ends it as `state`, or turned off where it was before a person started
+    /// it. From here on it is watched like any other.
+    pub fn settle(&mut self, state: PlaybookStepTrialState) {
+        self.state = if self.stays_off {
+            PlaybookStepTrialState::Off
+        } else {
+            state
+        };
+        self.by_hand = false;
+        self.only_shown = false;
+        self.stays_off = false;
     }
 
     pub fn may_repeat(&self) -> bool {

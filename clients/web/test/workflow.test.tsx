@@ -16,7 +16,7 @@ import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js"
 import { fixtureActProposal, fixtureCommentProposal, fixtureGitHubProposal, fixturePathProposal, fixtureProposal, fixtureWorkflow } from "../src/renderer/transport/fixture/fixture-workflow.js";
 import { createFixtureTransport } from "../src/renderer/transport/fixture/fixture-transport.js";
 import { App } from "../src/renderer/ui/App.js";
-import type { TryAction, TryStep } from "../src/renderer/ui/TryStep.js";
+import type { RunActionTrial, RunStepTrial } from "../src/renderer/ui/RunTrial.js";
 import { WorkflowView } from "../src/renderer/ui/Workflow.js";
 
 const NOW = Date.UTC(2026, 11, 22, 12, 0);
@@ -40,7 +40,7 @@ afterEach(async () => {
   window.location.hash = "";
 });
 
-type Shown = Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto | null; admin?: boolean; port?: Partial<WorkflowPort>; ask?: WorkflowAsk; taskId?: string; onTryStep?: TryStep; onTryAction?: TryAction }>;
+type Shown = Readonly<{ project?: typeof PAYMENTS; playbook?: PlaybookDto | null; admin?: boolean; port?: Partial<WorkflowPort>; ask?: WorkflowAsk; taskId?: string; onRunStepTrial?: RunStepTrial; onRunActionTrial?: RunActionTrial }>;
 
 /** The page over the fixture, with an assistant that stands as `port` says. */
 async function show(options: Shown = {}) {
@@ -51,7 +51,7 @@ async function show(options: Shown = {}) {
     ...fixtureWorkflow({ admin: true, actor: { kind: "local" }, playbookOf: () => playbook, putPlaybook: () => {}, putAgents: () => {}, now: () => NOW, answerAfterMs: 60_000 }),
     ...options.port,
   };
-  await act(async () => root.render(createElement(WorkflowView, { project: { ...project, playbook }, agents: AGENTS, access: { port, admin, connected: true }, ask: options.ask, taskId: options.taskId, onTryStep: options.onTryStep ?? null, onTryAction: options.onTryAction ?? null, now: NOW })));
+  await act(async () => root.render(createElement(WorkflowView, { project: { ...project, playbook }, agents: AGENTS, access: { port, admin, connected: true }, ask: options.ask, taskId: options.taskId, onRunStepTrial: options.onRunStepTrial ?? null, onRunActionTrial: options.onRunActionTrial ?? null, now: NOW })));
 }
 
 const lines = () => [...host.querySelectorAll<HTMLElement>("section.line")];
@@ -340,7 +340,7 @@ describe("the lines", () => {
     // Only its own runs, not those of the comment beside it.
     expect([...side()!.querySelectorAll(".step-actions > :first-child")].map(said)).toEqual(["Technical error 1", "Done 1"]);
     expect(said(side()!.querySelector(".step-told summary"))).toBe("What the default agent is told");
-    expect(button("Try this step")).toBeUndefined();
+    expect(button("Run trial")).toBeUndefined();
     await press(button("Merged to main"));
     expect(said(side()!.querySelector("h3"))).toBe("Merged to main");
 
@@ -350,53 +350,53 @@ describe("the lines", () => {
     expect(side()!.textContent).toContain("What Code Fixer is told");
   });
 
-  it("tries an action for real, and shows it as a test that no card counts", async () => {
+  it("runs the trial of an action for real, and no card counts it", async () => {
     const tried: unknown[] = [];
-    const onTryAction: TryAction = async (at) => { tried.push(at); return null; };
+    const onRunActionTrial: RunActionTrial = async (at) => { tried.push(at); return null; };
     const step = MOBILE.playbook!.milestones[1]!.id;
     const tell = () => beside(1).querySelectorAll<HTMLElement>(".line-act h4 button")[1]!;
-    await show({ project: MOBILE, onTryAction });
+    await show({ project: MOBILE, onRunActionTrial });
     await press(tell());
-    await press(button("Try this action"));
-    const form = side()!.querySelector(".step-try")!;
+    await press(button("Run trial"));
+    const form = side()!.querySelector(".step-trial-form")!;
     expect(form.textContent).toContain("The agent really does it. The change does not move.");
     const taskId = form.querySelector("select")!.value;
-    await press(button("Try"));
+    await press(form.querySelector("button")!);
     expect(tried).toEqual([{ projectId: "proj-mobile", taskId, milestoneId: step, answer: "yes", kind: "agent" }]);
 
     const before = [...host.querySelectorAll(".line-card")].map(said);
     const trial = { id: "try-1", taskId, milestoneId: step, milestoneTitle: "Merged", kind: "agent" as const, answer: "yes" as const, name: "Tell Dana in Chat", headCommit: "a".repeat(40), state: "done" as const, createdAtEpochMs: NOW - 90_000, finishedAtEpochMs: NOW - 60_000, message: "Told Dana.", pullRequests: [{ number: 12, url: "https://github.com/a/b/pull/12" }] };
     const project = { ...MOBILE, runtime: { ...MOBILE.runtime!, actionTrials: [trial, { ...trial, id: "other", kind: "comment" as const }] } };
-    await show({ project, onTryAction });
+    await show({ project, onRunActionTrial });
     expect([...host.querySelectorAll(".line-card")].map(said)).toEqual(before);
     const tests = side()!.querySelector(".step-trials")!;
     expect([...tests.querySelectorAll(".step-action-what")].map(said)).toEqual(["Done1m ago"]);
     expect(tests.textContent).toContain("Told Dana.");
     expect([...tests.querySelectorAll("a")].map((link) => link.getAttribute("href")).slice(1)).toEqual(["#/runs/proj-mobile/action/try-1", "https://github.com/a/b/pull/12"]);
-    // A fixer has no action of its own to try.
+    // A fixer has no trial.
     await press(beside(0).querySelector<HTMLElement>(":scope > .line-ways > .line-way:last-child .line-act h4 button")!);
-    expect(button("Try this action")).toBeUndefined();
+    expect(button("Run trial")).toBeUndefined();
   });
 
-  it("tries a step with a chosen change, and shows what came of it as a test", async () => {
+  it("runs the trial of a step with a chosen change, says whether it counts, and shows what came of it", async () => {
     const tried: unknown[] = [];
-    let answer: string | null = "Trying the step failed: this step is being tried right now";
-    const onTryStep: TryStep = async (at) => { tried.push(at); return answer; };
+    let answer: string | null = "Running the trial failed: a trial of this is at work right now";
+    const onRunStepTrial: RunStepTrial = async (at) => { tried.push(at); return answer; };
     const step = MOBILE.playbook!.milestones[0]!.id;
-    await show({ project: MOBILE, onTryStep });
+    await show({ project: MOBILE, onRunStepTrial });
     await open(0);
-    expect(side()!.querySelector(".step-trials, .step-try")).toBeNull();
-    await press(button("Try this step"));
-    const form = side()!.querySelector(".step-try")!;
-    expect(form.textContent).toContain("The change does not move, and none of the actions after the answer run.");
+    expect(side()!.querySelector(".step-trials, .step-trial-form")).toBeNull();
+    await press(button("Run trial"));
+    const form = side()!.querySelector(".step-trial-form")!;
     const choice = form.querySelector("select")!;
     const last = choice.options[choice.options.length - 1]!.value;
     await act(async () => { choice.value = last; choice.dispatchEvent(new Event("change", { bubbles: true })); });
-    await press(button("Try"));
+    expect(form.textContent).toContain("The answer is only shown. The change does not move.");
+    await press(form.querySelector("button")!);
     expect(tried).toEqual([{ projectId: "proj-mobile", taskId: last, milestoneId: step }]);
-    expect(said(form.querySelector("[role=alert]"))).toContain("being tried right now");
+    expect(said(form.querySelector("[role=alert]"))).toContain("at work right now");
     answer = null;
-    await press(button("Try"));
+    await press(form.querySelector("button")!);
     expect(form.querySelector("[role=alert]")).toBeNull();
 
     const counts = cards().map(said);
@@ -404,22 +404,22 @@ describe("the lines", () => {
     const over = { ...trial, id: "t1", taskId: "gone", outcome: "blocked" as const, finishedAtEpochMs: NOW - 5 * 60_000, evidence: "No test for it." };
     const failed = { ...over, id: "t0", outcome: "failed" as const, hasRun: false, evidence: "Every work folder is in use." };
     const project = { ...MOBILE, runtime: { ...MOBILE.runtime!, stepTrials: [trial, over, failed, { ...over, id: "other", milestoneId: "another" }] } };
-    await show({ project, onTryStep });
-    // A test is no answer: no card counts it.
+    await show({ project, onRunStepTrial });
+    // A trial that did not count is no answer: no card counts it.
     expect(cards().map(said)).toEqual(counts);
     const tests = side()!.querySelector(".step-trials")!;
-    expect([...tests.querySelectorAll(".step-action-what")].map(said)).toEqual(["Running1m ago", "No5m ago", "Did not finish5m ago"]);
+    expect([...tests.querySelectorAll(".step-action-what")].map(said)).toEqual(["Running1m ago", "No, did not count5m ago", "Did not finish, did not count5m ago"]);
     expect([...tests.querySelectorAll("a")].filter((link) => /agent|run/.test(said(link))).map((link) => [said(link), link.getAttribute("href")])).toEqual([["Watch the agent", "#/runs/proj-mobile/check/t2"], ["See the run", "#/runs/proj-mobile/check/t1"]]);
     expect(tests.querySelector("details")!.textContent).toContain("No test for it.As it was");
-    expect((button("Trying…") as HTMLButtonElement).disabled).toBe(true);
+    expect((button("Running…") as HTMLButtonElement).disabled).toBe(true);
 
-    // TermLoop itself answers this one, and a viewer only sees the tests.
+    // TermLoop itself answers this one, and a viewer only sees the trials.
     await open(1);
-    expect(button("Try this step")).toBeUndefined();
+    expect(button("Run trial")).toBeUndefined();
     await show({ project, admin: false });
     await open(0);
     expect(side()!.querySelector(".step-trials")).not.toBeNull();
-    expect(button("Try this step")).toBeUndefined();
+    expect(button("Run trial")).toBeUndefined();
   });
 
   it("lets a viewer look at everything and ask for nothing", async () => {

@@ -103,8 +103,11 @@ struct PendingStewardWake {
 #[derive(Default)]
 pub(crate) struct TrackerRuntimeState {
     health: HashMap<String, TrackerHealth>,
-    /// Trials of a step, by check. Never among the checks of its Routine.
+    /// Trials that are only shown, by check. Never among the checks of their
+    /// Routine.
     step_trials: HashMap<String, step_trials::StepTrial>,
+    /// Checks a person asked for as a trial, until the server starts them.
+    requested_trials: Vec<StewardRoutineClaim>,
     reports: VecDeque<TrackerReport>,
     next_due_epoch_ms: HashMap<String, u64>,
     pending_steward_wakes: HashMap<String, PendingStewardWake>,

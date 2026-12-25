@@ -116,7 +116,7 @@ export function runView(run: AgentRunDto, snapshot: TeamsSnapshot, now: number):
     pullRequest: run.pullRequestNumber === undefined ? null : `#${run.pullRequestNumber}`,
     taskId: run.taskId !== undefined && project?.tasks.some((task) => task.id === run.taskId) ? run.taskId : null,
     at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120) || (run.channelName ? `Slack ${channelLabel(run.channelName)}` : run.kind === "containerHelp" ? "Docker setup" : ""),
-    label: run.trial ? `Test: ${outcome.label}` : run.first ? `Trial: ${outcome.label}` : (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? (run.kind === "setup" && run.outcome === "waiting" ? "Needs a password" : outcome.label),
+    label: run.trial || run.first ? `Trial: ${outcome.label}` : (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? (run.kind === "setup" && run.outcome === "waiting" ? "Needs a password" : outcome.label),
     // Nobody has to act on an answer in a chat.
     tone: run.kind === "containerHelp" && run.outcome === "replied" ? "passed" : outcome.tone,
     over,
@@ -191,8 +191,8 @@ export type RunDetailView = RunView & Readonly<{
 function causeOf(detail: AgentRunGetResult): string {
   const { run, workflow } = detail;
   const step = cleanLine(workflow?.milestoneTitle ?? run.stepTitle, 200);
-  if (run.trial && run.kind !== "check") return `An admin tried this action of "${step}" with this change. The change did not move.`;
-  if (run.trial) return `An admin tried "${step}" with this change. The change did not move, and nothing followed.`;
+  if (run.trial && run.kind !== "check") return `A trial of this action of "${step}". The change did not move.`;
+  if (run.trial) return `A trial of "${step}". The answer was only shown, and the change did not move.`;
   if (workflow) return `The workflow asked for it, after "${step}" was answered ${workflow.answer} for #${workflow.pullRequestNumber}.`;
   if (detail.requestedBy) return `Asked by ${actorLabel(detail.requestedBy)}, through ${workSourceLabel(detail.source)}.`;
   if (detail.conversation) return detail.conversation === "continued" ? "The agent went on with its earlier conversation." : "The earlier conversation could not be continued, so the agent read the whole thread again.";

@@ -119,6 +119,8 @@ describe("what the menu lists", () => {
   it("names the step a check answers, as not every check is a review", () => {
     const check = (outcome: "running" | "queued") => ({ id: outcome, kind: "check", projectId: "p", outcome, atEpochMs: NOW, stepTitle: "Unit tests", pullRequestNumber: 412 }) as AgentRunDto;
     expect(activeWork("p", { ...NOTHING, runs: [check("running"), check("queued")] }).map(({ words }) => words)).toEqual(["Unit tests #412", "Waiting to run Unit tests #412"]);
+    const trials = [{ ...check("running"), first: true }, { ...check("queued"), trial: true }];
+    expect(activeWork("p", { ...NOTHING, runs: trials }).map(({ words }) => words)).toEqual(["Trial: Unit tests #412", "Trial: Waiting to run Unit tests #412"]);
   });
 });
 

@@ -12,12 +12,12 @@ export type StepWay = Readonly<{
   seenAt: string;
 }>;
 
-/** The first run of one of a step's agents, and what was learned from it. */
+/** The trial of one of a step's agents, and what was learned from it. */
 export type StepLearning = Readonly<{
-  /** open: its next run is the trial. trying: it runs, or the helper works on
-      it. */
-  state: "open" | "off" | "trying" | "failed" | "done";
-  /** What is missing, in one sentence. */
+  /** open: its next run is the trial. running: it runs, or the helper works
+      on it. */
+  state: "open" | "off" | "running" | "failed" | "done";
+  /** What is missing, in one sentence. Empty while it runs again. */
   missing: string;
   /** What only a person can change. */
   proposal: string;
@@ -26,7 +26,7 @@ export type StepLearning = Readonly<{
   usual: string;
 }>;
 
-const STATES: Record<PlaybookStepLearningDto["state"], StepLearning["state"]> = { open: "open", off: "off", running: "trying", helping: "trying", done: "done", failed: "failed" };
+const STATES: Record<PlaybookStepLearningDto["state"], StepLearning["state"]> = { open: "open", off: "off", running: "running", helping: "running", done: "done", failed: "failed" };
 const TEXT_MAX = 600;
 
 const same = (row: Readonly<Pick<PlaybookStepLearningDto, "answer" | "kind">>, act: ActRef | null) => act ? row.answer === act.answer && row.kind === act.kind : row.kind === undefined;
@@ -40,10 +40,11 @@ export function stepLearning(step: Pick<PlaybookMilestoneDto, "trials">, act: Ac
     ...row.usualSeconds === undefined ? [] : [formatDuration(0, row.usualSeconds * 1_000)],
     ...row.usualMemoryMb === undefined ? [] : [memory(row.usualMemoryMb)],
   ].join(", ");
+  // A state this page does not know is over.
+  const state = STATES[row.state] ?? "done";
   return {
-    // A state this page does not know is over.
-    state: STATES[row.state] ?? "done",
-    missing: cleanText(row.missing, TEXT_MAX),
+    state,
+    missing: state === "failed" || state === "off" ? cleanText(row.missing, TEXT_MAX) : "",
     proposal: cleanText(row.proposal, TEXT_MAX),
     way: row.way ? stepWay(row.way) : null,
     usual: usual && `Usually ${usual}`,

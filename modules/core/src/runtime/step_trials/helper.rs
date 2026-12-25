@@ -14,24 +14,26 @@ use std::sync::Arc;
 
 use termloop_domain::{
     AgentRun, AgentRunActivityKind, ProjectRunEnvironment, STEP_TRIAL_TEXT_MAX_BYTES,
-    StepHelpRecord, StepHelpState, SubmissionAnswer, TeamAgentPermission, may_not_be_public,
+    StepHelpRecord, StepHelpState, TeamAgentPermission,
 };
 use termloop_invocation::{
     StepHelperCommand, StepHelperContext, StepHelperRun, StepHelperStep, ToldStepWay,
 };
 use termloop_teams_containers::RunContainer;
-use termloop_teams_containers::journals::RunJournals;
 
 use super::*;
 use crate::McpPrincipal;
-use crate::runtime::playbook_evaluation::environment_setup::agent::proves_nothing;
 use crate::runtime::playbook_evaluation::workspace::fixer_lease::FIXER_WORKSPACE_FAILED;
-use crate::runtime::playbook_evaluation::workspace::proof_run::{ProofRun, Unproven};
+use crate::runtime::playbook_evaluation::workspace::proof_run::ProofRun;
 use crate::runtime::playbook_evaluation::workspace::{EvaluationWorkspacePlan, PreparedEvaluation};
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use termloop_domain::AgentLaunchSelection;
 
-const SUBMISSIONS_MAX: u32 = 4;
+mod submission;
+
+use submission::Submission;
+pub use submission::{StepWayCall, StepWayOutcome, StepWayProof};
+
 /// Helpers that may begin for one run without coming to an end.
 const BEGUN_MAX: u32 = 3;
 /// The pause before a helper that lacks something is tried again.
@@ -41,7 +43,6 @@ const FAILED_RETRY_MS: u64 = 5 * 60 * 1_000;
 
 const NOT_FOUND_OUT: &str = "The agent could not finish this step on the server, and no way around it was found. An admin should look at its run.";
 const NEEDS_ENVIRONMENT: &str = "The Project's environment has to be set up again";
-const OVER: &str = "This help is over. Stop.";
 
 #[derive(Default)]
 pub(crate) struct StepHelpers {
@@ -126,91 +127,6 @@ impl StepHelpPreparation {
             prepared: self.workspace.prepare_to_prove().ok(),
         }
     }
-}
-
-#[derive(Clone, Default, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Submission {
-    way: Option<PlaybookStepWay>,
-    #[serde(default)]
-    ended_for_technical_reason: bool,
-    environment_lacks: Option<String>,
-    missing: Option<String>,
-    proposal: Option<String>,
-}
-
-/// What became of a call that submits a way.
-pub enum StepWayCall {
-    Answered(Value),
-    /// To be proven outside the core lock, then settled.
-    Proves(Box<StepWayProof>),
-}
-
-pub struct StepWayProof {
-    run_id: String,
-    submission: Submission,
-    way: PlaybookStepWay,
-    proof: ProofRun,
-    journals: RunJournals,
-    number: u64,
-}
-
-pub struct StepWayOutcome(Result<(), Unproven>);
-
-impl StepWayOutcome {
-    /// The proof itself stopped unexpectedly.
-    pub fn unknown() -> Self {
-        Self(Err(Unproven::NotTried))
-    }
-}
-
-impl StepWayProof {
-    /// Blocking, for as long as its commands take.
-    pub fn execute(&self) -> StepWayOutcome {
-        StepWayOutcome(self.proof.repeats(&self.way))
-    }
-}
-
-fn answer(status: &str, reason: Option<&str>, output: Option<&str>, left: u32) -> Value {
-    let mut answer = json!({ "status": status, "submissionsLeft": left });
-    if let Some(reason) = reason {
-        answer["reason"] = one_line(reason, 1_000).into();
-    }
-    if let Some(output) = output {
-        answer["output"] = termloop_domain::bounded_excerpt(output, 8_000).into();
-    }
-    answer
-}
-
-/// Why this cannot be kept, seen without running anything.
-fn unusable(submission: &Submission) -> Option<String> {
-    let texts = [
-        &submission.environment_lacks,
-        &submission.missing,
-        &submission.proposal,
-    ];
-    let way = submission.way.as_ref();
-    if texts
-        .into_iter()
-        .flatten()
-        .chain(way.into_iter().flat_map(PlaybookStepWay::texts))
-        .any(|text| may_not_be_public(text))
-    {
-        return Some(
-            "It seems to hold a password, a token, or an e-mail address. Leave that out.".into(),
-        );
-    }
-    let way = way?;
-    way.problem().or_else(|| {
-        way.commands
-            .iter()
-            .enumerate()
-            .find_map(|(index, command)| {
-                proves_nothing(&command.command)
-                    .map(|problem| format!("command {}: {problem}", index + 1))
-            })
-            .or_else(|| super::left_out::shows_nothing(way))
-    })
 }
 
 impl CoreRuntime {
@@ -613,176 +529,6 @@ impl CoreRuntime {
         true
     }
 
-    /// Takes what a helper hands over. A way with commands is proven first.
-    pub fn plan_step_way(&mut self, token: &str, params: Value) -> Result<StepWayCall, CoreError> {
-        let run_id = self
-            .step_help_of(token)
-            .ok_or(CoreError::CapabilityDenied)?;
-        let submission: Submission = serde_json::from_value(params)
-            .map_err(|_| CoreError::InvalidParams("way of a step".into()))?;
-        let now = termloop_platform::current_epoch_ms();
-        let run = self
-            .step_helpers
-            .runs
-            .get_mut(&run_id)
-            .ok_or(CoreError::CapabilityDenied)?;
-        let left = SUBMISSIONS_MAX.saturating_sub(run.submissions);
-        let refused = |reason: &str| {
-            Ok(StepWayCall::Answered(answer(
-                "refused",
-                Some(reason),
-                None,
-                left,
-            )))
-        };
-        if run.submitting {
-            return refused("Another submission is being tried. Wait for its answer.");
-        }
-        // It costs none: nothing ran for it.
-        if let Some(problem) = unusable(&submission) {
-            return refused(&problem);
-        }
-        let place = run.place.clone();
-        let silent = submission
-            .way
-            .as_ref()
-            .zip(self.known_way(&place))
-            .and_then(|(way, known)| way.leaves_out_in_silence(&known.way));
-        if let Some(problem) = silent {
-            return refused(&problem);
-        }
-        if let Some(lacks) = &submission.environment_lacks {
-            let asked_before = self
-                .trial_at(&place)
-                .is_none_or(|(_, trial)| trial.asked_for_setup);
-            if !asked_before && self.set_up_environment_with(&place.project_id, lacks) {
-                self.wait_for_the_setup(&run_id, &submission, now);
-                return Ok(StepWayCall::Answered(answer("noted", None, None, 0)));
-            }
-            if submission.way.is_none() && submission.missing.is_none() {
-                return refused(
-                    "The environment cannot be set up anew for this. Find another way, or say in missing what a person has to do.",
-                );
-            }
-        }
-        let way = submission.way.clone().filter(|way| !way.is_empty());
-        let has_commands = way.as_ref().is_some_and(|way| !way.commands.is_empty());
-        let Some(way) = way.filter(|_| has_commands) else {
-            // Words alone get past nothing that stopped the run.
-            let way = submission.way.clone().filter(|way| !way.is_empty());
-            let is_technical = submission.ended_for_technical_reason
-                || self
-                    .trial_at(&place)
-                    .is_some_and(|(_, trial)| trial.technical);
-            if is_technical && submission.missing.is_none() {
-                return refused(
-                    "The run ended for a technical reason: give commands that get past it, or say in missing what a person has to do.",
-                );
-            }
-            self.finish_step_help(&run_id, way, submission, Ok(()), now);
-            return Ok(StepWayCall::Answered(answer("noted", None, None, 0)));
-        };
-        let journals = self.playbook_evaluation.journals().clone();
-        let shown = way
-            .commands
-            .iter()
-            .map(|command| command.command.as_str())
-            .collect::<Vec<_>>()
-            .join("\n");
-        let number = journals.submission_begins(&run_id, &shown);
-        let seen_in = self
-            .step_helpers
-            .runs
-            .get(&run_id)
-            .map(|run| self.environment_identity(run.container.environment()));
-        let run = self
-            .step_helpers
-            .runs
-            .get_mut(&run_id)
-            .ok_or(CoreError::CapabilityDenied)?;
-        let seen_at_commit = Some(run.proof.commit().to_owned());
-        run.submitting = true;
-        run.submissions += 1;
-        Ok(StepWayCall::Proves(Box::new(StepWayProof {
-            proof: run.proof.clone(),
-            run_id,
-            submission,
-            // Said by the server alone.
-            way: PlaybookStepWay {
-                seen_at_commit,
-                seen_at_epoch_ms: Some(now),
-                seen_in,
-                ..way
-            },
-            journals,
-            number,
-        })))
-    }
-
-    /// Takes the outcome of a proof and says what the helper is answered.
-    pub fn settle_step_way(&mut self, proof: &StepWayProof, outcome: StepWayOutcome) -> Value {
-        let now = termloop_platform::current_epoch_ms();
-        let ends = |answer, reason: Option<&str>, output: Option<&str>| {
-            proof
-                .journals
-                .submission_ends(&proof.run_id, proof.number, answer, reason, output);
-        };
-        let wanted = self
-            .step_helpers
-            .runs
-            .get(&proof.run_id)
-            .is_some_and(|run| self.help_is_wanted(run));
-        let Some(run) = self.step_helpers.runs.get_mut(&proof.run_id) else {
-            ends(SubmissionAnswer::Refused, Some(OVER), None);
-            return answer("refused", Some(OVER), None, 0);
-        };
-        run.submitting = false;
-        let left = SUBMISSIONS_MAX.saturating_sub(run.submissions);
-        if !wanted {
-            // Its end is recorded on the next pass.
-            ends(SubmissionAnswer::Refused, Some(OVER), None);
-            return answer("refused", Some(OVER), None, 0);
-        }
-        match outcome.0 {
-            Ok(()) => {
-                ends(SubmissionAnswer::Accepted, None, None);
-                self.finish_step_help(
-                    &proof.run_id,
-                    Some(proof.way.clone()),
-                    proof.submission.clone(),
-                    Ok(()),
-                    now,
-                );
-                answer("saved", None, None, 0)
-            }
-            Err(unproven) => {
-                let (reason, output) = match unproven {
-                    Unproven::NotTried => (
-                        "The server could not try it in a clean container now. Submit it again."
-                            .to_owned(),
-                        None,
-                    ),
-                    Unproven::Failed { reason, output } => (reason, output),
-                };
-                ends(SubmissionAnswer::Refused, Some(&reason), output.as_deref());
-                if left == 0 {
-                    let submission = Submission {
-                        way: None,
-                        ..proof.submission.clone()
-                    };
-                    self.finish_step_help(
-                        &proof.run_id,
-                        None,
-                        submission,
-                        Err("What it found did not work in a clean container."),
-                        now,
-                    );
-                }
-                answer("refused", Some(&reason), output.as_deref(), left)
-            }
-        }
-    }
-
     pub fn fail_step_help_launch(&mut self, run_id: &str, now: u64) {
         let Some(run) = self.let_go_of_step_help(run_id) else {
             return;
@@ -932,12 +678,17 @@ impl CoreRuntime {
                 .filter(|text| !text.is_empty())
         };
         let found_a_way = way.as_ref().is_some_and(|way| !way.commands.is_empty());
-        // Nobody proved again what it leaves out, so that comes back.
-        let known = if self.is_to_be_seen_again(&place.project_id, &step, trial, now) {
-            trial.way.clone().map(PlaybookStepWay::with_all_tests)
-        } else {
-            trial.way.clone()
-        };
+        // Nobody proved again what it leaves out, so that comes back. A trial
+        // a person started takes nothing away: it gets old by itself.
+        let known =
+            if !trial.by_hand && self.is_to_be_seen_again(&place.project_id, &step, trial, now) {
+                trial.way.clone().map(PlaybookStepWay::with_all_tests)
+            } else {
+                trial.way.clone()
+            };
+        // Words alone prove nothing, so they replace no commands that did.
+        let has_commands = |way: &PlaybookStepWay| !way.commands.is_empty();
+        let way = way.filter(|_| found_a_way || !known.as_ref().is_some_and(has_commands));
         let mut trial = PlaybookStepTrial {
             technical: trial.technical
                 || (submission.ended_for_technical_reason && self.was_a_no(place)),
@@ -950,7 +701,14 @@ impl CoreRuntime {
         };
         let missing = text(submission.missing);
         let repeats = trial.technical && found_a_way && self.trial_may_run_again(&step, &trial);
-        if repeats {
+        // The change does not stand there, so the step asks nothing by itself.
+        let shown_again = (repeats && trial.only_shown).then(termloop_platform::generate_opaque_id);
+        let holds_the_change = trial.action.is_none() && !trial.only_shown;
+        let failed = trial.technical && !found_a_way;
+        if let Some(run_id) = &shown_again {
+            trial.state = State::Running;
+            trial.runs.push(run_id.clone());
+        } else if repeats {
             trial.state = State::Running;
             if trial.action.is_some() {
                 // An action keeps its run, so it is counted at once.
@@ -958,15 +716,14 @@ impl CoreRuntime {
             } else {
                 trial.repeats = true;
             }
-        } else if trial.technical && !found_a_way {
-            trial.state = State::Failed;
+        } else if failed {
             trial.missing = missing.or_else(|| Some(NOT_FOUND_OUT.into()));
+            trial.settle(State::Failed);
         } else {
             // What it learnt is there for the next change.
-            trial.state = State::Done;
             trial.technical = false;
+            trial.settle(State::Done);
         }
-        let was_technical = repeats || trial.state == State::Failed;
         let Some(trials) = self.changed_trials(place, |known| *known = trial.clone()) else {
             return;
         };
@@ -978,12 +735,15 @@ impl CoreRuntime {
         {
             return;
         }
-        if let (true, None, Some(task_id)) = (was_technical, trial.action, &trial.task_id) {
+        if let (true, Some(task_id)) = (holds_the_change && (repeats || failed), &trial.task_id) {
             // It was held while the helper looked.
             self.tracker_runtime
                 .release_step_task(&step.routine_id, task_id);
         }
-        if repeats {
+        if let Some(run_id) = shown_again {
+            let task_id = trial.task_id.as_deref().unwrap_or_default();
+            self.show_step_check(&run_id, &place.project_id, &step.id, task_id);
+        } else if repeats {
             self.run_step_again(&place.project_id, &step, &trial, now);
         }
     }
