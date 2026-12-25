@@ -112,6 +112,29 @@ impl CoreRuntime {
         due.into_iter().map(|(_, _, routine)| routine).collect()
     }
 
+    /// What a step check of this Routine is held by. Without a Steward its
+    /// fields stay empty and zero: a step claim never belongs to its Session.
+    pub(super) fn step_capability(
+        &self,
+        routine: &TrackerConfiguration,
+        check_id: String,
+        now_epoch_ms: u64,
+    ) -> TrackerCheckCapability {
+        let steward = self.playbook_steward(&routine.project_id);
+        TrackerCheckCapability {
+            project_id: routine.project_id.clone(),
+            tracker_id: routine.id.clone(),
+            check_id,
+            generation: routine.generation,
+            claimed_at_epoch_ms: now_epoch_ms,
+            deadline_epoch_ms: now_epoch_ms.saturating_add(CHECK_DEADLINE_MAX_MS),
+            steward_generation: steward.as_ref().map_or(0, |steward| steward.generation),
+            steward_session_id: steward
+                .and_then(|steward| steward.executor_session_id)
+                .unwrap_or_default(),
+        }
+    }
+
     /// Claims the next due step check of one Project for one Task, or `None`
     /// when no step is due or the Project's evaluation slots are full.
     pub fn claim_next_playbook_step(
@@ -126,9 +149,6 @@ impl CoreRuntime {
         if !self.playbook_automation_enabled(project_id) {
             return Ok(None);
         }
-        // Without a Steward these stay empty and zero: a step claim never
-        // belongs to a Steward session.
-        let steward = self.playbook_steward(project_id);
         self.initialize_routine_schedules();
         if self.project_step_check_count(project_id) >= PROJECT_STEP_CHECKS_MAX {
             return Ok(None);
@@ -164,18 +184,7 @@ impl CoreRuntime {
             {
                 continue;
             }
-            let capability = TrackerCheckCapability {
-                project_id: project_id.to_owned(),
-                tracker_id: routine.id.clone(),
-                check_id,
-                generation: routine.generation,
-                claimed_at_epoch_ms: now_epoch_ms,
-                deadline_epoch_ms: now_epoch_ms.saturating_add(CHECK_DEADLINE_MAX_MS),
-                steward_generation: steward.as_ref().map_or(0, |steward| steward.generation),
-                steward_session_id: steward
-                    .and_then(|steward| steward.executor_session_id)
-                    .unwrap_or_default(),
-            };
+            let capability = self.step_capability(&routine, check_id, now_epoch_ms);
             self.hold_routine_check(&routine.id, &capability, Some(&step));
             return Ok(Some(StewardRoutineClaim {
                 result: steward_claims::assigned_routine_result(

@@ -272,7 +272,7 @@ impl Run {
         run
     }
 
-    fn refused(&self, token: &str) -> bool {
+    fn refused(&mut self, token: &str) -> bool {
         matches!(
             self.runtime.run_container_of(token),
             Err(CoreError::RunCommandRefused(

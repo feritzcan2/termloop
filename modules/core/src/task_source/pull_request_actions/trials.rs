@@ -1,21 +1,21 @@
-//! An admin's "Try this action": one action of a step is carried out for a
-//! change that need not stand there.
+//! The trial of one action of a step that a person starts for a change, which
+//! need not stand there.
 //!
 //! The run is started and followed like any other, by the same agent with the
-//! same instructions, tools, and recipient. Only its mark tells it apart: the
-//! change does not wait for it, and the action still happens once the step is
-//! really answered.
+//! same instructions, tools, and recipient, and it acts for real, once. Only
+//! its mark tells it apart: the change does not wait for it, and the action
+//! still happens once the step is really answered.
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use termloop_domain::{PlaybookStepProgress, TaskStatus};
+use termloop_domain::{PlaybookStepProgress, TaskStatus, step_trial_action};
 
 use super::*;
 use crate::CoreError;
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct TryAction {
+struct RunTrial {
     project_id: String,
     task_id: String,
     milestone_id: String,
@@ -26,8 +26,8 @@ struct TryAction {
 
 impl CoreRuntime {
     pub(crate) fn try_playbook_action(&mut self, params: Value) -> Result<Value, CoreError> {
-        let params: TryAction = serde_json::from_value(params)
-            .map_err(|_| CoreError::InvalidParams("action to try".into()))?;
+        let params: RunTrial = serde_json::from_value(params)
+            .map_err(|_| CoreError::InvalidParams("action of a trial".into()))?;
         if params
             .expected_revision
             .is_some_and(|revision| revision != self.store.revision())
@@ -59,12 +59,17 @@ impl CoreRuntime {
         .iter()
         .find(|action| action.kind() == params.kind)
         .ok_or(CoreError::NotFound)?;
+        // A comment is TermLoop's own, so there is no agent to learn from.
+        let of_agent = step_trial_action(params.answer, action);
+        if of_agent.is_some() {
+            Self::require_no_trial_at_work(step, of_agent)?;
+        }
         let head = self
             .pull_request_task_head_oid(&params.task_id)
             .filter(|head| valid_commit_oid(head))
             .ok_or_else(|| {
                 CoreError::InvalidParams(
-                    "an action is tried with a pull request whose commit is known".into(),
+                    "a trial needs a pull request whose commit is known".into(),
                 )
             })?;
         self.require_change_is_on(&params.task_id)?;
@@ -77,7 +82,7 @@ impl CoreRuntime {
                 && run.kind == params.kind
         }) {
             return Err(CoreError::InvalidParams(
-                "this action is being tried right now".into(),
+                "a trial of this is at work right now".into(),
             ));
         }
         // Its agent goes on from the answer when there is one.
@@ -102,6 +107,16 @@ impl CoreRuntime {
                 head,
             )
         };
+        if of_agent.is_some() {
+            self.begin_trial_by_hand(
+                &params.project_id,
+                &params.milestone_id,
+                of_agent,
+                &run.id,
+                &params.task_id,
+                true,
+            )?;
+        }
         self.store
             .add_playbook_action_trial(&self.write_authority, run)
             .map_err(store_error)?;

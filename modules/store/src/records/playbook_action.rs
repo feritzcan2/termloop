@@ -71,7 +71,7 @@ fn awaits_its_pull_request(run: &PlaybookActionRun) -> bool {
 }
 
 impl Store {
-    /// Adds an action a person tries, which follows no answer.
+    /// Adds the trial of an action a person started, which follows no answer.
     pub fn add_playbook_action_trial(
         &mut self,
         _authority: &CoreWriteAuthority,

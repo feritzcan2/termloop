@@ -678,12 +678,17 @@ impl CoreRuntime {
                 .filter(|text| !text.is_empty())
         };
         let found_a_way = way.as_ref().is_some_and(|way| !way.commands.is_empty());
-        // Nobody proved again what it leaves out, so that comes back.
-        let known = if self.is_to_be_seen_again(&place.project_id, &step, trial, now) {
-            trial.way.clone().map(PlaybookStepWay::with_all_tests)
-        } else {
-            trial.way.clone()
-        };
+        // Nobody proved again what it leaves out, so that comes back. A trial
+        // a person started takes nothing away: it gets old by itself.
+        let known =
+            if !trial.by_hand && self.is_to_be_seen_again(&place.project_id, &step, trial, now) {
+                trial.way.clone().map(PlaybookStepWay::with_all_tests)
+            } else {
+                trial.way.clone()
+            };
+        // Words alone prove nothing, so they replace no commands that did.
+        let has_commands = |way: &PlaybookStepWay| !way.commands.is_empty();
+        let way = way.filter(|_| found_a_way || !known.as_ref().is_some_and(has_commands));
         let mut trial = PlaybookStepTrial {
             technical: trial.technical
                 || (submission.ended_for_technical_reason && self.was_a_no(place)),
@@ -696,7 +701,14 @@ impl CoreRuntime {
         };
         let missing = text(submission.missing);
         let repeats = trial.technical && found_a_way && self.trial_may_run_again(&step, &trial);
-        if repeats {
+        // The change does not stand there, so the step asks nothing by itself.
+        let shown_again = (repeats && trial.only_shown).then(termloop_platform::generate_opaque_id);
+        let holds_the_change = trial.action.is_none() && !trial.only_shown;
+        let failed = trial.technical && !found_a_way;
+        if let Some(run_id) = &shown_again {
+            trial.state = State::Running;
+            trial.runs.push(run_id.clone());
+        } else if repeats {
             trial.state = State::Running;
             if trial.action.is_some() {
                 // An action keeps its run, so it is counted at once.
@@ -704,15 +716,14 @@ impl CoreRuntime {
             } else {
                 trial.repeats = true;
             }
-        } else if trial.technical && !found_a_way {
-            trial.state = State::Failed;
+        } else if failed {
             trial.missing = missing.or_else(|| Some(NOT_FOUND_OUT.into()));
+            trial.settle(State::Failed);
         } else {
             // What it learnt is there for the next change.
-            trial.state = State::Done;
             trial.technical = false;
+            trial.settle(State::Done);
         }
-        let was_technical = repeats || trial.state == State::Failed;
         let Some(trials) = self.changed_trials(place, |known| *known = trial.clone()) else {
             return;
         };
@@ -724,12 +735,15 @@ impl CoreRuntime {
         {
             return;
         }
-        if let (true, None, Some(task_id)) = (was_technical, trial.action, &trial.task_id) {
+        if let (true, Some(task_id)) = (holds_the_change && (repeats || failed), &trial.task_id) {
             // It was held while the helper looked.
             self.tracker_runtime
                 .release_step_task(&step.routine_id, task_id);
         }
-        if repeats {
+        if let Some(run_id) = shown_again {
+            let task_id = trial.task_id.as_deref().unwrap_or_default();
+            self.show_step_check(&run_id, &place.project_id, &step.id, task_id);
+        } else if repeats {
             self.run_step_again(&place.project_id, &step, &trial, now);
         }
     }

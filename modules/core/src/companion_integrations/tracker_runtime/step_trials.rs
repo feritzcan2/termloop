@@ -1,17 +1,19 @@
-//! An admin's "Try this step": the step's agent really looks at one change,
-//! and nothing follows from what it says.
+//! The checks of a step's trials that a person starts for a change.
 //!
-//! A trial is a claim like any other, so it is launched, watched, and ended
-//! on the way of a real check. It is held apart from the checks of the step's
-//! Routine: whatever schedules, counts, or shows those never sees it, and it
-//! has no answer, wait, or retry of its own. Its receipt says what came of it;
-//! only one that ended before its agent started is told from here.
+//! Where the change waits for the step's answer, the trial is the step's
+//! ordinary check. Elsewhere its answer is only shown: it is a claim like any
+//! other, so it is launched, watched, and ended on the way of a real check,
+//! but held apart from the checks of the step's Routine. Whatever schedules,
+//! counts, or shows those never sees it, and it has no answer, wait, or retry
+//! of its own. Its receipt says what came of it; only one that ended before
+//! its agent started is told from here.
 
 use serde::Deserialize;
 use termloop_domain::{
     PLAYBOOK_EVIDENCE_MAX_BYTES, PlaybookEvaluationOutcome as Outcome, PlaybookGateKind, TaskStatus,
 };
 
+use super::super::playbook_runtime::PlaybookStepAssignment;
 use super::*;
 use crate::runtime::playbook_evaluation::workspace::EvaluationWorkspaceFailure;
 
@@ -19,20 +21,18 @@ use crate::runtime::playbook_evaluation::workspace::EvaluationWorkspaceFailure;
 const SHOWN_PER_STEP: usize = 5;
 
 pub(crate) const STEP_TRIAL_CHANGED: &str =
-    "The step or the pull request changed meanwhile, so this trial stopped. Try it again.";
+    "The step or the pull request changed meanwhile, so this trial stopped. Run it again.";
 
 pub(super) struct StepTrial {
     routine_id: String,
     check: ActiveTrackerCheck,
-    /// Until the server takes it to start its agent.
-    claim: Option<StewardRoutineClaim>,
     /// Why no agent started, and when that was known.
     failure: Option<(String, u64)>,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct TryStep {
+struct RunTrial {
     project_id: String,
     task_id: String,
     milestone_id: String,
@@ -62,31 +62,38 @@ impl TrackerRuntimeState {
     }
 
     /// When a trial needs the server: at once for one nobody took yet, and
-    /// at the deadline of one that runs. One already passed is left to the
-    /// loop's ordinary cadence.
+    /// at the deadline of one that is only shown. One already passed is left to
+    /// the loop's ordinary cadence.
     pub(super) fn trial_due_epoch_ms(&self) -> impl Iterator<Item = u64> {
         let now = termloop_platform::current_epoch_ms();
-        self.step_trials.values().filter_map(move |trial| {
-            if trial.claim.is_some() {
-                return Some(trial.check.claimed_at_epoch_ms);
-            }
+        let requested = self
+            .requested_trials
+            .iter()
+            .filter_map(|claim| Some(claim.capability.as_ref()?.claimed_at_epoch_ms));
+        let running = self.step_trials.values().filter_map(move |trial| {
             Some(trial.check.deadline_epoch_ms)
                 .filter(|deadline| trial.failure.is_none() && *deadline > now)
-        })
+        });
+        requested.chain(running)
     }
 
     pub(super) fn retain_trials(&mut self, routine_exists: impl Fn(&str) -> bool) {
         self.step_trials
             .retain(|_, trial| routine_exists(&trial.routine_id));
+        self.requested_trials.retain(|claim| {
+            let capability = claim.capability.as_ref();
+            capability.is_some_and(|capability| routine_exists(&capability.tracker_id))
+        });
     }
 }
 
 impl CoreRuntime {
-    /// Has the step's agent look at this change now, wherever the change
-    /// stands. A step is tried once at a time.
+    /// Runs the trial of the agent that answers a step, with this change and
+    /// now. Decided here, whether its answer counts: only where the change
+    /// waits for it. A check that already runs for it becomes the trial.
     pub(crate) fn try_playbook_step(&mut self, params: Value) -> Result<Value, CoreError> {
-        let params: TryStep = serde_json::from_value(params)
-            .map_err(|_| CoreError::InvalidParams("step to try".into()))?;
+        let params: RunTrial = serde_json::from_value(params)
+            .map_err(|_| CoreError::InvalidParams("step of a trial".into()))?;
         if params
             .expected_revision
             .is_some_and(|revision| revision != self.store.revision())
@@ -108,76 +115,197 @@ impl CoreRuntime {
             || step.milestone.deterministic_check.is_some()
         {
             return Err(CoreError::InvalidParams(
-                "no agent answers this step, so there is nothing to try".into(),
+                "no agent answers this step, so it has no trial".into(),
             ));
         }
         if !self.task_is_pull_request_import(&params.task_id) {
             return Err(CoreError::InvalidParams(
-                "a step is tried with a pull request".into(),
+                "a trial needs a pull request".into(),
             ));
         }
         self.require_change_is_on(&params.task_id)?;
-        let trials = &mut self.tracker_runtime.step_trials;
+        Self::require_no_trial_at_work(&step.milestone, None)?;
+        // One of an earlier question of the step may still run.
         let of_this_step = |trial: &StepTrial| {
             trial.check.step_milestone_id.as_deref() == Some(params.milestone_id.as_str())
         };
-        if trials
-            .values()
-            .any(|trial| of_this_step(trial) && trial.failure.is_none())
-        {
+        self.tracker_runtime
+            .step_trials
+            .retain(|_, trial| !of_this_step(trial) || trial.failure.is_none());
+        if self.tracker_runtime.step_trials.values().any(of_this_step) {
             return Err(CoreError::InvalidParams(
-                "this step is being tried right now".into(),
+                "a trial of this is at work right now".into(),
             ));
         }
-        trials.retain(|_, trial| !of_this_step(trial));
         let routine = self
-            .store
-            .tracker_configurations()
-            .iter()
-            .find(|routine| routine.id == step.milestone.routine_id)
-            .cloned()
+            .tracker_configuration(&step.milestone.routine_id)
             .ok_or(CoreError::NotFound)?;
+        let waits_for_it = self
+            .askable_step_assignment(&routine.id, &params.task_id)
+            .filter(|_| {
+                routine.enabled
+                    && self.playbook_automation_covers_task(&params.project_id, &params.task_id)
+            });
+        let counts = waits_for_it.is_some();
+        // No earlier answer stands in for the one a person asked for.
+        self.forget_answered_steps(std::slice::from_ref(&params.task_id));
+        let running = self
+            .current_step_checks(&routine.id)
+            .into_iter()
+            .find(|check| {
+                counts && self.claimed_step_task_id(check).as_ref() == Some(&params.task_id)
+            });
+        let is_running = running.is_some();
+        let check_id = running.map_or_else(termloop_platform::generate_opaque_id, |check| {
+            check.check_id
+        });
+        self.begin_trial_by_hand(
+            &params.project_id,
+            &params.milestone_id,
+            None,
+            &check_id,
+            &params.task_id,
+            !counts,
+        )?;
+        if !is_running {
+            let step = waits_for_it.unwrap_or(step);
+            self.request_trial_check(&check_id, &routine, &step, counts);
+        }
+        Ok(json!({
+            "trialId": check_id,
+            "counts": counts,
+            "stateRevision": self.store.revision(),
+        }))
+    }
+
+    fn tracker_configuration(&self, routine_id: &str) -> Option<TrackerConfiguration> {
+        let mut routines = self.store.tracker_configurations().iter();
+        routines.find(|routine| routine.id == routine_id).cloned()
+    }
+
+    /// Claims the check and leaves it for the server to start.
+    fn request_trial_check(
+        &mut self,
+        check_id: &str,
+        routine: &TrackerConfiguration,
+        step: &PlaybookStepAssignment,
+        counts: bool,
+    ) {
         let now = termloop_platform::current_epoch_ms();
-        let capability = TrackerCheckCapability {
-            project_id: params.project_id,
-            tracker_id: routine.id.clone(),
-            check_id: termloop_platform::generate_opaque_id(),
-            generation: routine.generation,
-            claimed_at_epoch_ms: now,
-            deadline_epoch_ms: now.saturating_add(CHECK_DEADLINE_MAX_MS),
-            steward_generation: 0,
-            steward_session_id: String::new(),
-        };
+        let capability = self.step_capability(routine, check_id.to_owned(), now);
+        if counts {
+            self.hold_routine_check(&routine.id, &capability, Some(step));
+        } else {
+            let check = self.active_check(&capability, Some(step));
+            self.hold_shown_check(&routine.id, check);
+        }
         let claim = StewardRoutineClaim {
-            result: steward_claims::assigned_routine_result(
-                &routine,
-                &capability,
-                now,
-                Some(&step),
-            ),
-            capability: Some(capability.clone()),
+            result: steward_claims::assigned_routine_result(routine, &capability, now, Some(step)),
+            capability: Some(capability),
         };
+        self.tracker_runtime.requested_trials.push(claim);
+    }
+
+    fn hold_shown_check(&mut self, routine_id: &str, check: ActiveTrackerCheck) {
         let trial = StepTrial {
-            routine_id: routine.id,
-            check: self.active_check(&capability, Some(&step)),
-            claim: Some(claim),
+            routine_id: routine_id.to_owned(),
+            check,
             failure: None,
         };
         self.tracker_runtime
             .step_trials
-            .insert(capability.check_id.clone(), trial);
-        Ok(json!({ "trialId": capability.check_id, "stateRevision": self.store.revision() }))
+            .insert(trial.check.check_id.clone(), trial);
+    }
+
+    /// Runs a trial that is only shown once more, for the same change.
+    pub(crate) fn show_step_check(
+        &mut self,
+        check_id: &str,
+        project_id: &str,
+        milestone_id: &str,
+        task_id: &str,
+    ) {
+        if let Some(step) = self.step_assignment_for_trial(project_id, milestone_id, task_id)
+            && let Some(routine) = self.tracker_configuration(&step.milestone.routine_id)
+        {
+            self.request_trial_check(check_id, &routine, &step, false);
+        }
+    }
+
+    /// Whether this check is about to start or runs.
+    pub(crate) fn step_check_is_claimed(&self, routine_id: &str, check_id: &str) -> bool {
+        let health = self.tracker_runtime.health.get(routine_id);
+        health.is_some_and(|health| health.check(check_id).is_some())
+            || self
+                .tracker_runtime
+                .trial_check(routine_id, check_id)
+                .is_some()
+    }
+
+    /// Why a trial that is only shown never came to an agent.
+    pub(crate) fn step_trial_failure(&self, check_id: &str) -> Option<&str> {
+        let trial = self.tracker_runtime.step_trials.get(check_id)?;
+        trial.failure.as_ref().map(|(said, _)| said.as_str())
+    }
+
+    /// Lets a trial whose answer was to count go on where the change moved on
+    /// or got another commit meanwhile: from now on it is only shown. The step
+    /// itself is free to be asked again.
+    pub(crate) fn only_show_moved_trial(&mut self, check_id: &str) {
+        let Some(evaluation) = self.playbook_evaluation.evaluations.get(check_id) else {
+            return;
+        };
+        let now = termloop_platform::current_epoch_ms();
+        let Some(milestone_id) = evaluation.assignment["step"]["milestoneId"].as_str() else {
+            return;
+        };
+        let is_by_hand = self
+            .step_of(&evaluation.capability.project_id, milestone_id)
+            .is_some_and(|step| {
+                step.trials
+                    .iter()
+                    .any(|trial| trial.action.is_none() && trial.by_hand && trial.has_run(check_id))
+            });
+        if !is_by_hand
+            || self.is_step_trial(check_id)
+            || self.validate_playbook_evaluation(evaluation, now).is_ok()
+        {
+            return;
+        }
+        let evaluation = evaluation.clone();
+        let capability = &evaluation.capability;
+        let check = ActiveTrackerCheck {
+            step_milestone_id: evaluation.assignment["step"]["milestoneId"]
+                .as_str()
+                .map(str::to_owned),
+            step_task_id: Some(evaluation.task_id.clone()),
+            ..self.active_check(capability, None)
+        };
+        self.hold_shown_check(&capability.tracker_id, check);
+        let goes_on = self.validate_playbook_evaluation(&evaluation, now).is_ok()
+            && self
+                .store
+                .only_show_playbook_evaluation(&self.write_authority, check_id)
+                .is_ok();
+        if !goes_on {
+            // It ends like any other check that is no longer asked.
+            self.tracker_runtime.step_trials.remove(check_id);
+            return;
+        }
+        if let Some(health) = self.tracker_runtime.health.get_mut(&capability.tracker_id) {
+            health.remove_check(check_id);
+        }
+        if let Some(evaluation) = self.playbook_evaluation.evaluations.get_mut(check_id) {
+            evaluation.no_longer_counts();
+        }
     }
 
     /// The trials asked for since the last call, for the server to start.
     pub fn take_requested_step_trials(&mut self) -> Vec<StewardRoutineClaim> {
-        self.tracker_runtime
-            .step_trials
-            .values_mut()
-            .filter_map(|trial| trial.claim.take())
-            .collect()
+        std::mem::take(&mut self.tracker_runtime.requested_trials)
     }
 
+    /// Whether this check is only shown.
     pub(crate) fn is_step_trial(&self, check_id: &str) -> bool {
         self.tracker_runtime.step_trials.contains_key(check_id)
     }
@@ -256,8 +384,8 @@ impl CoreRuntime {
         Ok(json!({"status": "completed", "stewardReviewRequired": false}))
     }
 
-    /// The newest trials of every step, the newest first: those an admin asked
-    /// for, and the step's own first run.
+    /// The newest trials of every step, the newest first: those that were only
+    /// shown, and the one that counts.
     pub(crate) fn project_step_trials(&self, project_id: &str, view: &mut Value) {
         let Some(playbook) = self.store.playbook_for_project(project_id) else {
             return;
@@ -291,10 +419,25 @@ impl CoreRuntime {
                 (record.started_at_epoch_ms, row)
             })
             .collect::<Vec<_>>();
-        for (check_id, trial) in &self.tracker_runtime.step_trials {
+        // Those whose agent did not start.
+        let shown = self
+            .tracker_runtime
+            .step_trials
+            .values()
+            .map(|trial| (&trial.check, trial.failure.as_ref(), false));
+        let counted = playbook.milestones.iter().filter_map(|step| {
+            let trial = step
+                .trials
+                .iter()
+                .find(|trial| trial.action.is_none() && trial.by_hand)?;
+            let health = self.tracker_runtime.health.get(&step.routine_id)?;
+            Some((health.check(trial.runs.last()?)?, None, true))
+        });
+        for (check, failure, is_first) in shown.chain(counted) {
+            let check_id = &check.check_id;
             let known = trials.iter().any(|(_, row)| row["id"] == json!(check_id));
             let (Some(milestone_id), Some(task_id)) =
-                (&trial.check.step_milestone_id, &trial.check.step_task_id)
+                (&check.step_milestone_id, &check.step_task_id)
             else {
                 continue;
             };
@@ -302,7 +445,7 @@ impl CoreRuntime {
             let Some(title) = title.map(|task| &task.title) else {
                 continue;
             };
-            if known || trial.check.project_id != project_id {
+            if known || check.project_id != project_id {
                 continue;
             }
             let mut row = json!({
@@ -311,15 +454,18 @@ impl CoreRuntime {
                 "taskId": task_id,
                 "taskTitle": title,
                 "outcome": Outcome::InProgress,
-                "startedAtEpochMs": trial.check.claimed_at_epoch_ms,
+                "startedAtEpochMs": check.claimed_at_epoch_ms,
                 "hasRun": false,
             });
-            if let Some((evidence, at)) = &trial.failure {
+            if is_first {
+                row["first"] = json!(true);
+            }
+            if let Some((evidence, at)) = failure {
                 row["outcome"] = json!(Outcome::Failed);
                 row["finishedAtEpochMs"] = json!(at);
                 row["evidence"] = json!(evidence);
             }
-            trials.push((trial.check.claimed_at_epoch_ms, row));
+            trials.push((check.claimed_at_epoch_ms, row));
         }
         trials.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
         let mut shown = HashMap::<String, usize>::new();
@@ -339,12 +485,12 @@ impl CoreRuntime {
     }
 }
 
-/// In words for whoever tries the step; the typed reason is for a step that
+/// In words for whoever started the trial; the typed reason is for a step that
 /// waits.
 fn why_it_cannot_start(reason: &str) -> &'static str {
     match reason {
         "evaluationCapacity" => {
-            "Every work folder of this Project is in use now. Try it again when an agent is done."
+            "Every work folder of this Project is in use now. Run the trial again when an agent is done."
         }
         "noEvaluatorAgent" => "This step has no agent that can answer it. Choose one for the step.",
         "teamAgentMissing" => "The agent of this step no longer exists. Choose another one.",

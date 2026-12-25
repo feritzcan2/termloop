@@ -132,7 +132,7 @@ impl CoreRuntime {
     /// The container of the run this token's agent works in, while that
     /// run may use it. The container is found through the caller's own check
     /// and Session, so nothing a caller says can name another run's.
-    pub fn run_container_of(&self, token: &str) -> Result<Arc<RunContainer>, CoreError> {
+    pub fn run_container_of(&mut self, token: &str) -> Result<Arc<RunContainer>, CoreError> {
         let refused = || CoreError::RunCommandRefused(RunCommandRefusal::NotAvailable);
         if let Ok(run) = self.authenticated_fixer_run(token) {
             return Ok(run.container.clone());
@@ -146,6 +146,7 @@ impl CoreRuntime {
         let evaluation = self
             .authenticated_playbook_evaluation(token)
             .map_err(|_| refused())?;
+        self.only_show_moved_trial(&evaluation.capability.check_id);
         self.validate_playbook_evaluation(&evaluation, termloop_platform::current_epoch_ms())
             .map_err(|_| refused())?;
         let container = self

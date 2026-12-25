@@ -117,6 +117,14 @@ pub(crate) struct PlaybookEvaluation {
     pub(crate) conversation: Option<termloop_domain::PlaybookStepConversation>,
 }
 
+impl PlaybookEvaluation {
+    /// Nothing goes on from what it says: no later check, and no action.
+    pub(crate) fn no_longer_counts(&mut self) {
+        self.facts = None;
+        self.conversation = None;
+    }
+}
+
 #[derive(Default)]
 struct TaskAgentActivity {
     task_id: String,
@@ -705,6 +713,7 @@ impl CoreRuntime {
 
     pub fn read_playbook_evaluation(&mut self, token: &str) -> Result<Value, CoreError> {
         let evaluation = self.authenticated_playbook_evaluation(token)?;
+        self.only_show_moved_trial(&evaluation.capability.check_id);
         self.validate_playbook_evaluation(&evaluation, termloop_platform::current_epoch_ms())?;
         let task = self
             .task_projection_for_executor(&evaluation.capability.project_id, &evaluation.task_id)?;
@@ -952,6 +961,7 @@ impl CoreRuntime {
                 "{EVALUATION_REPORT_GUIDANCE_PREFIX}call playbook_evaluation_read first, then resubmit the same report with the checkId it returns."
             )));
         }
+        self.only_show_moved_trial(check_id);
         let now = termloop_platform::current_epoch_ms();
         let result = self
             .validate_playbook_evaluation(&evaluation, now)
@@ -1098,6 +1108,10 @@ impl CoreRuntime {
         self.playbook_evaluation
             .waiting
             .retain(|(id, _), _| current.contains(id.as_str()));
+        let checks = self.playbook_evaluation.evaluations.keys().cloned();
+        for check_id in checks.collect::<Vec<_>>() {
+            self.only_show_moved_trial(&check_id);
+        }
         self.block_stuck_unattended_evaluations(now);
         let stale = self
             .playbook_evaluation
