@@ -8,7 +8,7 @@ use termloop_observability::{ContainerCommandRecord, ContainerRunKind, Container
 
 use super::{Lease, LeaseUse};
 use crate::CoreRuntime;
-use crate::runtime::playbook_evaluation::run_container::measures::RunMeasure;
+use termloop_teams_containers::measures::RunMeasure;
 
 /// What a command waits for.
 pub(crate) const ENGINE_MEMORY: &str = "engineMemory";

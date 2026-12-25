@@ -7,9 +7,8 @@ use super::automation::RUBY;
 use super::*;
 use crate::runtime::playbook_evaluation::environment_setup::agent::{SeenWorkbench, Workbench};
 use crate::runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
-use crate::runtime::playbook_evaluation::run_container::tests::git_copy::small_repository_of;
-use crate::runtime::playbook_evaluation::run_container::{ContainerProgram, ContainerRuntime};
 use crate::session_launch::{AgentMcpRole, PlannedEvaluator, planned_evaluator};
+use termloop_teams_containers::{ContainerProgram, ContainerRuntime};
 
 pub(super) fn ruby(check: &str) -> Value {
     json!({
@@ -20,6 +19,28 @@ pub(super) fn ruby(check: &str) -> Value {
         "setupCommands": ["bundle check"],
         "checkCommand": check,
     })
+}
+
+/// Commits what is in `source`, and the small repository made from that.
+fn small_repository_of(source: &std::path::Path) -> PathBuf {
+    let runner = termloop_gitio::GitRunner::discover().unwrap();
+    termloop_gitio::test_support::initialize_repository(&runner, source).unwrap();
+    termloop_gitio::test_support::commit_all(&runner, source, "one").unwrap();
+    let head = termloop_gitio::test_support::git(&runner, source, &["rev-parse", "HEAD"]).unwrap();
+    let commit = termloop_gitio::ObjectId::from_hex(head.trim_ascii().to_vec()).unwrap();
+    let place = source.with_extension("git-copy");
+    std::fs::create_dir(&place).unwrap();
+    runner
+        .write_workspace_repository(
+            &place,
+            &source.join(".git"),
+            termloop_gitio::WorkspaceCommit {
+                commit: &commit,
+                folder: "",
+                branch: "main",
+            },
+        )
+        .unwrap()
 }
 
 struct CalledOff(Cancellation);

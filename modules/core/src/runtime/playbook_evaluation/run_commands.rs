@@ -11,12 +11,14 @@ use termloop_domain::{
     PlaybookEvaluationOutcome, PlaybookFixerOutcome, ProjectRunEnvironment, TeamAgentPermission,
 };
 
-use super::run_container::{
-    CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RUN_WAITS_MAX, RunCommandRefusal, RunContainer,
-};
 use crate::companion_integrations::tracker_runtime::StewardRoutineClaim;
 use crate::session_launch::AgentMcpRole;
 use crate::{CoreError, CoreRuntime};
+use termloop_teams_containers::{
+    CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RUN_CACHE_MISSING, RUN_CONTAINER_FAILED,
+    RUN_DISK_LIMIT, RUN_IMAGE_MISSING, RUN_NETWORK_UNAVAILABLE, RUN_PROXY_FAILED,
+    RUN_PROXY_IMAGE_MISSING, RUN_WAITS_MAX, RunCommandRefusal, RunContainer,
+};
 
 /// What a run may take from its claim until its commands can start: the
 /// checkout, CI, the container, and the copy, each with its own limit, and
@@ -27,16 +29,6 @@ pub(super) const RUN_PREPARATION_ALLOWANCE_MS: u64 =
 /// Why an agent that changes code waits in a Project without an enabled run
 /// environment. An agent that answers a step reads only there instead.
 pub(crate) const RUN_ENVIRONMENT_MISSING: &str = "runEnvironmentMissing";
-pub(crate) const RUN_IMAGE_MISSING: &str = "runImageMissing";
-pub(crate) const RUN_CONTAINER_FAILED: &str = "runContainerFailed";
-/// The run used more disk than its Project allows, or could not be measured.
-pub(crate) const RUN_DISK_LIMIT: &str = "runDiskLimit";
-/// The Project's cache is gone from the engine; warming it again makes one.
-pub(crate) const RUN_CACHE_MISSING: &str = "runCacheMissing";
-/// The engine cannot keep a run off every network but its proxy's.
-pub(crate) const RUN_NETWORK_UNAVAILABLE: &str = "runNetworkUnavailable";
-pub(crate) const RUN_PROXY_IMAGE_MISSING: &str = "runProxyImageMissing";
-pub(crate) const RUN_PROXY_FAILED: &str = "runProxyFailed";
 const RUN_ENDED_OVER_DISK_LIMIT: &str =
     "The run used more disk than the Project's run environment allows and was stopped.";
 /// What an admin fixes with the Project's run environment.

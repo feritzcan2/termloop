@@ -8,10 +8,9 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use termloop_domain::{
     AgentRunKind, AgentWorkState, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerHelpRecord,
-    PlaybookFixerOutcome, SessionKind,
+    PlaybookFixerOutcome, SessionKind, bounded_excerpt,
 };
 
-use crate::companion_integrations::steward::bounded_excerpt;
 use crate::runtime::playbook_evaluation::EVALUATOR_TEMPLATE;
 use crate::{ContainerRuntime, CoreRuntime};
 

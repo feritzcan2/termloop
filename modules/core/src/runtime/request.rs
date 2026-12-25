@@ -12,10 +12,9 @@ use serde_json::{Value, json};
 use termloop_domain::{
     AgentLaunchSelection, REQUEST_TEXT_MAX_BYTES, RequestAuthor, RequestDefinitionState,
     RequestMessage, RequestPerson, RequestPersonKind, RequestPostKind, RequestRecord, RequestState,
-    RequestThread, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent, valid_request_text,
+    RequestThread, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent, one_line, valid_request_text,
 };
 
-use crate::runtime::playbook_fixer::submission::one_line;
 use crate::session_launch::PRODUCT_OWNER_PROVIDER;
 use crate::{CoreError, CoreRuntime, required_string, store_error};
 

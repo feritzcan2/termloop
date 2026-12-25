@@ -24,17 +24,16 @@ use termloop_domain::{
     AgentLaunchSelection, AgentRunNote, AgentWorkFailure, AgentWorkFinding, AgentWorkRecord,
     AgentWorkSource, AgentWorkState, PlaybookDecisionActor, PlaybookRunCommands,
     ProjectRunEnvironment, TaskSourceProvider, TeamAgent, TeamAgentPermission, agent_work_branch,
-    fold_case, may_not_be_public, valid_agent_work_instructions, valid_agent_work_title,
+    fold_case, may_not_be_public, one_line, valid_agent_work_instructions, valid_agent_work_title,
 };
 use termloop_providers::GitHubAppFailure;
 
 use crate::companion_integrations::repository_pull_requests::observe_project_github_repository;
-use crate::runtime::playbook_evaluation::run_container::RunContainer;
 use crate::runtime::playbook_evaluation::workspace::fixer_lease::FIXER_WORKSPACE_FAILED;
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationWorkspaceFailure, EvaluationWorkspacePlan, NO_FREE_WORKSPACE, PreparedEvaluation,
 };
-use crate::runtime::playbook_fixer::submission::{clean_summary, one_line};
+use crate::runtime::playbook_fixer::submission::clean_summary;
 use crate::runtime::playbook_fixer::{
     ChangeSubmissionRefusal, FIXER_SUBMISSIONS_MAX, GITHUB_APP_MISSING, GITHUB_TOKEN_REJECTED,
     GITHUB_UNAVAILABLE, may_push_to,
@@ -43,6 +42,7 @@ use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::task_source::OwnPullRequest;
 use crate::team_agents::{TEAM_AGENT_MISSING, TEAM_AGENT_UNAVAILABLE};
 use crate::{CoreError, CoreRuntime, required_string, store_error};
+use termloop_teams_containers::RunContainer;
 
 #[cfg(any(test, feature = "local-work-host"))]
 mod local_host;

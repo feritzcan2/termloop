@@ -8,8 +8,8 @@ use super::workflow_assistant::CONTAINER_ASSISTANT_PROVIDER;
 use super::{AgentLaunchPlan, AgentMcpRole};
 use crate::runtime::playbook_evaluation::environment_setup::agent::AGENT_TIME;
 use crate::runtime::playbook_evaluation::environment_setup::set_up::BUILDER_COMMAND_SECONDS;
-use crate::runtime::playbook_evaluation::run_container::BUILDER_COMMANDS_MAX;
 use crate::{CoreError, CoreRuntime};
+use termloop_teams_containers::BUILDER_COMMANDS_MAX;
 
 const ENVIRONMENT_SETUP_FOLDER: &str = "environment-setup.v1";
 const ENVIRONMENT_SETUP_NAME: &str = "Environment setup";

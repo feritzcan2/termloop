@@ -3,7 +3,7 @@ use serde_json::json;
 use super::sizing::{guess, sizing};
 use super::*;
 use crate::runtime::playbook_evaluation::environment_setup::files::SourceSize;
-use crate::runtime::playbook_evaluation::run_container::images::EngineKind;
+use termloop_teams_containers::images::EngineKind;
 
 const NOW: u64 = 100 * DAY_MS;
 

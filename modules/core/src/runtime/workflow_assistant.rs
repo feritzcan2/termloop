@@ -23,11 +23,10 @@ use termloop_domain::{
     WorkflowAssistantConversation, WorkflowAssistantFailure, WorkflowAssistantMessage,
     WorkflowAssistantSubject, WorkflowAssistantSubjectKind, WorkflowAssistantTurn,
     WorkflowAssistantTurnState, WorkflowProposal, WorkflowProposalBase, WorkflowProposalState,
-    valid_workflow_assistant_text,
+    one_line, valid_workflow_assistant_text,
 };
 
 use crate::runtime::playbook_evaluation::unattended::EVALUATOR_START_BOUND_MS;
-use crate::runtime::playbook_fixer::submission::one_line;
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CommittedStewardChange, CoreError, CoreRuntime, required_string, store_error};
 

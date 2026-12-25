@@ -17,10 +17,6 @@ use termloop_domain::{
 };
 
 use super::pull_request_facts::PullRequestFactsSource;
-use super::run_container::image_build::ImagePlan;
-use super::run_container::images::{EngineMachine, EnvironmentImage};
-use super::run_container::proxy::AllowListState;
-use super::run_container::{ContainerProgram, ContainerRuntime, ContainerRuntimeState};
 use super::workspace::EvaluationWorkspaceProvider;
 use crate::container_engine::computer_memory_mb;
 use crate::container_engine::limits;
@@ -31,6 +27,10 @@ use crate::{CoreError, CoreRuntime, required_string};
 use files::{Files, SourceSize};
 use recipe::{DOCKER_HUB, Download, DownloadKind, Missing, MissingReason, Note, Recipe};
 use termloop_gitio::TreeFiles;
+use termloop_teams_containers::image_build::ImagePlan;
+use termloop_teams_containers::images::{EngineMachine, EnvironmentImage};
+use termloop_teams_containers::proxy::AllowListState;
+use termloop_teams_containers::{ContainerProgram, ContainerRuntime, ContainerRuntimeState};
 
 pub mod agent;
 pub(crate) mod automation;
@@ -42,7 +42,6 @@ mod java;
 mod node;
 mod python;
 mod recipe;
-pub(crate) mod registries;
 mod registry_wait;
 mod rust;
 pub mod set_up;
@@ -106,7 +105,7 @@ pub struct DetectedEnvironment {
     missing: Vec<Missing>,
     survey: Option<Survey>,
     /// The private registries it names, when the repository could be read.
-    registries: Option<registries::NamedRegistries>,
+    registries: Option<termloop_teams_registry::named::NamedRegistries>,
 }
 
 /// What decides about an environment nobody asks for.
@@ -197,7 +196,7 @@ impl EnvironmentDetection {
             return DetectedEnvironment::without(MissingReason::RepositoryUnreadable);
         };
         let dependencies = dependencies_of(&found);
-        let registries = registries::NamedRegistries::of(&found);
+        let registries = termloop_teams_registry::named::NamedRegistries::of(&found);
         let files = Files::new(found);
         let docker_need = docker_need::docker_need(&files);
         let is_private = docker_need.as_ref().and_then(|_| self.is_private());

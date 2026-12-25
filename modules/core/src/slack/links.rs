@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use serde_json::{Value, json};
 use termloop_domain::{SlackApprover, SlackLink, SlackLinkRefusal, valid_slack_id};
-use termloop_providers::slack::SlackFailure;
+use termloop_teams_slack::SlackFailure;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, timeout_at};
 

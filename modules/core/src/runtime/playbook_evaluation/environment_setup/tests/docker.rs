@@ -7,7 +7,7 @@ use super::automation::RUBY;
 use super::*;
 use crate::runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 use crate::runtime::playbook_evaluation::pull_request_facts::tests::{FakeFacts, facts};
-use crate::runtime::playbook_evaluation::run_container::own_docker::OWN_DOCKER_IMAGE;
+use termloop_teams_containers::own_docker::OWN_DOCKER_IMAGE;
 
 const COMPOSE: (&str, &str) = ("compose.yaml", "services:\n");
 const CONTAINERS: (&str, &str) = (

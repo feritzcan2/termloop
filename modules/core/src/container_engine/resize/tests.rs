@@ -2,8 +2,8 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::ContainerProgram;
-use crate::runtime::playbook_evaluation::run_container::ContainerAnswer;
-use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
+use termloop_teams_containers::ContainerAnswer;
+use termloop_teams_containers::test_support::{FakeCli, exited};
 
 const HAD: u32 = 4_096;
 const WANTED: u32 = 5_120;

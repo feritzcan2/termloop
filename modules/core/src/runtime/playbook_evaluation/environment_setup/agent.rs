@@ -19,13 +19,11 @@ mod journal;
 pub use journal::SeenWorkbench;
 
 use crate::package_registries::{PackageRegistries, RegistryNeed};
-use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
-use crate::runtime::playbook_evaluation::run_container::memory_gate::light::only_runs_these;
-use crate::runtime::playbook_evaluation::run_container::{
-    CommandUser, RunCommandOutput, RunCommandRefusal, RunContainer,
-};
 use crate::session_launch::{AgentLaunchPlan, AgentMcpRole};
 use crate::{CoreError, CoreRuntime};
+use termloop_teams_containers::image_build::ImagePlan;
+use termloop_teams_containers::memory_gate::light::only_runs_these;
+use termloop_teams_containers::{CommandUser, RunCommandOutput, RunCommandRefusal, RunContainer};
 
 /// How long a setup by an agent may take, its submissions included.
 pub(crate) const AGENT_TIME: Duration = Duration::from_secs(100 * 60);

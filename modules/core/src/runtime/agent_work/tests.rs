@@ -10,14 +10,12 @@ use super::*;
 use crate::companion_integrations::playbook_runtime::tests::HEAD_A;
 use crate::runtime::playbook_evaluation::environment_setup::tests::set_up_project;
 use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
-use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
-use crate::runtime::playbook_evaluation::run_container::{
-    ContainerAnswer, ContainerProgram, ContainerRuntime,
-};
 use crate::runtime::playbook_evaluation::workspace::tests::install_fake_for;
 use crate::runtime::playbook_fixer::submission::tests::FakeHost;
 use crate::runtime::playbook_fixer::submission::{PushedChange, SubmissionFailure};
 use crate::session_launch::{PlannedEvaluator, PlaybookEvaluationLaunch, planned_evaluator};
+use termloop_teams_containers::test_support::{FakeCli, exited};
+use termloop_teams_containers::{ContainerAnswer, ContainerProgram, ContainerRuntime};
 
 pub(crate) const TOKEN: &str = "work-token";
 pub(crate) const COMMIT: &str = "cccccccccccccccccccccccccccccccccccccccc";

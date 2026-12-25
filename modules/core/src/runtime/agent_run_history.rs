@@ -15,10 +15,9 @@ use termloop_domain::{
     EnvironmentSetupFailure, EnvironmentSetupState, PastAgentRun, PlaybookActionRun,
     PlaybookActionState, PlaybookEvaluationOutcome, PlaybookFixerOutcome, PlaybookStepActionKind,
     RequestTurnEnd, RequestTurnRecord, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent,
-    WorkflowAssistantFailure, WorkflowAssistantTurnState,
+    WorkflowAssistantFailure, WorkflowAssistantTurnState, bounded_excerpt,
 };
 
-use crate::companion_integrations::steward::bounded_excerpt;
 use crate::runtime::server_activity::RunLabel;
 use crate::{CoreError, CoreRuntime};
 

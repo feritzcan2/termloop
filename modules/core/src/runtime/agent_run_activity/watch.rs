@@ -8,14 +8,12 @@ use serde_json::Value;
 use termloop_agents::{AgentAccountContext, AgentTranscript};
 use termloop_domain::{
     AgentRun, AgentRunActivity, AgentRunActivityKind, AgentRunKind, EnvironmentSetupAgentRun,
-    EnvironmentSetupState, PlaybookRunCommands, ResumeRef,
+    EnvironmentSetupState, PlaybookRunCommands, ResumeRef, bounded_excerpt, one_line,
 };
 
-use super::RunJournals;
-use crate::companion_integrations::steward::bounded_excerpt;
-use crate::runtime::playbook_fixer::submission::one_line;
 use crate::signed_in_accounts::SignedInAccounts;
 use crate::{CoreError, CoreRuntime, store_error};
+use termloop_teams_containers::journals::RunJournals;
 
 /// Finding a record walks the provider's whole folder.
 const LOOKS_BETWEEN_SEARCHES: u32 = 4;

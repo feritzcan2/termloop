@@ -2740,6 +2740,9 @@ dependencies = [
  "termloop-platform",
  "termloop-providers",
  "termloop-store",
+ "termloop-teams-containers",
+ "termloop-teams-registry",
+ "termloop-teams-slack",
  "termloop-terminal",
  "thiserror 2.0.19",
  "tokio",
@@ -2837,12 +2840,6 @@ dependencies = [
  "aws-lc-rs",
  "base64 0.22.1",
  "caseless",
- "futures-util",
- "http-body-util",
- "hyper",
- "hyper-util",
- "memchr",
- "rcgen",
  "reqwest",
  "serde",
  "serde_json",
@@ -2851,8 +2848,6 @@ dependencies = [
  "termloop-platform",
  "thiserror 2.0.19",
  "tokio",
- "tokio-rustls",
- "tokio-tungstenite 0.28.0",
  "unicode-normalization",
  "zeroize",
 ]
@@ -2903,6 +2898,60 @@ dependencies = [
  "termloop-platform",
  "thiserror 2.0.19",
  "uuid",
+]
+
+[[package]]
+name = "termloop-teams-containers"
+version = "2.0.21"
+dependencies = [
+ "base64 0.22.1",
+ "serde",
+ "serde_json",
+ "termloop-domain",
+ "termloop-gitio",
+ "termloop-invocation",
+ "termloop-observability",
+ "termloop-platform",
+ "termloop-teams-registry",
+ "thiserror 2.0.19",
+]
+
+[[package]]
+name = "termloop-teams-registry"
+version = "2.0.21"
+dependencies = [
+ "base64 0.22.1",
+ "futures-util",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "memchr",
+ "rcgen",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "termloop-gitio",
+ "termloop-platform",
+ "thiserror 2.0.19",
+ "tokio",
+ "tokio-rustls",
+ "zeroize",
+]
+
+[[package]]
+name = "termloop-teams-slack"
+version = "2.0.21"
+dependencies = [
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "termloop-platform",
+ "thiserror 2.0.19",
+ "tokio",
+ "tokio-tungstenite 0.28.0",
+ "zeroize",
 ]
 
 [[package]]

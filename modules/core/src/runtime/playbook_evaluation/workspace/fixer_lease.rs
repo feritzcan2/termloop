@@ -12,10 +12,8 @@ use super::{
 };
 use crate::CoreRuntime;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
-use crate::runtime::playbook_evaluation::run_container::{
-    CONTAINER_RUNTIME_UNAVAILABLE, RunContainer,
-};
 use crate::runtime::server_activity::title;
+use termloop_teams_containers::{CONTAINER_RUNTIME_UNAVAILABLE, RunContainer};
 
 /// The wait reason when the checkout itself cannot be prepared.
 pub(crate) const FIXER_WORKSPACE_FAILED: &str = "workspaceFailed";

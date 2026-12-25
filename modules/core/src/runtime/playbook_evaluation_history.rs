@@ -190,7 +190,7 @@ impl CoreRuntime {
                     "steward": {
                         "messageId": message.id,
                         "messageKind": message.kind,
-                        "content": crate::companion_integrations::steward::bounded_excerpt(
+                        "content": termloop_domain::bounded_excerpt(
                             &message.content,
                             PLAYBOOK_TASK_TIMELINE_STEWARD_MAX_BYTES,
                         ),

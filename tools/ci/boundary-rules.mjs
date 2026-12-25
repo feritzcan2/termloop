@@ -19,7 +19,7 @@ export const rules = [
   },
   {
     id: "PROVIDER_NETWORK_OWNER",
-    applies: (file) => /\.(rs|tsx?|js|mjs)$/.test(file) && !file.startsWith("modules/providers/") && !file.startsWith("spikes/") && !file.startsWith("tests/"),
+    applies: (file) => /\.(rs|tsx?|js|mjs)$/.test(file) && !file.startsWith("modules/providers/") && !/^modules\/teams-(?:registry|slack)\//.test(file) && !file.startsWith("spikes/") && !file.startsWith("tests/"),
     pattern: /(?:Command|CommandRequest)::new\s*\(\s*"(?:gh|az)(?:\.exe)?"\s*\)|(?:execFile|execFileSync|spawn|spawnSync)\s*\(\s*["'](?:gh|az)(?:\.exe)?["']|\b(?:reqwest|octocrab|graphql_client)\b/,
     message: "provider CLI/network invocation outside providers"
   },
@@ -32,7 +32,7 @@ export const rules = [
   {
     id: "COMPANION_PRIVILEGE",
     applies: (file) => file.startsWith("apps/companion/") && /\.(rs|ts)$/.test(file),
-    pattern: /termloop_(?:core|store|gitio|platform|terminal|agents|invocation|domain|providers|llm|observability)|std::(?:fs|process)|reqwest|anthropic|openai/,
+    pattern: /termloop_(?:core|store|gitio|platform|terminal|agents|invocation|domain|providers|teams_containers|teams_registry|teams_slack|llm|observability)|std::(?:fs|process)|reqwest|anthropic|openai/,
     message: "Companion imports privileged implementation/provider surface"
   },
   {

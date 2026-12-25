@@ -1,6 +1,6 @@
 //! Which runs get a container: as many at once as there are places, and none
 //! while the engine is being given other memory. Whether a run's commands have
-//! memory is decided when they start, in `run_container::memory_gate`.
+//! memory is decided when they start, in `termloop_teams_containers::memory_gate`.
 
 use termloop_domain::ProjectRunEnvironment;
 use termloop_observability::{ContainerCommandRecord, ContainerRunRecord};
@@ -8,7 +8,7 @@ use termloop_observability::{ContainerCommandRecord, ContainerRunRecord};
 use super::NO_FREE_WORKSPACE;
 use crate::CoreRuntime;
 use crate::container_engine::resize::ResizeRange;
-use crate::runtime::playbook_evaluation::run_container::images::EngineMachine;
+use termloop_teams_containers::images::EngineMachine;
 
 /// The wait reason while the engine is being given other memory.
 pub(crate) const ENGINE_RESTARTING: &str = "engineRestarting";

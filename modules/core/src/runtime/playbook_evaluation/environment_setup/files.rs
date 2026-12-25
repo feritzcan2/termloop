@@ -89,13 +89,13 @@ const NOT_ENTERED: [&str; 12] = [
 
 pub(crate) fn wants(name: &str) -> bool {
     WANTED.contains(&name)
-        || super::registries::wants(name)
+        || termloop_teams_registry::named::wants(name)
         || super::docker_need::is_compose_file(name)
         || (is_dotnet_file(name) && plain(name))
 }
 
 pub(crate) fn enters(name: &str) -> bool {
-    super::registries::enters(name) || (plain(name) && !NOT_ENTERED.contains(&name))
+    termloop_teams_registry::named::enters(name) || (plain(name) && !NOT_ENTERED.contains(&name))
 }
 
 /// How much of a repository is the Project's own.

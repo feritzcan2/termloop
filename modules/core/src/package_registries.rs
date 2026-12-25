@@ -11,18 +11,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
-pub use termloop_providers::package_registry::RegistryClient;
-use termloop_providers::package_registry::{
+pub use termloop_teams_registry::RegistryClient;
+use termloop_teams_registry::{
     RegistryAcceptance, RegistryCredential, RegistryCredentialMalformed, RegistryHost,
     RegistryKind, RelayedRegistry, RelayedUse, StoredRegistries, StoredRegistry,
     registries_from_private_document, registries_to_private_document,
 };
 
-use crate::runtime::playbook_evaluation::environment_setup::registries::{
-    NamedRegistries, NamedRegistry,
-};
-use crate::runtime::playbook_evaluation::run_container::registry_relay::RegistryAccess;
 use crate::{CoreError, CoreRuntime, required_string};
+use termloop_teams_containers::registry_relay::RegistryAccess;
+use termloop_teams_registry::named::{NamedRegistries, NamedRegistry};
 
 /// Under the state directory; its directory and file are private to the
 /// daemon's OS user.

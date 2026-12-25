@@ -10,24 +10,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use serde_json::{Value, json};
-use termloop_domain::may_not_be_public;
+use termloop_domain::{bounded_excerpt, may_not_be_public};
 use termloop_observability::{
     CONTAINER_HISTORY_KEPT_MS, ContainerCommandRecord, ContainerHistory, ContainerPoint,
     ContainerRunRecord,
 };
 
-use crate::companion_integrations::steward::bounded_excerpt;
-use crate::runtime::playbook_evaluation::run_container::images::EngineMachine;
-use crate::runtime::playbook_evaluation::run_container::measures::RunMeasure;
-use crate::runtime::playbook_evaluation::run_container::proxy::PROXY_MEMORY_MB;
 use crate::runtime::playbook_evaluation::workspace::run_record::EndedContainerRun;
 use crate::{ContainerRuntime, ContainerRuntimeState, CoreRuntime, ServerHealthSpan};
+use termloop_teams_containers::images::EngineMachine;
+use termloop_teams_containers::measures::RunMeasure;
+use termloop_teams_containers::proxy::PROXY_MEMORY_MB;
 
 pub(crate) mod capacity;
 pub(crate) mod for_agent;
 pub(crate) mod limits;
 pub(crate) mod resize;
-pub(crate) use resize::desktop_disk_folder;
 pub(crate) mod sizing;
 
 use sizing::{Basis, Need, Reason};

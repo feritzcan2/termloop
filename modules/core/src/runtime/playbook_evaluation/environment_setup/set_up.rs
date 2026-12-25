@@ -18,21 +18,21 @@ use super::{DetectedEnvironment, Proposal, image_hash};
 use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::cache_warm_up::recorded;
 use crate::runtime::playbook_evaluation::run_commands::EndedRunContainer;
-use crate::runtime::playbook_evaluation::run_container::cache::RunCacheMount;
-use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
-use crate::runtime::playbook_evaluation::run_container::images::ImageFailure;
-use crate::runtime::playbook_evaluation::run_container::own_docker::OwnDocker;
-use crate::runtime::playbook_evaluation::run_container::trial::{Probe, TrialFailure, Tried};
-use crate::runtime::playbook_evaluation::run_container::{
-    ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
-};
-use crate::runtime::playbook_evaluation::run_output::{condensed, without_secrets};
 use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
     EvaluationWorkspaceRequest, Lease,
 };
 use crate::{CoreError, CoreRuntime, store_error};
+use termloop_teams_containers::cache::RunCacheMount;
+use termloop_teams_containers::image_build::ImagePlan;
+use termloop_teams_containers::images::ImageFailure;
+use termloop_teams_containers::own_docker::OwnDocker;
+use termloop_teams_containers::run_output::{condensed, without_secrets};
+use termloop_teams_containers::trial::{Probe, TrialFailure, Tried};
+use termloop_teams_containers::{
+    ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
+};
 
 mod with_docker;
 

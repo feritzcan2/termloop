@@ -110,10 +110,7 @@ impl CoreRuntime {
                 needs: needs
                     .as_deref()
                     .map(|needs| {
-                        crate::runtime::playbook_fixer::submission::one_line(
-                            needs,
-                            PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES,
-                        )
+                        termloop_domain::one_line(needs, PLAYBOOK_TECHNICAL_ERROR_NEEDS_MAX_BYTES)
                     })
                     .filter(|needs| !needs.is_empty()),
                 since_epoch_ms: previous

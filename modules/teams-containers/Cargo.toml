@@ -1,0 +1,24 @@
+[package]
+name = "termloop-teams-containers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+
+[features]
+# A container program that only answers, for the tests of others.
+test-support = []
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+termloop-domain = { path = "../domain" }
+termloop-invocation = { path = "../invocation" }
+termloop-observability = { path = "../observability" }
+termloop-platform = { path = "../platform" }
+termloop-teams-registry = { path = "../teams-registry" }
+thiserror.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+termloop-gitio = { path = "../gitio", features = ["test-support"] }
+termloop-teams-registry = { path = "../teams-registry", features = ["test-support"] }

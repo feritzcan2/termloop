@@ -13,7 +13,11 @@ export const allowedRust = new Map(Object.entries({
   "termloop-terminal": ["termloop-platform", "termloop-terminal-wire"],
   "termloop-observability": ["termloop-gitio", "termloop-platform"],
   "termloop-llm": ["termloop-platform"],
-  "termloop-core": ["termloop-agent-runtime", "termloop-agents", "termloop-domain", "termloop-gitio", "termloop-invocation", "termloop-llm", "termloop-observability", "termloop-platform", "termloop-providers", "termloop-store", "termloop-terminal"],
+  // Only for TermLoop Teams. The core shared with the desktop still uses them.
+  "termloop-teams-containers": ["termloop-domain", "termloop-gitio", "termloop-invocation", "termloop-observability", "termloop-platform", "termloop-teams-registry"],
+  "termloop-teams-registry": ["termloop-gitio", "termloop-platform"],
+  "termloop-teams-slack": ["termloop-platform"],
+  "termloop-core": ["termloop-agent-runtime", "termloop-agents", "termloop-domain", "termloop-gitio", "termloop-invocation", "termloop-llm", "termloop-observability", "termloop-platform", "termloop-providers", "termloop-store", "termloop-teams-containers", "termloop-teams-registry", "termloop-teams-slack", "termloop-terminal"],
   "termloop-server": ["termloop-terminal-wire", "termloop-agent-runtime", "termloop-contract", "termloop-core", "termloop-platform", "termloop-terminal"],
   "termloop-companion": ["termloop-contract"],
   "termloop-r0-server": ["termloop-platform"]

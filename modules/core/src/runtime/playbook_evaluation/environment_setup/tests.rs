@@ -7,11 +7,11 @@ use termloop_gitio::TreeFiles;
 use super::set_up::{EnvironmentSetupEnd, EnvironmentSetupPlan};
 use super::*;
 use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
-use crate::runtime::playbook_evaluation::run_container::ContainerAnswer;
-use crate::runtime::playbook_evaluation::run_container::tests::{FakeCli, exited};
 use crate::runtime::playbook_evaluation::workspace::{
     EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspaceRequest,
 };
+use termloop_teams_containers::ContainerAnswer;
+use termloop_teams_containers::test_support::{FakeCli, exited};
 
 const COMMIT: &str = "1111111111111111111111111111111111111111";
 const NODE: [(&str, &str); 3] = [

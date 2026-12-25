@@ -9,14 +9,13 @@ use termloop_domain::{
     AgentLaunchSelection, AgentRunNote, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerChange,
     ContainerChangeKind, ContainerRunLimits, PlaybookDecisionActor, TEAM_AGENT_PR_REVIEWER_ID,
     TEAM_AGENT_PRODUCT_OWNER_ID, WORKFLOW_PROPOSAL_TITLE_MAX_CHARS, WorkflowAssistantAuthor,
-    WorkflowProposal, WorkflowProposalBase, WorkflowProposalState,
+    WorkflowProposal, WorkflowProposalBase, WorkflowProposalState, one_line,
 };
 
 use super::{BUSY, INVALID, MOVED_ON, NOT_OPEN, READ_PERMISSION, messages_value, open_proposal};
 use crate::container_engine::for_agent::ContainerFacts;
 use crate::container_engine::resize::{ResizeRange, ResizeRefusal};
 use crate::runtime::playbook_evaluation::cache_warm_up::CacheWarmUpPlan;
-use crate::runtime::playbook_fixer::submission::one_line;
 use crate::session_launch::workflow_assistant::{
     CONTAINER_ASSISTANT_NAME, CONTAINER_ASSISTANT_PROVIDER,
 };
