@@ -59,6 +59,11 @@ describe("the words of an environment", () => {
     const said = (count: number) => environmentState({ automation: automation!, setUp: { state: "running", step: "image", startedAtEpochMs: NOW, tools: tools.slice(0, count) } })!;
     expect([0, 1, 3, 4].map((count) => said(count).line)).toEqual(["TermLoop is installing the tools this Project needs.", "TermLoop is installing .NET 9.", "TermLoop is installing .NET 9, Node.js 22, and pnpm 10.", "TermLoop is installing .NET 9, Node.js 22, and more."]);
     expect([0, 4].map((count) => said(count).brief)).toEqual(["Installing tools", "Installing .NET 9"]);
+    // Prepared anew while agents still use the old one: said in the menu, but not over the pages.
+    const anew = { automation: { ...automation!, state: "ready" as const, attempts: [], explanation: "Agents build and test this Project on the server." }, setUp: { state: "running" as const, step: "trial" as const, startedAtEpochMs: NOW, tools: [] } };
+    expect(environmentState(anew)).toMatchObject({ title: "Ready, preparing anew", working: true, open: false, brief: "Checking the build", since: NOW, needs: null });
+    expect(environmentState(anew)!.sentence).toContain("Agents build and test here meanwhile.");
+    expect(environmentState({ ...anew, setUp: { ...anew.setUp, state: "succeeded" } })).toMatchObject({ title: "Ready", working: false, brief: null });
     expect(environmentState({ automation: automation!, setUp: { state: "failed", step: "image", startedAtEpochMs: NOW, tools: [] } })!.line).toContain("not test it");
   });
 
