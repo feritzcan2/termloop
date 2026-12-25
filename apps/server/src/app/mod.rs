@@ -49,6 +49,7 @@ mod playbook_fixer;
 mod playbook_run_command;
 mod playbook_watch;
 mod product;
+mod project_leftovers;
 mod repository_action;
 mod request;
 mod runtime_health;
@@ -389,6 +390,7 @@ fn run_teams(state: &AppState) {
     server_health::watch(state);
     container_engine::watch(state);
     environment_setup::watch(state);
+    project_leftovers::clear(state, None);
     engine_resize::recover(state);
     tokio::spawn(control::run_verdict_publications(state.clone()));
     tokio::spawn(playbook_action::run(state.clone()));

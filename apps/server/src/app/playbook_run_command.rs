@@ -191,38 +191,37 @@ pub(super) async fn run_warm_up(plan: CacheWarmUpPlan, state: &AppState) {
 
 /// Removes the cache volumes nobody reads any more, in the background.
 async fn collect_caches(state: &AppState) {
-    let runtime = {
-        let mut core = state.core.lock().await;
-        if !core.cache_collection_is_due() {
-            return;
-        }
-        core.run_containers()
+    if state.core.lock().await.cache_collection_is_due() {
+        let state = state.clone();
+        tokio::spawn(async move { remove_unneeded_caches(&state).await });
+    }
+}
+
+/// Whether none is left. One a container still uses is.
+pub(super) async fn remove_unneeded_caches(state: &AppState) -> bool {
+    let Some(runtime) = state.core.lock().await.run_containers() else {
+        return true;
     };
-    let Some(runtime) = runtime else {
-        return;
+    let listing = runtime.clone();
+    let Ok(Some(listed)) = tokio::task::spawn_blocking(move || listing.cache_volumes()).await
+    else {
+        return false;
     };
-    let state = state.clone();
-    tokio::spawn(async move {
-        let listing = runtime.clone();
-        let Ok(Some(listed)) = tokio::task::spawn_blocking(move || listing.cache_volumes()).await
-        else {
-            return;
-        };
-        // Asked after the listing, so a volume made meanwhile is not in it.
-        let unneeded = state.core.lock().await.unneeded_cache_volumes(listed);
-        let removed = tokio::task::spawn_blocking(move || {
-            unneeded.iter().fold(true, |gone, volume| {
-                runtime.remove_cache_volume(volume) && gone
-            })
+    // Asked after the listing, so a volume made meanwhile is not in it.
+    let unneeded = state.core.lock().await.unneeded_cache_volumes(listed);
+    let removed = tokio::task::spawn_blocking(move || {
+        unneeded.iter().fold(true, |gone, volume| {
+            runtime.remove_cache_volume(volume) && gone
         })
-        .await
-        .unwrap_or(false);
-        if removed {
-            state.core.lock().await.cache_collection_succeeded();
-        } else {
-            tracing::warn!("a dependency cache nobody reads could not be removed yet");
-        }
-    });
+    })
+    .await
+    .unwrap_or(false);
+    if removed {
+        state.core.lock().await.cache_collection_succeeded();
+    } else {
+        tracing::warn!("a dependency cache nobody reads could not be removed yet");
+    }
+    removed
 }
 
 /// Answers as an event stream that starts at once. An agent's HTTP client

@@ -391,6 +391,11 @@ impl ContainerRuntime {
     /// The images setups of this server made. `None` when the engine does not
     /// say. Blocking.
     pub fn environment_images(&self) -> Option<Vec<String>> {
+        // Before the first container there is no identity, and so no image.
+        if let Ok(None) = termloop_platform::read_bounded_file_if_present(&self.identity_path, 128)
+        {
+            return Some(vec![]);
+        }
         let server_id = self.swept_server_id()?;
         self.listed(
             &["image", "ls", "--format", "{{.Repository}}:{{.Tag}}"],

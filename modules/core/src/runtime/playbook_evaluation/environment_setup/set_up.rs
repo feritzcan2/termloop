@@ -51,7 +51,6 @@ pub(crate) struct RunningSetup {
     record: EnvironmentSetup,
     run_id: String,
     cancelled: Cancellation,
-    image: String,
     /// What was saved when it began.
     replaces: Option<ProjectRunEnvironment>,
     /// What the automatic one tries. `None` for one an admin pressed for.
@@ -801,7 +800,6 @@ impl CoreRuntime {
             record,
             run_id: run_id.clone(),
             cancelled: cancelled.clone(),
-            image: proposal.environment.image.clone(),
             replaces: proposal.replaces.clone(),
             tries,
             agent: agent.clone().map(SetupAgent::new),
@@ -978,19 +976,21 @@ impl CoreRuntime {
         Some(shown)
     }
 
-    /// Those of `listed` that no Project's environment names and no setup is
-    /// about to use.
+    /// Those of `listed` that no Project's environment names. None while a
+    /// setup is under way: it may just have made one that nothing names yet,
+    /// and its end asks again.
     pub fn unneeded_environment_images(&self, listed: Vec<String>) -> Vec<String> {
-        let running = self.playbook_evaluation.workspaces.set_up.as_ref();
+        if self.playbook_evaluation.workspaces.set_up.is_some() {
+            return vec![];
+        }
         listed
             .into_iter()
             .filter(|image| {
-                running.is_none_or(|running| running.image != *image)
-                    && !self
-                        .store
-                        .project_run_environments()
-                        .iter()
-                        .any(|environment| environment.image == *image)
+                !self
+                    .store
+                    .project_run_environments()
+                    .iter()
+                    .any(|environment| environment.image == *image)
             })
             .collect()
     }

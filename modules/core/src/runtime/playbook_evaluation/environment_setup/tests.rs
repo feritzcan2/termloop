@@ -1127,11 +1127,13 @@ fn an_image_a_project_names_or_a_setup_makes_is_kept() {
     let plan = setting.started();
     let making = plan_image(&setting);
     assert_ne!(making, used);
+    // One of an agent's own script has a name nobody knows yet.
+    let listed = vec![used, making, "termloop-env/a:script".into()];
     assert!(
         setting
             .run
             .runtime
-            .unneeded_environment_images(vec![used, making])
+            .unneeded_environment_images(listed)
             .is_empty()
     );
     drop(plan);
