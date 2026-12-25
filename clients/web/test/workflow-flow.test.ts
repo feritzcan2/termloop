@@ -10,6 +10,7 @@ import { jobsAfter, saidOf, stepStory } from "../src/renderer/model/flow-words.j
 import { lineRows } from "../src/renderer/model/line-view.js";
 import { milestone, projectSnapshot, type MilestoneSpec } from "../src/renderer/transport/fixture/fixture-builders.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
+import type { ReachPlace } from "../src/renderer/model/agent-reach.js";
 import { answeringTools, foldedTools, type FlowTool } from "../src/renderer/model/flow-tools.js";
 import { FIXTURE_JOBS } from "../src/renderer/transport/fixture/fixture-workflow.js";
 
@@ -74,7 +75,7 @@ describe("the way of a change", () => {
 describe("the words on it", () => {
   const agents = [{ id: "fixer", name: "Fixer", provider: "codex" as const }];
 
-  const one = (list: readonly PlaybookMilestoneDto[], path = way()) => lineRows({ playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones: [...list], savedPipelines: [], updatedAtEpochMs: 1 }, proposed: null, agents, path, environment: true });
+  const one = (list: readonly PlaybookMilestoneDto[], path = way()) => lineRows({ playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones: [...list], savedPipelines: [], updatedAtEpochMs: 1 }, proposed: null, agents, path, place: { enabled: true, ownDocker: false } });
   const exits = (list: readonly PlaybookMilestoneDto[], path = way()) => one(list, path).flatMap((row) => [...row.event ? [row.event] : [], ...row.cards]).map((view) => view.exits.map((exit) => [exit.answer, exit.fixer && `${exit.fixer.name}: ${exit.fixer.job},`, exit.text, exit.to?.title].filter(Boolean).join(" ")));
   const told = (...args: Parameters<typeof stepStory>) => { const { who, yes, no, unclear } = stepStory(...args); return `${who} Yes: ${yes} No: ${no}${unclear ? ` Unclear: ${unclear}` : ""}`; };
 
@@ -93,7 +94,7 @@ describe("the words on it", () => {
   });
 
   it("says on the fixer's card how often it may try, where that is known", () => {
-    const text = (attempts: number | null, step: Parameters<typeof steps>[0]) => lineRows({ playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones: steps(step), savedPipelines: [], updatedAtEpochMs: 1 }, proposed: null, agents, path: way(), environment: true, attempts })[0]!.cards[0]!.exits[0]!.text;
+    const text = (attempts: number | null, step: Parameters<typeof steps>[0]) => lineRows({ playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones: steps(step), savedPipelines: [], updatedAtEpochMs: 1 }, proposed: null, agents, path: way(), place: { enabled: true, ownDocker: false }, attempts })[0]!.cards[0]!.exits[0]!.text;
     const asks = { id: "a", fixerTeamAgentId: "fixer" };
     expect([text(2, asks), text(1, asks), text(null, asks)]).toEqual(["then it is asked again, at most 2 tries", "then it is asked again, at most 1 try", "then it is asked again"]);
     expect(text(2, { ...asks, onNo: { kind: "stop" } })).toBe("else it stops after 2 tries");
@@ -131,14 +132,30 @@ describe("the words on it", () => {
 
   it("shows at an agent only what sets it apart", () => {
     const names = (tools: readonly FlowTool[]) => tools.map((tool) => tool.name);
-    const agent = (permission: "read" | "run", ...outsideTools: string[]) => ({ permission, outsideTools });
+    const agent = (...outsideTools: string[]) => ({ outsideTools });
     // Every agent reads the code and the CI results, so nobody is told.
-    expect(names(answeringTools(agent("read"), true))).toEqual([]);
-    expect(names(answeringTools(agent("run"), true))).toEqual(["Commands"]);
-    expect(names(answeringTools(agent("run"), false))).toEqual([]);
-    const many = foldedTools(answeringTools(agent("run", "mcp__Logs__a", "mcp__Logs__b", "mcp__Wiki__a", "mcp__Mail__a"), true));
+    expect(names(answeringTools(agent()))).toEqual([]);
+    const many = foldedTools(answeringTools(agent("mcp__Logs__a", "mcp__Logs__b", "mcp__Wiki__a", "mcp__Mail__a", "mcp__News__a")));
     expect(names(many)).toEqual(["Logs", "Wiki", "+2"]);
-    expect(many[2]).toMatchObject({ mark: null, detail: "Mail: a; Builds and tests the Project" });
+    expect(many[2]).toMatchObject({ mark: null, detail: "Mail: a; News: a" });
+  });
+
+  it("tells on every card how far its agent gets with the code", () => {
+    const reach = (place: ReachPlace) => {
+      const [row] = lineRows({
+        playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones: steps({ id: "a", teamAgentId: "reader" }, { id: "b", teamAgentId: "tester", fixerTeamAgentId: "fixer", onYesActions: [{ kind: "comment", text: "x" }, { kind: "agent", name: "Tell", instructions: "x" }, { kind: "agent", name: "Approve", instructions: "x", repository: true }, { kind: "pullRequest", name: "Fix", instructions: "x" }] }, { id: "c", gate: "human" }), savedPipelines: [], updatedAtEpochMs: 1 },
+        proposed: null, agents: [{ id: "reader", name: "Reader", permission: "read" }, { id: "tester", name: "Tester", permission: "run" }, { id: "fixer", name: "Fixer", permission: "write" }], path: way(), place,
+      });
+      return row!.cards.flatMap((card) => [card.reach, ...card.actions.map((action) => action.reach), ...card.exits.flatMap((exit) => exit.fixer ? [exit.fixer.reach] : [])]);
+    };
+    const words = (place: ReachPlace) => reach(place).map((value) => value?.text ?? null);
+    const rest = [null, "Does not see the code", "Reads the code", "Changes code in Docker", "Changes code in Docker", null];
+    expect(words({ enabled: true, ownDocker: true })).toEqual(["Only reads", "Runs code in Docker", ...rest]);
+    // Without a prepared place it still answers, by reading.
+    expect(words({ enabled: false, ownDocker: false })).toEqual(["Only reads", "Only reads", ...rest]);
+    expect(words(null)).toEqual(["Only reads", "May run code in Docker", ...rest]);
+    expect(reach({ enabled: true, ownDocker: true })[1]!.detail).toContain("start containers of its own");
+    expect(reach({ enabled: true, ownDocker: false })[1]!.detail).not.toContain("containers of its own");
   });
 
   it("offers nothing about an open pull request once it is merged", () => {

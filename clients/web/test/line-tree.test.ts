@@ -11,7 +11,7 @@ type Told = [string, ...unknown[]];
 const told = (branches: readonly TreeBranch[]): Told[] => branches.map(({ word, gap, leads }) => [gap ? "gap" : word, ...leads.map((node) => [node.kind === "step" ? node.card.title : node.kind === "action" ? node.action.title : node.kind === "exit" ? node.exit.text : node.kind, ...told(node.branches)])]);
 const tree = (...milestones: PlaybookMilestoneDto[]) => told(lineTree(lineRows({
   playbook: { projectId: "p", revision: 1, activePipelineName: "x", milestones, savedPipelines: [], updatedAtEpochMs: 1, independentLines: true },
-  proposed: null, agents: [{ id: "fixer", name: "Fixer", provider: "codex" }], path: { kind: null, tracked: [] } as never, environment: true,
+  proposed: null, agents: [{ id: "fixer", name: "Fixer", provider: "codex" }], path: { kind: null, tracked: [] } as never, place: { enabled: true, ownDocker: false },
 })[0]!));
 const comment = "Comment on the pull request";
 

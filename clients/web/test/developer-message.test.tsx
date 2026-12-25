@@ -89,7 +89,7 @@ describe("on the pages", () => {
     const step = [...main().querySelectorAll(".line-card")].find((value) => value.querySelector("h4")!.textContent === "PR review")!;
     expect(card.querySelector(".line-who span:not(.face)")!.textContent).toBe(step.querySelector(".line-who span:not(.face)")!.textContent);
     expect(card.querySelector(".face")!.className).toBe(step.querySelector(".face")!.className);
-    const under = [...card.querySelectorAll<HTMLElement>(".line-under")];
+    const under = [...card.querySelectorAll<HTMLElement>(".line-under:not(.line-reach)")];
     expect(under.map((value) => value.textContent)).toEqual(['continues from "PR review"', "To the PR author, via Slack"]);
     expect(under[1]!.title).toBe("whoever opened the pull request, via Slack");
     press(card, "3 sent");

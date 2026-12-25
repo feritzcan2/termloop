@@ -12,7 +12,6 @@ function drawing(mark: FlowMark): React.ReactNode {
     case "slack": return <g fill="none" strokeWidth="4" strokeLinecap="round"><path stroke="#36C5F0" d="M9 3.5v0M3.5 9H9" /><path stroke="#2EB67D" d="M15 3.5V9M20.5 9v0" /><path stroke="#ECB22E" d="M15 15h5.5M15 20.5v0" /><path stroke="#E01E5A" d="M9 15v5.5M3.5 15v0" /></g>;
     case "newRelic": return <><path fill="#1CE783" d="M12 1l9.5 5.5v11L12 23l-4.5-2.6V13L2.5 10V6.5z" /><path fill="#1D252C" d="M12 7l4.5 2.6v5L12 17.3l-4.5-2.7v-5z" /></>;
     case "atlassian": return <><path fill="#2684FF" d="M7.4 11.2c-.3-.4-.8-.3-1 .1L1.6 21c-.2.5.1 1 .6 1h6.7c.2 0 .5-.1.6-.4 1.5-3 .6-7.5-2.1-10.4z" /><path fill="#1868DB" d="M11.3 2.3C8.6 6.6 8.8 11.3 10.5 14.8l3.2 6.5c.1.3.4.5.7.5h6.7c.5 0 .8-.6.6-1L12.3 2.3c-.2-.5-.7-.5-1 0z" /></>;
-    case "commands": return <><rect x="2.5" y="4" width="19" height="16" rx="2.5" {...line} /><path d="m6.5 9 3.2 3-3.2 3M12.5 15.5h4.5" {...line} /></>;
     case "service": return <path d="M9 3v5M15 3v5M6 8h12v3.5a6 6 0 0 1-12 0zM12 17.5V21" {...line} />;
     case "agent": return <><rect x="4" y="8" width="16" height="12" rx="3" {...line} /><path d="M12 4v4M9 13v1.5M15 13v1.5" {...line} /></>;
   }

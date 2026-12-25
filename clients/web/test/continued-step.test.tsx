@@ -108,7 +108,7 @@ describe("its line on the card", () => {
 
   it("is missing where the same agent starts fresh", () => {
     const fresh = card("Post a summary");
-    expect(fresh.querySelector(".line-under")).toBeNull();
+    expect(fresh.querySelector(".line-under:not(.line-reach)")).toBeNull();
     expect(fresh.querySelector(".face")!.className).toBe(card("PR review").querySelector(".face")!.className);
   });
 });

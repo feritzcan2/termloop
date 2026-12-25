@@ -1,6 +1,7 @@
 import type { PlaybookDto, PlaybookMilestoneDto } from "@termloop/contract/current";
 import { awaitedBranch } from "./change-model.js";
 import { laterBranch, type ChangePath } from "./change-path.js";
+import { answeringReach, writingReach, type Reach, type ReachPlace } from "./agent-reach.js";
 import { fixerTitle } from "./workflow-actions.js";
 import { sideActions, type SideAction } from "./flow-actions.js";
 import { answeringTools, foldedTools, type FlowTool } from "./flow-tools.js";
@@ -13,7 +14,7 @@ import type { ChangeMark, ProposedFlow } from "./workflow-proposal.js";
 
 /** Where an answer leads. `to` is the step it names, so it can be pointed at;
     `fixer` tries first, and the rest is what follows when that fails. */
-export type ExitWords = Readonly<{ answer: "yes" | "no"; text: string; fixer: Readonly<{ name: string; job: string; provider: string | undefined }> | null; to: Readonly<{ id: string; title: string }> | null; /** New in a proposal. */ fresh: boolean }>;
+export type ExitWords = Readonly<{ answer: "yes" | "no"; text: string; fixer: Readonly<{ name: string; job: string; provider: string | undefined; reach: Reach }> | null; to: Readonly<{ id: string; title: string }> | null; /** New in a proposal. */ fresh: boolean }>;
 
 type Asked = Readonly<{
   step: PlaybookMilestoneDto;
@@ -26,7 +27,7 @@ type Asked = Readonly<{
   goesOn: boolean;
 }>;
 
-export type CardView = Asked & Readonly<{ title: string; who: string; /** Who that is: a Team agent by name, any agent, a person, or TermLoop itself. */ face: "named" | "agent" | "person" | "termloop"; /** The program a Team agent runs on. */ provider: string | undefined; tools: readonly FlowTool[] }>;
+export type CardView = Asked & Readonly<{ title: string; who: string; /** Who that is: a Team agent by name, any agent, a person, or TermLoop itself. */ face: "named" | "agent" | "person" | "termloop"; /** The program a Team agent runs on. */ provider: string | undefined; tools: readonly FlowTool[]; /** Null for a person and for TermLoop itself. */ reach: Reach | null }>;
 
 export type LineRow = Readonly<{
   line: WorkflowLine;
@@ -41,14 +42,13 @@ export type LinesInput = Readonly<{
   proposed: ProposedFlow | null;
   agents: NamedAgents;
   path: ChangePath;
-  /** Whether the Project has somewhere to run commands. */
-  environment: boolean;
+  place: ReachPlace;
   /** How often a fixer may try; null or absent while that is not known. */
   attempts?: number | null;
 }>;
 
 /** The workflow as rows, the steps a proposal removes among them. */
-export function lineRows({ playbook, proposed, agents, path, environment, attempts = null }: LinesInput): readonly LineRow[] {
+export function lineRows({ playbook, proposed, agents, path, place, attempts = null }: LinesInput): readonly LineRow[] {
   const steps = playbook.milestones;
   const independent = playbook.independentLines ?? false;
   const drawn = proposed?.drawn ?? steps;
@@ -68,8 +68,8 @@ export function lineRows({ playbook, proposed, agents, path, environment, attemp
     const changed = proposed?.actions ?? null;
     return {
       step, mark, goesOn, said: saidOf(steps, index, agents, independent),
-      exits: [...goesOn ? [] : [yesWords(steps, yes, fresh("yes"))], ...noWords(steps, index, agents, path, fresh("no"), attempts)],
-      actions: (["yes", "no"] as const).flatMap((answer) => sideActions(step, answer, changed, agents, drawn, path.tracked)),
+      exits: [...goesOn ? [] : [yesWords(steps, yes, fresh("yes"))], ...noWords(steps, index, agents, path, fresh("no"), attempts, place)],
+      actions: (["yes", "no"] as const).flatMap((answer) => sideActions(step, answer, changed, agents, drawn, path.tracked, place)),
     };
   };
   const card = (step: PlaybookMilestoneDto): CardView => {
@@ -81,7 +81,8 @@ export function lineRows({ playbook, proposed, agents, path, environment, attemp
       who: own ? "Read by TermLoop" : step.gate === "human" ? `Approval: ${cleanLine(step.approver, 80) || "a person"}` : agentWho,
       face: own ? "termloop" : step.gate === "human" ? "person" : step.teamAgentId ? "named" : "agent",
       provider: own ? undefined : agent?.provider,
-      tools: own ? [] : foldedTools(answeringTools(agent, environment)),
+      tools: own ? [] : foldedTools(answeringTools(agent)),
+      reach: own || step.gate === "human" ? null : answeringReach(agent?.permission, place),
     };
   };
   return lines.map((line): LineRow => ({
@@ -99,14 +100,14 @@ function yesWords(steps: readonly PlaybookMilestoneDto[], target: ExitTarget, fr
 }
 
 /** What a no does; nothing for a merge that is only waited for. */
-function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, path: ChangePath, fresh: boolean, attempts: number | null): readonly ExitWords[] {
+function noWords(steps: readonly PlaybookMilestoneDto[], index: number, agents: NamedAgents, path: ChangePath, fresh: boolean, attempts: number | null, place: ReachPlace): readonly ExitWords[] {
   const step = steps[index]!;
   const target = noTarget(steps, index);
   const said = (text: string, to: ExitWords["to"] = null): ExitWords => ({ answer: "no", text, fixer: null, to, fresh });
   if (laterBranch(step, path) !== null) return [said(target.kind === "stay" ? "if it differs from the first pull request, waits for you" : "if it differs from the first pull request,", target.kind === "step" ? named(steps, target) : null)];
   const merge = awaitedBranch(step) !== null;
   const name = fixerOf(step, agents);
-  const fixer = name === null ? null : { name, job: fixerTitle(step), provider: agents.find((agent) => agent.id === step.fixerTeamAgentId)?.provider };
+  const fixer = name === null ? null : { name, job: fixerTitle(step), provider: agents.find((agent) => agent.id === step.fixerTeamAgentId)?.provider, reach: writingReach(place) };
   const fixed = (text: string, to: ExitWords["to"] = null): ExitWords => ({ ...said(text, to), fixer });
   const tries = attempts ? `${attempts} ${attempts === 1 ? "try" : "tries"}` : null;
   switch (target.kind) {

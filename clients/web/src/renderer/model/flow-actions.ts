@@ -2,6 +2,7 @@ import type { PlaybookMilestoneDto, PlaybookStepActionDto, PlaybookStepAnswer } 
 import { serviceTools, type FlowTool } from "./flow-tools.js";
 import { MESSAGE_NAME, recipientWords, toDeveloper } from "./developer-message.js";
 import { continuedStep, type ContinuedStep } from "./continued-step.js";
+import { actionReach, type Reach, type ReachPlace } from "./agent-reach.js";
 import { cleanLine } from "./untrusted.js";
 import { agentName, type NamedAgents } from "./workflow-facts.js";
 import { actionName, stepActions } from "./workflow-actions.js";
@@ -20,6 +21,7 @@ export type SideAction = Readonly<{
   /** What comes of it, and whether the change waits for that. */
   effect: string;
   tools: readonly FlowTool[];
+  reach: Reach | null;
   /** The step its agent goes on from; null when it starts fresh. */
   continues: ContinuedStep | null;
   /** Whom a message goes to and where, for one to the developer. */
@@ -47,9 +49,9 @@ function plain(action: PlaybookStepActionDto): Told {
   return { title: cleanLine(action.name, 80) || cleanLine(action.kind, 40) || "Action" };
 }
 
-export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, changed: ProposedFlow["actions"] | null, agents: NamedAgents, steps: readonly PlaybookMilestoneDto[] = [], tracked: readonly string[] = []): SideAction[] {
+export function sideActions(step: PlaybookMilestoneDto, answer: PlaybookStepAnswer, changed: ProposedFlow["actions"] | null, agents: NamedAgents, steps: readonly PlaybookMilestoneDto[] = [], tracked: readonly string[] = [], place: ReachPlace = null): SideAction[] {
   const side = (action: PlaybookStepActionDto, mark: ChangeMark | null): SideAction => ({
-    effect: "", tools: [], recipient: null, recipientTitle: null, waits: false, who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark, continues: continuedStep(action, steps, tracked),
+    effect: "", tools: [], recipient: null, recipientTitle: null, waits: false, who: BY_AGENT.has(action.kind) ? action.teamAgentId ? agentName(action.teamAgentId, agents) : "Default agent" : "", provider: agents.find((agent) => agent.id === action.teamAgentId)?.provider, ...(KINDS[action.kind] ?? plain)(action), kind: action.kind, answer, mark, reach: actionReach(action, place), continues: continuedStep(action, steps, tracked),
   });
   const known = changed?.filter((value) => value.stepId === step.id && value.answer === answer) ?? [];
   return [

@@ -2,6 +2,7 @@ import { Fragment, useId, type ReactNode } from "react";
 import { isAct, type ActRef } from "../model/action-details.js";
 import type { ChangeView } from "../model/change-model.js";
 import { sentWords } from "../model/developer-message.js";
+import type { Reach } from "../model/agent-reach.js";
 import type { SideAction } from "../model/flow-actions.js";
 import type { FlowTool } from "../model/flow-tools.js";
 import type { FlowChanges } from "../model/flow-changes.js";
@@ -60,6 +61,7 @@ export function Card(props: LinesProps & Readonly<{ card: CardView; /** Null for
     {mark ? <MarkWord mark={mark} /> : null}
     <h4><button type="button" id={`${id}-title`} className="stretched" data-step={step.id} aria-pressed={selected} aria-controls={props.panelId} aria-describedby={`${id}-who ${id}-said${told ? ` ${id}-answer` : ""}`} onClick={() => props.onSelect(step.id)}>{card.title}</button></h4>
     <p className="line-who" id={`${id}-who`}><Face kind={card.face} name={card.who} /><span>{card.who}<Uses tools={card.tools} beside={card.who} /></span><ProgramMark provider={card.provider} /></p>
+    <Reaches reach={card.reach} />
     <p id={`${id}-said`} className="visually-hidden">{card.said}</p>
     {parts.length ? <div className="line-answer" id={`${id}-answer`}>
       {answers.length ? <ul className="line-counts">{answers.filter(({ key }) => key !== "waiting").map(({ key, count, word, tone }) => <li key={key}><button type="button" className={tone ? `says-${tone}` : undefined} onClick={() => props.onCounted(step.id, key)}><strong>{count}</strong> {word}</button></li>)}</ul> : null}
@@ -86,7 +88,12 @@ function answerTone({ yes, parts }: CardAnswer): StatusTone {
     `beside` it is not named again. */
 function Uses(props: { tools: readonly FlowTool[]; beside: string }) {
   const tools = props.tools.filter((tool) => !props.beside.toLowerCase().includes(tool.name.toLowerCase()));
-  return tools.length ? <>, uses {tools.map((tool, index) => <span key={index} className="line-tool" title={tool.detail}>{index ? ", " : ""}{tool.mark && tool.mark !== "service" && tool.mark !== "commands" ? <Mark mark={tool.mark} /> : null}{tool.mark === "commands" ? "commands" : tool.mark ? tool.name : `${tool.name} more`}</span>)}</> : null;
+  return tools.length ? <>, uses {tools.map((tool, index) => <span key={index} className="line-tool" title={tool.detail}>{index ? ", " : ""}{tool.mark && tool.mark !== "service" ? <Mark mark={tool.mark} /> : null}{tool.mark ? tool.name : `${tool.name} more`}</span>)}</> : null;
+}
+
+/** How far its agent gets with the code, at the same place on every card. */
+function Reaches({ reach }: { reach: Reach | null }) {
+  return reach ? <p className="line-under line-reach" title={reach.detail}><Glyph name={reach.glyph} />{reach.text}</p> : null;
 }
 
 const FIXER: ActRef = { kind: "fixer", answer: "no" };
@@ -102,6 +109,7 @@ export function FixerCard(props: LinesProps & Readonly<{ stepId: string; exit: E
   return <article className={`line-card line-act${actOpen(props, FIXER) ? " selected" : ""}`}>
     <h4><button type="button" className="stretched line-act-name" aria-pressed={actOpen(props, FIXER)} aria-controls={props.panelId} onClick={() => props.onAct(props.stepId, FIXER)}>{fixer.job}</button></h4>
     <p className="line-who"><Face kind="named" name={fixer.name} /><span>{fixer.name}</span><ProgramMark provider={fixer.provider} /></p>
+    <Reaches reach={fixer.reach} />
     <p className="line-exit"><Leads exit={exit} pointing={props.pointing} /></p>
   </article>;
 }
@@ -143,6 +151,7 @@ export function Act(props: LinesProps & Readonly<{ stepId: string; action: SideA
     {action.mark ? <MarkWord mark={action.mark} /> : null}
     <h4><button type="button" className="stretched line-act-name" aria-pressed={open} aria-controls={props.panelId} onClick={() => props.onAct(stepId, { kind: action.kind, answer: action.answer })}>{action.title}</button></h4>
     <p className="line-who"><ActMark action={action} /><span>{who}{action.effect ? `, ${action.effect}` : ""}<Uses tools={action.tools} beside={who} /></span><ProgramMark provider={action.provider} /></p>
+    <Reaches reach={action.reach} />
     {action.continues ? <p className="line-under"><Glyph name="returns" /><StepLink to={action.continues.id} pointing={props.pointing}>{action.continues.text}</StepLink></p> : null}
     {action.recipient ? <p className="line-under" title={action.recipientTitle ?? undefined}>{action.recipient}</p> : null}
     {came.length ? <p className="line-act-state">{came.map((part, index) => <Fragment key={index}>{index ? ", " : ""}{part.sent ? <button type="button" onClick={() => props.onSent(stepId, action.answer)}>{part.text}</button> : <Part part={part} />}</Fragment>)}</p> : null}

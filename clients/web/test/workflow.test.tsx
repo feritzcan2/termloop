@@ -102,7 +102,7 @@ describe("the lines", () => {
       ["no", ["Fix it", ["no", ["Comment on the pull request"]]]],
     ]]]);
     expect(said(beside(0).querySelector(".line-exit"))).toBe("Back to PR review");
-    expect(said(beside(0).querySelector(":scope > .line-ways > .line-way:last-child .line-act"))).toBe("Fix itCode FixerElse it stops");
+    expect(said(beside(0).querySelector(":scope > .line-ways > .line-way:last-child .line-act"))).toBe("Fix itCode FixerChanges code in DockerElse it stops");
     // A no that leads nowhere has no branch, only a stub that says so.
     expect(said(beside(1).querySelector(":scope > .line-main > .line-nothing"))).toBe("no Nothing is done");
     expect(host.querySelectorAll(".line-nothing")).toHaveLength(1);
@@ -483,7 +483,7 @@ describe("a proposal", () => {
     expect(cards()[1]!.className).toContain("is-added");
     // What is new as a whole is not called changed in part.
     expect(drawn(beside(1)).at(-1)).toEqual(["no", ["Write missing tests"]]);
-    expect(said(beside(1).querySelector(":scope > .line-ways > .line-way:last-child"))).toBe("noWrite missing testsTest WriterThen it is asked again");
+    expect(said(beside(1).querySelector(":scope > .line-ways > .line-way:last-child"))).toBe("noWrite missing testsTest WriterChanges code in DockerThen it is asked again");
     expect(button("Add a step")).toBeUndefined();
     // Everything it would change is open without a click.
     expect(side()!.getAttribute("aria-label")).toBe("All changes");

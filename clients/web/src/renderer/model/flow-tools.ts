@@ -4,7 +4,7 @@ import { cleanLine } from "./untrusted.js";
 
 /** The mark of a product stands only for something that is really it: a Team
     agent's provider, or an outside service by the name of its tools. */
-export type FlowMark = "github" | "claude" | "codex" | "slack" | "newRelic" | "atlassian" | "service" | "agent" | "commands";
+export type FlowMark = "github" | "claude" | "codex" | "slack" | "newRelic" | "atlassian" | "service" | "agent";
 
 const PROVIDERS: Readonly<Record<string, FlowMark>> = { claude: "claude", codex: "codex" };
 
@@ -39,15 +39,12 @@ export function serviceTools(names: readonly string[], whole: readonly string[] 
   return [...[...services].map(([service, tools]) => ({ mark: serviceMark(service), name: service || tools[0]!, detail: `${service ? `${service}: ` : ""}${tools.join(", ")}` })), ...whole.map((service) => ({ mark: serviceMark(service), name: serviceName(service), detail: `Everything in ${serviceName(service)}` }))];
 }
 
-const COMMANDS: FlowTool = { mark: "commands", name: "Commands", detail: "Builds and tests the Project" };
-
-type Known = Partial<Pick<TeamAgentDto, "permission" | "outsideTools" | "outsideServices">> | undefined;
+type Known = Partial<Pick<TeamAgentDto, "outsideTools" | "outsideServices">> | undefined;
 
 /** What sets an agent that answers a step apart: every one reads the code
-    and the CI results, so only its own services are told, and commands where it may run
-    them and the Project has somewhere to. */
-export function answeringTools(agent: Known, environment: boolean): FlowTool[] {
-  return [...serviceTools(agent?.outsideTools ?? [], agent?.outsideServices), ...environment && (agent?.permission === "run" || agent?.permission === "write") ? [COMMANDS] : []];
+    and the CI results, so only its own services are told. */
+export function answeringTools(agent: Known): FlowTool[] {
+  return serviceTools(agent?.outsideTools ?? [], agent?.outsideServices);
 }
 
 const SHOWN = 3;

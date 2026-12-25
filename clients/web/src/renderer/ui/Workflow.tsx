@@ -83,13 +83,13 @@ function useWorkflowReads(project: TeamsProjectSnapshot, access: WorkflowAccess)
 
 /** What the Project's environment allows, or null while that is not
     known. */
-function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefined, changed: unknown): Readonly<{ enabled: boolean; attempts: number | null }> | null {
-  const [known, setKnown] = useState<Readonly<{ enabled: boolean; attempts: number | null }> | null>(null);
+function useEnvironment(projectId: string, access: RunEnvironmentAccess | undefined, changed: unknown): Readonly<{ enabled: boolean; ownDocker: boolean; attempts: number | null }> | null {
+  const [known, setKnown] = useState<Readonly<{ enabled: boolean; ownDocker: boolean; attempts: number | null }> | null>(null);
   const port = access?.connected ? access.port : null;
   useEffect(() => {
     if (!port) return;
     let current = true;
-    void port.read(projectId).then((result) => { if (current && result.ok) setKnown({ enabled: result.value.configuration.enabled, attempts: result.value.configuration.fixerAttemptsMax ?? null }); });
+    void port.read(projectId).then((result) => { if (current && result.ok) setKnown({ enabled: result.value.configuration.enabled, ownDocker: result.value.agentDocker?.on ?? false, attempts: result.value.configuration.fixerAttemptsMax ?? null }); });
     return () => { current = false; };
     // The server may have prepared it meanwhile.
   }, [port, projectId, changed]);
@@ -180,9 +180,8 @@ export function WorkflowView(props: { project: TeamsProjectSnapshot; agents: rea
   const path = useMemo(() => shown ? { ...standingPath, kind: shown.playbook.changePath ?? null } : standingPath, [standingPath, shown]);
   const changes = useMemo(() => flowChanges(props.project, standingPath, now), [props.project, standingPath, now]);
   const names = useMemo(() => [...agents, ...proposal?.content.teamAgents ?? []], [agents, proposal]);
-  const enabled = environment?.enabled ?? false;
   const attempts = environment?.attempts ?? null;
-  const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, environment: enabled, attempts }), [drawn, shown, names, path, enabled, attempts]);
+  const rows = useMemo(() => drawn && lineRows({ playbook: drawn, proposed: shown, agents: names, path, place: environment, attempts }), [drawn, shown, names, path, environment, attempts]);
   const all = useMemo(() => projectChanges(props.project), [props.project]);
   const counts = useMemo(() => lineCounts(all), [all]);
   const followed = useMemo(() => {

@@ -203,7 +203,7 @@ describe("the page", () => {
     expect(headings()).toEqual([["to development", "3d ago"], ["14m ago"], ["in a release PR", "Has not happened yet"]]);
     await show(ORDERS, { taskId: "task-orders-refund" });
     expect(headings()[2]).toEqual(["in a release PR", "Reached, 2d ago"]);
-    expect(host.textContent).toContain("Code Fixer, opens a PR and waits#308 was closed without merging");
+    expect(host.textContent).toContain("Code Fixer, opens a PR and waitsChanges code in Docker#308 was closed without merging");
     await show(ORDERS, { taskId: "task-orders-note" });
     expect(all(ANSWER)).toEqual(["Yes", "No, fixing, 1st try"]);
     expect(host.querySelector(".lines .says-no, .lines .says-ask")).toBeNull();
