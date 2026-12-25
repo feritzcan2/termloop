@@ -149,7 +149,7 @@ describe("the words on it", () => {
       return row!.cards.flatMap((card) => [card.reach, ...card.actions.map((action) => action.reach), ...card.exits.flatMap((exit) => exit.fixer ? [exit.fixer.reach] : [])]);
     };
     const words = (place: ReachPlace) => reach(place).map((value) => value?.text ?? null);
-    const rest = [null, "Does not see the code", "Reads code, uses GitHub", "Changes code in Docker", "Changes code in Docker", null];
+    const rest = [null, "Does not see the code", "Only reads code", "Changes code in Docker", "Changes code in Docker", null];
     expect(words({ enabled: true, ownDocker: true })).toEqual(["Only reads code", "Runs code in Docker", ...rest]);
     // Without a prepared place it still answers, by reading.
     expect(words({ enabled: false, ownDocker: false })).toEqual(["Only reads code", "Only reads code", ...rest]);

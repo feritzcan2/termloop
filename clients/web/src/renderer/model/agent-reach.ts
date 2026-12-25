@@ -2,7 +2,7 @@ import type { PlaybookStepActionDto, TeamAgentPermission } from "@termloop/contr
 
 /** How far an agent gets with the code of a change: what its card says at the
     same place on every one. */
-export type Reach = Readonly<{ glyph: "read" | "run" | "write" | "pullRequest" | "none"; text: string; /** On hover. */ detail: string }>;
+export type Reach = Readonly<{ glyph: "read" | "run" | "write" | "none"; text: string; /** On hover. */ detail: string }>;
 
 /** Where the Project's agents build and test; null while that is not known. */
 export type ReachPlace = Readonly<{ enabled: boolean; /** Each job gets a Docker of its own. */ ownDocker: boolean }> | null;
@@ -10,7 +10,7 @@ export type ReachPlace = Readonly<{ enabled: boolean; /** Each job gets a Docker
 const READS: Reach = { glyph: "read", text: "Only reads code", detail: "Reads the code and the CI results. It runs nothing and changes nothing." };
 const UNREADY: Reach = { ...READS, detail: "It may run code, but this Project has nowhere prepared for that." };
 const NO_CODE: Reach = { glyph: "none", text: "Does not see the code", detail: "Works only with the outside services it may use." };
-const WITH_GIT: Reach = { glyph: "pullRequest", text: "Reads code, uses GitHub", detail: "Has a copy of the code and may act on GitHub, such as approve or comment. It runs none of the code." };
+const WITH_GIT: Reach = { glyph: "read", text: "Only reads code", detail: "Reads the code and may use GitHub. It runs none of the code." };
 
 const inDocker = (glyph: Reach["glyph"], text: string, does: string, place: ReachPlace): Reach => ({
   glyph, text, detail: `${does} in a container that is removed afterwards.${place?.ownDocker ? " It can start containers of its own there." : ""}`,
