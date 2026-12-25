@@ -39,19 +39,19 @@ export function RunActivity(props: { activity: ActivityView; over: boolean; /** 
 
 function Entry({ entry, onUnfold }: { entry: ActivityEntryView; onUnfold: () => void }) {
   const [open, setOpen] = useState(false);
-  const { text, output, result, reason } = entry;
+  const { name, text, output, result, reason } = entry;
   const long = text.part !== text.all || output !== null && output.part !== output.all;
-  const mono = entry.kind !== "said" && !entry.hidden;
+  const mono = (entry.kind === "command" || entry.kind === "submission") && !entry.hidden;
   return <li className={`run-${entry.kind}`}>
     {result ? <StatusIcon tone={result.tone} /> : null}
     <div>
-      <p className={mono ? "mono" : entry.hidden ? "quiet" : undefined}>{open ? text.all : text.part}</p>
+      <p className={mono ? "mono" : entry.hidden ? "quiet" : undefined}>{name ? <strong>{name}</strong> : null}{name && text.all ? " " : null}{open ? text.all : text.part}</p>
       {entry.kind === "submission" ? <p className="quiet">{result!.label}{reason ? `: ${reason}` : ""}</p> : null}
       {output ? <pre>{open ? output.all : output.part}</pre> : null}
-      {entry.outputHidden ? <p className="quiet">Output hidden, it may hold a secret</p> : null}
+      {entry.outputHidden ? <p className="quiet">{entry.kind === "tool" ? "Input" : "Output"} hidden, it may hold a secret</p> : null}
       {long ? <button type="button" className="link-button" aria-expanded={open} onClick={() => { onUnfold(); setOpen(!open); }}>{open ? "Show less" : "Show all"}</button> : null}
     </div>
-    {result ? <p className="run-took">{entry.kind === "command" && result.label ? <span className={result.tone === "blocked" ? "run-failed" : undefined}>{result.label}</span> : null}
+    {result ? <p className="run-took">{entry.kind !== "submission" && result.label ? <span className={result.tone === "blocked" ? "run-failed" : undefined}>{result.label}</span> : null}
       {entry.goesOn ? <Elapsed since={entry.sinceEpochMs} /> : entry.finishedAtEpochMs === null ? null : <time>{formatDuration(entry.sinceEpochMs, entry.finishedAtEpochMs)}</time>}</p> : null}
   </li>;
 }

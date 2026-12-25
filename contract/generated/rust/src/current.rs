@@ -275,7 +275,7 @@ pub const CONTRACT_IDENTITY: &str =
     "sha256:7eb20305e42354ec6af6cb6883f3c015de028823f2eb84e3d754895fb4d9c5d9";
 pub const CONTRACT_MAJOR: u32 = 1;
 pub const CONTRACT_REVISION: &str =
-    "sha256:9e7d07e2ee344c5576131bca64f3afdcf9b060866adf17acd8d3f23e3c410f3d";
+    "sha256:4ad4029bac887a48e56efae6d02f5e941fd7832a53fc3addf14ce471ca2d1965";
 pub const ACCESS_PROTOCOL_IDENTITY: &str =
     "sha256:9dcd6794425b25e3f7740fda8a5e7607bcb5716962bcf5f234f4d0a8a8933beb";
 pub const METHODS: &[&str] = &[
@@ -3662,6 +3662,10 @@ pub struct AgentRunNowDto {
     pub since_epoch_ms: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub command: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -3694,6 +3698,23 @@ pub struct AgentRunActivityEntryDto {
     pub answer: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<Vec<AgentRunToolInputDto>>,
+    #[serde(rename = "inputsCut", skip_serializing_if = "Option::is_none")]
+    pub inputs_cut: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failed: Option<u32>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct AgentRunToolInputDto {
+    pub name: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -23830,7 +23851,7 @@ fn validate_agent_run_now_dto(value: &Value) -> bool {
         object.get("kind").is_some_and(|field| {
             field
                 .as_str()
-                .is_some_and(|text| ["command", "submission"].contains(&text))
+                .is_some_and(|text| ["command", "submission", "tool"].contains(&text))
         }) && object.get("sinceEpochMs").is_some_and(|field| {
             field.as_number().is_some_and(|number| {
                 (number.as_i64().is_some() || number.as_u64().is_some())
@@ -23840,9 +23861,17 @@ fn validate_agent_run_now_dto(value: &Value) -> bool {
             field
                 .as_str()
                 .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1024)
-        }) && object
-            .keys()
-            .all(|key| ["kind", "sinceEpochMs", "command"].contains(&key.as_str()))
+        }) && object.get("tool").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("server").is_none_or(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.keys().all(|key| {
+            ["kind", "sinceEpochMs", "command", "tool", "server"].contains(&key.as_str())
+        })
     })
 }
 
@@ -23889,7 +23918,7 @@ fn validate_agent_run_activity_entry_dto(value: &Value) -> bool {
         object.get("kind").is_some_and(|field| {
             field
                 .as_str()
-                .is_some_and(|text| ["said", "command", "submission"].contains(&text))
+                .is_some_and(|text| ["said", "command", "submission", "tool"].contains(&text))
         }) && object.get("atEpochMs").is_some_and(|field| {
             field.as_number().is_some_and(|number| {
                 (number.as_i64().is_some() || number.as_u64().is_some())
@@ -23929,6 +23958,34 @@ fn validate_agent_run_activity_entry_dto(value: &Value) -> bool {
                     .as_str()
                     .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
             })
+            && object.get("server").is_none_or(|field| {
+                field
+                    .as_str()
+                    .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+            })
+            && object.get("inputs").is_none_or(|field| {
+                field.as_array().is_some_and(|items| {
+                    items.len() <= 20
+                        && items
+                            .iter()
+                            .all(|item| validate_agent_run_tool_input_dto(item))
+                })
+            })
+            && object
+                .get("inputsCut")
+                .is_none_or(|field| field.is_boolean())
+            && object.get("count").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 2_u64))
+                })
+            })
+            && object.get("failed").is_none_or(|field| {
+                field.as_number().is_some_and(|number| {
+                    (number.as_i64().is_some() || number.as_u64().is_some())
+                        && (number.as_u64().is_some_and(|number| number >= 1_u64))
+                })
+            })
             && object.keys().all(|key| {
                 [
                     "kind",
@@ -23941,9 +23998,39 @@ fn validate_agent_run_activity_entry_dto(value: &Value) -> bool {
                     "timedOut",
                     "answer",
                     "reason",
+                    "server",
+                    "inputs",
+                    "inputsCut",
+                    "count",
+                    "failed",
                 ]
                 .contains(&key.as_str())
             })
+    })
+}
+
+#[allow(
+    dead_code,
+    unused_comparisons,
+    unused_parens,
+    unused_variables,
+    clippy::absurd_extreme_comparisons,
+    clippy::len_zero,
+    clippy::redundant_closure
+)]
+fn validate_agent_run_tool_input_dto(value: &Value) -> bool {
+    value.as_object().is_some_and(|object| {
+        object.get("name").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 100)
+        }) && object.get("text").is_some_and(|field| {
+            field
+                .as_str()
+                .is_some_and(|text| text.chars().count() >= 1 && text.chars().count() <= 1000)
+        }) && object
+            .keys()
+            .all(|key| ["name", "text"].contains(&key.as_str()))
     })
 }
 

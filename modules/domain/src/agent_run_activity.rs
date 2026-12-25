@@ -19,6 +19,16 @@ pub enum AgentRunActivityKind {
     Command,
     /// It handed over how a Project is built, which the server then repeats.
     Submission,
+    /// It used a tool, whose name is the text.
+    Tool,
+}
+
+/// One field of what a tool was given.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentRunToolInput {
+    pub name: String,
+    pub text: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +62,20 @@ pub struct AgentRunActivityEntry {
     pub answer: Option<SubmissionAnswer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// Whose tool it is; `None` for one of the agent program itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub inputs: Vec<AgentRunToolInput>,
+    /// There were more inputs than are kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inputs_cut: bool,
+    /// How often the tool was used in a row, when more than once.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub count: Option<u32>,
+    /// How many of these uses failed, when any did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failed: Option<u32>,
 }
 
 impl AgentRunActivityEntry {
@@ -67,6 +91,11 @@ impl AgentRunActivityEntry {
             timed_out: false,
             answer: None,
             reason: None,
+            server: None,
+            inputs: Vec::new(),
+            inputs_cut: false,
+            count: None,
+            failed: None,
         }
     }
 
@@ -74,10 +103,15 @@ impl AgentRunActivityEntry {
         self.kind != AgentRunActivityKind::Said && self.finished_at_epoch_ms.is_none()
     }
 
-    fn bytes(&self) -> usize {
-        [&self.text, &self.output, &self.reason]
+    pub fn bytes(&self) -> usize {
+        let inputs = self
+            .inputs
+            .iter()
+            .flat_map(|input| [&input.name, &input.text]);
+        [&self.text, &self.output, &self.reason, &self.server]
             .into_iter()
             .flatten()
+            .chain(inputs)
             .map(String::len)
             .sum()
     }

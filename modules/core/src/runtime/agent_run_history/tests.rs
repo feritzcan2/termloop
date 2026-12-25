@@ -349,3 +349,12 @@ fn work_that_waits_comes_after_what_runs_and_a_desktop_notes_nothing() {
     );
     assert!(!runs.run.root.join("agent-runs.v1").exists());
 }
+
+#[test]
+fn a_viewer_is_not_told_which_tool_is_in_use() {
+    let now = json!({"kind": "tool", "sinceEpochMs": 1, "server": "Slack", "tool": "send message"});
+    let mut answer = json!({"run": {"now": now}, "activity": {"entries": [], "leftOut": 0}});
+    without_what_agents_say(&mut answer);
+    let left = json!({"run": {"now": {"kind": "tool", "sinceEpochMs": 1}}});
+    assert_eq!(answer, left);
+}

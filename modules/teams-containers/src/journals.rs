@@ -15,6 +15,10 @@ use termloop_domain::{
 use super::private_addresses::PrivateAddresses;
 use super::run_output::{clean_text, without_secrets};
 
+mod tool_uses;
+pub use tool_uses::ToolBegins;
+use tool_uses::ToolUses;
+
 const COMMAND_MAX_BYTES: usize = 1_024;
 const REASON_MAX_BYTES: usize = 1_000;
 /// A journal that belongs to no run for this long is dropped.
@@ -25,6 +29,7 @@ struct Journal {
     over: AgentRunActivity,
     /// By the number each was given.
     under_way: Vec<(u64, AgentRunActivityEntry)>,
+    tools: ToolUses,
     commands: PlaybookRunCommands,
     /// What the list of runs has it as, once the watch saw it.
     listed_as: Option<(AgentRunKind, String)>,
@@ -184,21 +189,49 @@ impl RunJournals {
         let journals = self.lock();
         let journal = journals.runs.get(run_id)?;
         let mut activity = journal.over.clone();
-        for (_, entry) in &journal.under_way {
+        activity.left_out = activity.left_out.saturating_add(journal.tools.left_out);
+        let under_way = journal.under_way.iter().map(|(_, entry)| entry);
+        for entry in journal.tools.entries().chain(under_way) {
             activity.add(entry.clone());
         }
         Some(activity)
     }
 
-    /// What it is at, for how long, and with which command.
+    /// The commands so far, however many tools the agent used beside them.
+    /// `None` for one that is not shown.
+    pub fn commands_shown(&self, run_id: &str) -> Vec<Option<String>> {
+        let journals = self.lock();
+        let Some(journal) = journals.runs.get(run_id) else {
+            return Vec::new();
+        };
+        let under_way = journal.under_way.iter().map(|(_, entry)| entry);
+        let entries = journal.over.entries.iter().chain(under_way);
+        entries
+            .filter(|entry| entry.kind == AgentRunActivityKind::Command)
+            .map(|entry| entry.text.clone())
+            .collect()
+    }
+
+    /// What it is at, for how long, and with which command or tool.
     pub fn now(&self, run_id: &str) -> Option<Value> {
         let journals = self.lock();
-        let (_, entry) = journals.runs.get(run_id)?.under_way.last()?;
+        let journal = journals.runs.get(run_id)?;
+        let in_container = journal.under_way.last().map(|(_, entry)| entry);
+        let entry = in_container.or_else(|| {
+            let mut tools = journal.tools.entries().rev();
+            tools.find(|entry| entry.is_under_way())
+        })?;
         let mut now = json!({"kind": entry.kind, "sinceEpochMs": entry.at_epoch_ms});
-        if entry.kind == AgentRunActivityKind::Command
-            && let Some(command) = &entry.text
-        {
-            now["command"] = json!(command);
+        let name = match entry.kind {
+            AgentRunActivityKind::Command => "command",
+            AgentRunActivityKind::Tool => "tool",
+            _ => return Some(now),
+        };
+        if let Some(text) = &entry.text {
+            now[name] = json!(text);
+        }
+        if let Some(server) = &entry.server {
+            now["server"] = json!(server);
         }
         Some(now)
     }

@@ -17,7 +17,7 @@ mod opencode;
 mod pending_wakes;
 pub use claude_background::claude_conversation_runs_in_background;
 pub use conversation::{
-    AgentStatement, AgentTranscript, ConversationMessage, ConversationPage,
+    AgentEvent, AgentToolUse, AgentTranscript, ConversationMessage, ConversationPage,
     bridge_agent_conversation, claude_conversation_is_kept, claude_conversation_transcript_exists,
     last_agent_conversation_activity, read_agent_conversation,
 };

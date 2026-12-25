@@ -20,7 +20,7 @@ pub use agent_run::{
 };
 pub use agent_run_activity::{
     AGENT_RUN_ACTIVITIES_MAX, AGENT_RUN_ACTIVITY_TEXT_MAX_BYTES, AgentRunActivity,
-    AgentRunActivityEntry, AgentRunActivityKind, SubmissionAnswer,
+    AgentRunActivityEntry, AgentRunActivityKind, AgentRunToolInput, SubmissionAnswer,
 };
 
 mod archive;

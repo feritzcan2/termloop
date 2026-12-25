@@ -1,7 +1,9 @@
 //! Bounded, read-only pages of visible messages from one exact provider conversation.
 
+mod tool_uses;
 mod transcript;
-pub use transcript::{AgentStatement, AgentTranscript};
+pub use tool_uses::AgentToolUse;
+pub use transcript::{AgentEvent, AgentTranscript};
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -182,15 +184,7 @@ fn last_message_epoch_ms(bytes: &[u8], resume: &ResumeRef) -> Option<u64> {
             ResumeProvider::Codex => {
                 record.get("type").and_then(Value::as_str) == Some("response_item")
             }
-            _ => {
-                record.get("sessionId").and_then(Value::as_str) == Some(&resume.native_session_id)
-                    && record.get("isSidechain").and_then(Value::as_bool) != Some(true)
-                    && record.get("isMeta").and_then(Value::as_bool) != Some(true)
-                    && matches!(
-                        record.get("type").and_then(Value::as_str),
-                        Some("user" | "assistant")
-                    )
-            }
+            _ => is_main_claude_message(record, resume),
         })
         .find_map(|record| utc_timestamp_epoch_ms(record.get("timestamp")?.as_str()?))
 }
@@ -427,6 +421,17 @@ fn parse_page(bytes: &[u8], start: u64, resume: &ResumeRef) -> ConversationPage 
     page
 }
 
+/// Of the conversation itself, not of a helper or of the program.
+fn is_main_claude_message(record: &Value, resume: &ResumeRef) -> bool {
+    record.get("sessionId").and_then(Value::as_str) == Some(&resume.native_session_id)
+        && record.get("isSidechain").and_then(Value::as_bool) != Some(true)
+        && record.get("isMeta").and_then(Value::as_bool) != Some(true)
+        && matches!(
+            record.get("type").and_then(Value::as_str),
+            Some("user" | "assistant")
+        )
+}
+
 fn visible_message(record: &Value, resume: &ResumeRef) -> Option<ConversationMessage> {
     let message = match resume.provider {
         ResumeProvider::Codex => {
@@ -444,14 +449,7 @@ fn visible_message(record: &Value, resume: &ResumeRef) -> Option<ConversationMes
             payload
         }
         ResumeProvider::Claude => {
-            if record.get("sessionId")?.as_str()? != resume.native_session_id
-                || record.get("isSidechain").and_then(Value::as_bool) == Some(true)
-                || record.get("isMeta").and_then(Value::as_bool) == Some(true)
-                || !matches!(
-                    record.get("type").and_then(Value::as_str),
-                    Some("user" | "assistant")
-                )
-            {
+            if !is_main_claude_message(record, resume) {
                 return None;
             }
             record.get("message")?
