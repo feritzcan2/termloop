@@ -145,7 +145,12 @@ impl Fixture {
     }
 
     fn report(&mut self, report: Value, at: u64) -> Result<Value, CoreError> {
-        self.runtime().report_outside_action(TOKEN, report, at)
+        let answer = self.runtime().report_outside_action(TOKEN, report, at)?;
+        // The tool's result in the contract has this field alone. With another
+        // the agent is told that its report failed.
+        let fields = answer.as_object().unwrap();
+        assert!(fields.len() == 1 && fields["content"].is_string());
+        Ok(answer)
     }
 
     fn agent_ends(&mut self, session_id: &str) {

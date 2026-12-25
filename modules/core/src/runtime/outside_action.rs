@@ -618,7 +618,7 @@ impl CoreRuntime {
         if let (Some(to), Some(contact)) = (to, contact) {
             self.keep_message_contact(&run_id, &to, contact);
         }
-        Ok(json!({ "status": "accepted" }))
+        Ok(json!({ "content": "Accepted. Stop now." }))
     }
 
     /// An admin asks for an ended run once more, knowing that it may do the
