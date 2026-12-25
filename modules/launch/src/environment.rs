@@ -151,7 +151,7 @@ fn inspect_environment(
                     source: "invocation",
                     purpose: "launch-scoped Claude auto-compaction window",
                 },
-                CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE => InspectableEnvironmentEntry {
+                CLAUDE_MCP_TOOL_TIMEOUT_VARIABLE | CLAUDE_MCP_TOOL_IDLE_TIMEOUT_VARIABLE => InspectableEnvironmentEntry {
                     key,
                     display_value: "<MCP answer timeout in milliseconds>".into(),
                     visibility: "redacted",
