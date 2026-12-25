@@ -1986,6 +1986,11 @@ async fn dispatch_inner(
             "project.runCacheWarm" => {
                 super::super::playbook_run_command::warm_cache(request.params, state).await
             }
+            "agentRun.list" | "agentRun.get" => {
+                let is_admin = scope == Some(ClientScope::Full);
+                let mut core = state.core.lock().await;
+                core.agent_runs(&request.method, request.params, is_admin)
+            }
             "agentWork.start" => {
                 let requested_by = connection_actor(state, remote_device_id);
                 super::super::agent_work::start(request.params, requested_by, state).await
@@ -2101,7 +2106,10 @@ async fn dispatch_inner(
         if result.is_ok()
             && matches!(
                 request.method.as_str(),
-                "playbook.actionRunAgain" | "playbook.checkAgain" | "playbook.tryStep"
+                "playbook.actionRunAgain"
+                    | "playbook.checkAgain"
+                    | "playbook.tryStep"
+                    | "playbook.tryAction"
             )
         {
             state.tracker_runtime_wake.notify_one();

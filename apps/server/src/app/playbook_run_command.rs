@@ -300,22 +300,21 @@ pub(super) async fn get_environment(
         ),
         Some(runtime) => {
             let program = runtime.program();
-            let (availability, allow_list) = tokio::task::spawn_blocking(move || {
-                let availability = runtime.availability();
-                let allow_list = (availability == ContainerRuntimeState::Available).then(|| {
-                    json!({
-                        "proxyImage": runtime.proxy_image(),
-                        "state": match runtime.allow_list_state() {
-                            AllowListState::Available => "available",
-                            AllowListState::ProxyImageMissing => "proxyImageMissing",
-                            AllowListState::Unsupported => "unsupported",
-                        },
-                    })
-                });
-                (availability, allow_list)
-            })
-            .await
-            .unwrap_or((ContainerRuntimeState::EngineNotAnswering, None));
+            let proxy_image = runtime.proxy_image().to_owned();
+            let (availability, allow_list) =
+                tokio::task::spawn_blocking(move || runtime.shown_engine())
+                    .await
+                    .unwrap_or((ContainerRuntimeState::EngineNotAnswering, None));
+            let allow_list = allow_list.map(|state| {
+                json!({
+                    "proxyImage": proxy_image,
+                    "state": match state {
+                        AllowListState::Available => "available",
+                        AllowListState::ProxyImageMissing => "proxyImageMissing",
+                        AllowListState::Unsupported => "unsupported",
+                    },
+                })
+            });
             (program, availability, allow_list)
         }
     };

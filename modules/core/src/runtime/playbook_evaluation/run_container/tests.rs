@@ -14,6 +14,7 @@ mod killed;
 mod measures;
 mod proxy;
 mod registry_relay;
+mod shown;
 
 type Answer = dyn Fn(&[String]) -> Option<ContainerAnswer> + Send + Sync;
 

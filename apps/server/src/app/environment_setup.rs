@@ -68,9 +68,11 @@ async fn prepare_next(state: &AppState) -> Result<bool, CoreError> {
         .core
         .lock()
         .await
-        .begin_automatic_set_up(&project_id, detected)?;
-    match step {
-        AutomaticStep::Nothing => invalidate(state, vec![ProjectionTopic::Project]).await,
+        .begin_automatic_set_up(&project_id, detected);
+    // Also when nothing begins: it is no longer looked at.
+    invalidate(state, vec![ProjectionTopic::Project]).await;
+    match step? {
+        AutomaticStep::Nothing => {}
         AutomaticStep::SetUp(plan) => carry_out(*plan, state.clone()).await,
         AutomaticStep::WarmUp => {
             let started =

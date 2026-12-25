@@ -4,7 +4,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{RUN_SETUP_COMMAND_MAX_BYTES, RunEnvironmentSource, is_unsafe_display_character};
+use crate::{
+    PlaybookRunCommands, RUN_SETUP_COMMAND_MAX_BYTES, RunEnvironmentSource,
+    is_unsafe_display_character,
+};
 
 /// The end of what one failed command printed.
 pub const ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES: usize = 8 * 1_024;
@@ -144,6 +147,19 @@ pub struct EnvironmentSetup {
     /// What it tries. `None` for one an admin pressed for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<RunEnvironmentSource>,
+    /// Of the agent that works it out, once there is one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_run: Option<EnvironmentSetupAgentRun>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct EnvironmentSetupAgentRun {
+    pub id: String,
+    pub started_at_epoch_ms: u64,
+    /// Once it is over.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub commands: Option<PlaybookRunCommands>,
 }
 
 pub(crate) fn valid_output(output: &str) -> bool {
@@ -158,6 +174,9 @@ impl EnvironmentSetup {
         let printed =
             |output: &Option<String>| output.as_ref().is_none_or(|output| valid_output(output));
         shown(&self.project_id, 256)
+            && self.agent_run.as_ref().is_none_or(|run| {
+                shown(&run.id, 256) && run.commands.is_none_or(|commands| commands.is_valid())
+            })
             && self.finished_at_epoch_ms.is_none() == (self.state == EnvironmentSetupState::Running)
             && self.failure.is_some() == (self.state == EnvironmentSetupState::Failed)
             && printed(&self.output)

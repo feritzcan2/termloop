@@ -21,7 +21,7 @@ export const DEFAULT_AGENT = "Project default agent";
 /** The server's own limit when a workflow names none. */
 export const STEP_ENTRIES_DEFAULT = 3;
 const RETRY_DEFAULT_SECONDS = 600;
-const TEXT_MAX = 9_300;
+export const TEXT_MAX = 9_300;
 
 export type NamedAgents = readonly (Pick<TeamAgentDto, "id" | "name" | "outsideTools" | "outsideServices"> & Partial<Pick<TeamAgentDto, "provider" | "permission">>)[];
 

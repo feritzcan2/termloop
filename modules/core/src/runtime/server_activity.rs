@@ -67,29 +67,7 @@ impl CoreRuntime {
                 (run_id.to_owned(), label)
             })
             .collect::<HashMap<_, _>>();
-        let mut unattended = HashMap::new();
-        let evaluations = &self.playbook_evaluation.evaluations;
-        for (run_id, evaluation) in evaluations {
-            unattended.insert(
-                evaluation.session_id.as_str(),
-                (run_id.as_str(), self.check_label(run_id)),
-            );
-        }
-        for (run_id, session_id) in self.playbook_fixer.sessions() {
-            unattended.insert(session_id, (run_id, self.fix_label(run_id)));
-        }
-        for (run_id, work_id, session_id) in self.agent_work.sessions() {
-            unattended.insert(session_id, (run_id, self.work_label(work_id)));
-        }
-        for (run_id, session_id) in self.outside_actions.sessions() {
-            unattended.insert(session_id, (run_id, self.action_label(run_id)));
-        }
-        for (run_id, session_id) in self.workflow_assistant.sessions() {
-            unattended.insert(session_id, (run_id, self.container_help_label(run_id)));
-        }
-        for (turn_id, session_id) in self.requests.sessions() {
-            unattended.insert(session_id, (turn_id, self.request_turn_label(turn_id)));
-        }
+        let unattended = self.unattended_runs();
         for (run_id, label) in unattended.values() {
             if label.id.is_some() {
                 runs.insert((*run_id).to_owned(), label.clone());
@@ -164,6 +142,51 @@ impl CoreRuntime {
                 .then(|| self.run_containers())
                 .flatten(),
         }
+    }
+
+    /// The agents that work at a run, by their Session: what a container is
+    /// made for, and what the list of runs has it as.
+    pub(crate) fn unattended_runs(&self) -> HashMap<&str, (&str, RunLabel)> {
+        let mut unattended = HashMap::new();
+        let evaluations = &self.playbook_evaluation.evaluations;
+        for (run_id, evaluation) in evaluations {
+            unattended.insert(
+                evaluation.session_id.as_str(),
+                (run_id.as_str(), self.check_label(run_id)),
+            );
+        }
+        for (run_id, session_id) in self.playbook_fixer.sessions() {
+            unattended.insert(session_id, (run_id, self.fix_label(run_id)));
+        }
+        for (run_id, work_id, session_id) in self.agent_work.sessions() {
+            unattended.insert(session_id, (run_id, self.work_label(work_id)));
+        }
+        for (run_id, session_id) in self.outside_actions.sessions() {
+            unattended.insert(session_id, (run_id, self.action_label(run_id)));
+        }
+        for (run_id, session_id) in self.workflow_assistant.sessions() {
+            unattended.insert(session_id, (run_id, self.container_help_label(run_id)));
+        }
+        for (turn_id, session_id) in self.requests.sessions() {
+            unattended.insert(session_id, (turn_id, self.request_turn_label(turn_id)));
+        }
+        if let Some((run_id, session_id)) = self.setup_agent_session() {
+            unattended.insert(session_id, (run_id, self.setup_label(run_id)));
+        }
+        unattended
+    }
+
+    fn setup_label(&self, run_id: &str) -> RunLabel {
+        let mut setups = self.store.environment_setups().iter();
+        setups
+            .find(|setup| setup.agent_run.as_ref().is_some_and(|run| run.id == run_id))
+            .map(|setup| RunLabel {
+                project_id: Some(setup.project_id.clone()),
+                kind: Some(AgentRunKind::Setup),
+                id: Some(run_id.to_owned()),
+                title: None,
+            })
+            .unwrap_or_default()
     }
 
     fn check_label(&self, id: &str) -> RunLabel {

@@ -1,6 +1,9 @@
-import type { PlaybookMilestoneDto, PlaybookStepTrialDto } from "@termloop/contract/current";
+import type { PlaybookActionRunDto, PlaybookMilestoneDto, PlaybookStepTrialDto } from "@termloop/contract/current";
 import { routeHref } from "../state/route.js";
 import type { StatusTone } from "../ui/icons.js";
+import { isAct, type ActRef } from "./action-details.js";
+import { actionRunHref } from "./action-groups.js";
+import { actionRunViews } from "./action-model.js";
 import type { ChangePath } from "./change-path.js";
 import type { ChangeView } from "./change-model.js";
 import { changeLabel } from "./flow-changes.js";
@@ -23,6 +26,8 @@ export type StepTrial = Readonly<{
   atEpochMs: number;
   /** Its agent's run, once there is one to look at. */
   runHref: string | null;
+  /** What it made on GitHub. */
+  made: readonly Readonly<{ label: string; url: string }>[];
 }>;
 
 /** A change a step can be tried with. */
@@ -45,7 +50,29 @@ export function stepTrials(trials: readonly PlaybookStepTrialDto[] | undefined, 
       said: cleanText(trial.evidence, 600),
       atEpochMs: trial.finishedAtEpochMs ?? trial.startedAtEpochMs,
       runHref: trial.hasRun ? routeHref({ view: "run", run: { projectId, kind: "check", id: trial.id } }) : null,
+      made: [],
     };
+  });
+}
+
+/** The same for one action of a step, which really was carried out. */
+export function actionTrials(trials: readonly PlaybookActionRunDto[] | undefined, changes: readonly ChangeView[], stepId: string, act: ActRef, projectId: string, path: Pick<ChangePath, "kind">): readonly StepTrial[] {
+  return (trials ?? []).filter((trial) => trial.milestoneId === stepId && isAct(act, trial)).flatMap((trial): StepTrial[] => {
+    const change = changes.find((value) => value.taskId === trial.taskId);
+    return actionRunViews([trial], change?.pullRequest?.url ?? null).map((run) => ({
+      id: run.id ?? `${trial.taskId}:${trial.createdAtEpochMs}`,
+      change: change ? named(change, path) : "A change that is gone",
+      changeHref: change ? routeHref({ view: "change", projectId, taskId: change.taskId }) : null,
+      label: run.label, tone: run.tone, running: trial.state === "waiting" || trial.state === "running",
+      said: [run.reason, run.message, run.note].filter(Boolean).join("\n"),
+      atEpochMs: run.atEpochMs,
+      runHref: actionRunHref(projectId, run),
+      made: [
+        ...run.pullRequest?.url ? [{ label: run.pullRequest.label, url: run.pullRequest.url }] : [],
+        ...run.pullRequests.flatMap(({ number, url }) => url ? [{ label: `Pull request: #${number}`, url }] : []),
+        ...run.commentUrl ? [{ label: "The comment", url: run.commentUrl }] : [],
+      ],
+    }));
   });
 }
 

@@ -1165,6 +1165,7 @@ fn printed_text_is_bounded_and_dropped_when_it_may_hold_a_secret() {
 }
 
 mod agent;
+mod agent_run;
 mod automation;
 mod killed;
 mod registry_wait;

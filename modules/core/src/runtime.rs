@@ -7,6 +7,7 @@ pub(crate) mod agent_work;
 pub(crate) mod workflow_assistant;
 pub use agent_accounts::AgentAccountSwitchPlan;
 pub use agent_activity::{AgentActivityBackfillPlan, ObservedAgentActivity};
+pub(crate) mod agent_run_activity;
 mod agent_run_history;
 mod codex_thread_name;
 pub(crate) mod generated_input_delivery;
@@ -139,14 +140,14 @@ impl CoreRuntime {
             "outsideTool.update" => self.update_outside_tools(params),
             "playbook.checkAgain" => self.check_playbook_step_again(params),
             "playbook.tryStep" => self.try_playbook_step(params),
+            "playbook.tryAction" => self.try_playbook_action(params),
             "playbook.actionRunAgain" => self.run_outside_action_again(params),
             "playbookJob.list" => self.list_playbook_jobs(params),
             "workflowAssistant.get" => self.get_workflow_assistant(params),
             "request.list" => self.list_requests(params),
             "request.get" => self.get_request(params),
             "requestFlow.get" => self.get_request_flow(params),
-            "agentRun.list" => self.list_agent_runs(params),
-            "agentRun.get" => self.get_agent_run(params),
+            "agentRun.list" | "agentRun.get" => self.agent_runs(method, params, false),
             "agentWork.list" => self.list_agent_work(params),
             "playbook.evaluationHistory" => self.playbook_evaluation_history(params),
             "playbook.taskTimeline" => self.playbook_task_timeline(params),

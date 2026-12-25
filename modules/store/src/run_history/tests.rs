@@ -337,6 +337,7 @@ fn runs_of_a_deleted_task_and_checks_of_a_deleted_agent_keep_their_names() {
         sent_to: None,
         opened: Vec::new(),
         answered_by_agent: false,
+        trial: false,
         note: None,
     });
     store.delete_task(&authority(), "task-1").unwrap();

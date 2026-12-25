@@ -32,6 +32,9 @@ pub struct EnvironmentAttempt {
     /// The end of what the failed command printed, without what looks secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// Of the agent that did not manage it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_run_id: Option<String>,
 }
 
 /// How one Project is built, as a setup agent found out and the server then
@@ -220,6 +223,10 @@ impl EnvironmentAutomation {
                     .output
                     .as_ref()
                     .is_none_or(|output| crate::environment_setup::valid_output(output))
+                    && attempt
+                        .agent_run_id
+                        .as_deref()
+                        .is_none_or(|id| valid_environment_text(id, 256))
                     && attempt.detail.as_deref().is_none_or(|detail| {
                         valid_environment_text(detail, ENVIRONMENT_REASON_MAX_BYTES)
                     })

@@ -24,16 +24,16 @@ describe("what is said about a registry", () => {
   const automation = (more: Partial<ProjectEnvironmentAutomationDto>): ProjectEnvironmentAutomationDto => ({ state: "general", explanation: "Because.", attempts: [], canRetry: true, waitingFor: "registryPassword", registry: { host: "pkgs.acme.example", kind: "nuget", reason: "missing" }, ...more });
 
   it("goes by the registry, not by the state, and offers no other try", () => {
-    expect(environmentState({ automation: automation({}) })).toMatchObject({ line: "Packages come from pkgs.acme.example.", open: true, why: "Because.", again: null });
-    expect(environmentState({ automation: automation({ state: "ready", registry: { host: "pkgs.acme.example", reason: "rejected" } }) })).toMatchObject({ line: "The password for pkgs.acme.example is wrong or expired.", open: true, registry: { reason: "rejected" } });
+    expect(environmentState({ automation: automation({}) })).toMatchObject({ line: "Packages come from pkgs.acme.example.", title: "Needs a password", sentence: "Agents cannot test here until the server can read packages from pkgs.acme.example.", needs: "Needs a password", open: true, again: null });
+    expect(environmentState({ automation: automation({ state: "ready", registry: { host: "pkgs.acme.example", reason: "rejected" } }) })).toMatchObject({ line: "The password for pkgs.acme.example is wrong or expired.", title: "Needs a new password", sentence: "Agents work with the packages they have, because pkgs.acme.example no longer accepts the password.", open: true, registry: { reason: "rejected" } });
     // Once it goes on, that is what is said.
-    expect(environmentState({ automation: automation({}), setUp: { state: "running", step: "cache", startedAtEpochMs: NOW, tools: [] } })).toMatchObject({ line: "Preparing: installing packages", registry: null });
+    expect(environmentState({ automation: automation({}), setUp: { state: "running", step: "cache", startedAtEpochMs: NOW, tools: [] } })).toMatchObject({ line: "TermLoop is downloading the packages.", registry: null });
     expect(environmentState({ automation: automation({ state: "waiting", registry: undefined as never }) })!.line).toBe("Not prepared yet: its packages need a password");
   });
 
-  it("names the host in what was tried", () => {
+  it("does not say the same again as something that was tried", () => {
     const attempts: ProjectEnvironmentAutomationDto["attempts"] = [{ source: "recipe", failure: "registryPasswordNeeded", detail: "pkgs.acme.example" }, { source: "agent", failure: "registryPasswordRejected" }];
-    expect(environmentState({ automation: automation({ attempts }) })!.attempts.map(({ words }) => words)).toEqual(["The usual way: pkgs.acme.example needs a password", "Setup agent: the password for its packages was not accepted"]);
+    expect(environmentState({ automation: automation({ attempts }) })!.attempts.map(({ words }) => words)).toEqual(["Setup agent: the password for its packages was not accepted"]);
   });
 
   it("links only the exact hosts it knows", () => {
@@ -109,8 +109,11 @@ describe("the pages", () => {
     expect(password()!.value).toBe("");
     expect(button(line()!, "Checking…")).toBeDefined();
     await settle();
-    expect(line()!.textContent).toBe("Preparing: installing the tools");
-    expect(line()!.contains(document.activeElement)).toBe(true);
+    // What goes on is said in the menu.
+    expect(line()).toBeNull();
+    expect(document.activeElement).toBe(host.querySelector("main"));
+    await pass(2_000);
+    expect(host.querySelector(".menu-status")!.textContent).toContain("Installing Node.js 22");
     expect(password()).toBeNull();
     await pass(20_000);
     expect(line()).toBeNull();
@@ -183,7 +186,7 @@ describe("the pages", () => {
     await open("#/packages");
     const rows = () => [...host.querySelectorAll<HTMLElement>(".github-tokens > li")];
     const row = (name: string) => rows().find((value) => value.querySelector("strong")!.textContent === name)!;
-    expect(host.querySelector('.tabs [aria-current="page"]')!.textContent).toBe("Packages");
+    expect(host.querySelector('.tabs [aria-current="page"]')!.textContent).toBe("Packages: 2 registries need a password");
     expect(rows().map((value) => [value.querySelector("strong")!.textContent, value.querySelector(".status-chip")!.textContent, value.querySelector(".field-hint")!.textContent])).toEqual([
       ["pkgs.acme.example", "Password missing", "Infrastructure"], ["pkgs.dev.azure.com", "Wrong or expired", "Notifications"],
       ["npm.pkg.github.com", "Works", "Payments API, Checkout API"], ["maven.acme.example:8443", "Not checked yet", "No Project uses it now."],

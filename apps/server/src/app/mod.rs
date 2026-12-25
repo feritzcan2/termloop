@@ -24,6 +24,7 @@ use tokio::time::{Duration, MissedTickBehavior};
 mod access_plane;
 mod agent_connections;
 mod agent_launch;
+mod agent_run;
 mod agent_work;
 mod attachments;
 mod companion_supervisor;
@@ -390,6 +391,7 @@ fn run_teams(state: &AppState) {
     server_health::watch(state);
     container_engine::watch(state);
     environment_setup::watch(state);
+    agent_run::watch(state);
     project_leftovers::clear(state, None);
     engine_resize::recover(state);
     tokio::spawn(control::run_verdict_publications(state.clone()));

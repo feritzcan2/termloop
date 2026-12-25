@@ -70,6 +70,7 @@
 .docker-proposal .access-actions { margin-top: .8571rem; }
 
 .menu-toggle { position: relative; }
+.menu-toggle .status-dot.at-work { background: var(--status-evaluating); }
 .menu-toggle .status-dot { position: absolute; top: .2857rem; right: .2857rem; background: var(--status-waiting); }
 
 @media (max-width: 1500px) {

@@ -1,4 +1,4 @@
-import type { OutsideToolListResult, OutsideToolUpdateResult } from "@termloop/contract/current";
+import type { OutsideToolListResult, OutsideToolUpdateResult, PlaybookStepActionKind, PlaybookStepAnswer } from "@termloop/contract/current";
 import type { AgentSetupPort } from "./agent-setup.js";
 import type { SetupAgent } from "./server-readiness.js";
 
@@ -28,6 +28,8 @@ export interface TeamPort {
   checkAgain(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
   /** Has a step's agent look at one change, with nothing following from it. */
   tryStep(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
+  /** Carries out one action of a step for one change, for real. */
+  tryAction(projectId: string, taskId: string, milestoneId: string, answer: PlaybookStepAnswer, kind: PlaybookStepActionKind): Promise<TeamResult<null>>;
   /** Has an ended agent action run once more. */
   actAgain(projectId: string, actionRunId: string): Promise<TeamResult<null>>;
 }

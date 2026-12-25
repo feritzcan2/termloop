@@ -35,6 +35,7 @@ mod public_only;
 pub(crate) mod registry_relay;
 pub(crate) mod remaining;
 mod removal;
+mod shown;
 pub(crate) mod trial;
 
 use super::run_commands::{
@@ -43,6 +44,7 @@ use super::run_commands::{
 };
 use super::run_output::{bounded_output, split};
 use crate::companion_integrations::steward::bounded_excerpt;
+use crate::runtime::agent_run_activity::{EndedCommand, RunJournals};
 pub(crate) use arguments::RUN_WAITS_MAX;
 use arguments::{
     CONTAINER_LIFETIME_GRACE, LABEL_RUN, create_arguments, prepare_arguments, run_volumes,
@@ -329,7 +331,9 @@ pub struct ContainerRuntime {
     /// container starts before, so the sweep can never meet a live one.
     swept: Mutex<Option<String>>,
     availability: Mutex<Option<(Instant, ContainerRuntimeState)>>,
+    shown: shown::Shown,
     measures: Arc<Measures>,
+    pub(crate) journals: RunJournals,
     gate: Arc<MemoryGate>,
     layer_support: SharedLayerSupport,
     /// Those of a setup, which can be called off as a whole.
@@ -370,7 +374,9 @@ impl ContainerRuntime {
             warn: Arc::new(|_| ()),
             swept: Mutex::default(),
             availability: Mutex::default(),
+            shown: shown::Shown::default(),
             measures: Arc::default(),
+            journals: RunJournals::default(),
             gate: Arc::default(),
             layer_support: Arc::default(),
             limits: SetupLimits::default(),
@@ -915,9 +921,27 @@ impl RunContainer {
         Duration::from_secs(self.environment.command_timeout_seconds.into())
     }
 
-    /// Runs one command of the agent. Blocking, for at most the Project's
-    /// time per command.
+    /// Runs one command of the agent, and lets people see it. Blocking, for
+    /// at most the Project's time per command.
     pub fn run_command(
+        &self,
+        command: &str,
+        timeout_seconds: Option<u32>,
+        user: CommandUser,
+    ) -> Result<RunCommandOutput, RunCommandRefusal> {
+        let journals = &self.runtime.journals;
+        let number = journals.command_begins(&self.run_id, command);
+        let ran = self.run_unseen(command, timeout_seconds, user);
+        let ended = ran.as_ref().ok().map(|output| EndedCommand {
+            exit_code: output.exit_code,
+            output: &output.output,
+        });
+        journals.command_ends(&self.run_id, number, ended);
+        ran
+    }
+
+    /// The same for a command of the server's own.
+    pub(super) fn run_unseen(
         &self,
         command: &str,
         timeout_seconds: Option<u32>,

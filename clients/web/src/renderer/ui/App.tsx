@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { ContainerCapacityDto } from "@termloop/contract/current";
+import { attentionMarks, NO_MARKS, type AttentionNotes } from "../model/attention.js";
 import { findChange, overview, projectBoard } from "../model/board-model.js";
 import type { ProjectionState } from "../state/projection-store.js";
 import { homeRoute, runsRoute } from "../state/project-choice.js";
 import { isTeamRoute, routeHref, type Route, type TeamRoute } from "../state/route.js";
 import type { TeamsSnapshot } from "../state/teams-snapshot.js";
 import type { TerminalViewerPort } from "../terminal-watch.js";
+import { AttentionWatch } from "./attention-watch.js";
 import { DevelopersView, type DeveloperControls } from "./Developers.js";
 import { NewWorkView, type AgentWorkAccess } from "./AgentWork.js";
 import { BoardView } from "./Board.js";
@@ -38,7 +40,7 @@ import { Shell } from "./Shell.js";
 import { SlackView } from "./Slack.js";
 import { TeamView } from "./Team.js";
 import type { CheckAgain } from "./TryAgain.js";
-import type { TryStep } from "./TryStep.js";
+import type { TryAction, TryStep } from "./TryStep.js";
 import type { TeamAccess } from "./TeamAgent.js";
 import { WorkflowView, type WorkflowAccess } from "./Workflow.js";
 
@@ -51,6 +53,7 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
   const state = useProjection(props.source);
   const route = useRoute();
   const projectId = useProjectChoice(route, state.snapshot);
+  const { source, notes } = useAttention(props.source, state, projectId);
   const now = useNow();
   const mainRef = useRef<HTMLElement>(null);
   const routeKey = routeHref(route);
@@ -82,14 +85,15 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
     return () => window.removeEventListener("keydown", onKey);
   }, [route, projectId]);
 
-  const team = teamAccessFor(props.source, state);
-  const [capacity, onCapacity] = useDockerCapacity({ ...team, port: props.source.docker ?? null }, state.snapshot?.observedAtEpochMs);
-  const setup = setupFor(props.source, state);
-  const docker: DockerAccess = { ...team, port: props.source.docker ?? null, onCapacity };
-  const environment: RunEnvironmentAccess = { ...team, port: props.source.runEnvironment ?? null, registries: props.source.registries ?? null };
+  const team = teamAccessFor(source, state);
+  const [capacity, onCapacity] = useDockerCapacity({ ...team, port: source.docker ?? null }, state.snapshot?.observedAtEpochMs);
+  const setup = setupFor(source, state);
+  const marks = useMemo(() => team.admin && state.snapshot ? attentionMarks(state.snapshot, notes, capacity?.runtime) : NO_MARKS, [team.admin, state.snapshot, notes, capacity]);
+  const docker: DockerAccess = { ...team, port: source.docker ?? null, onCapacity };
+  const environment: RunEnvironmentAccess = { ...team, port: source.runEnvironment ?? null, registries: source.registries ?? null };
   return <>
     <a className="skip-link" href="#content" onClick={(event) => { event.preventDefault(); mainRef.current?.focus(); }}>Skip to content</a>
-    <Shell state={state} route={route} projectId={projectId} account={props.account} docker={capacity ? dockerWarning(capacity) : undefined} packages={team.admin && props.source.registries !== undefined} canAddProject={setup !== null}><div className="page">
+    <Shell state={state} route={route} projectId={projectId} account={props.account} docker={capacity ? dockerWarning(capacity) : undefined} packages={team.admin && source.registries !== undefined} marks={marks} notes={notes} now={now} canAddProject={setup !== null}><div className="page">
       {state.phase === "unavailable" && state.snapshot ? <div className="stale-banner" role="status">
         Showing the last known state. {state.message}{state.retrying ? " Reconnecting…" : ""}
       </div> : null}
@@ -98,10 +102,25 @@ export function App(props: { source: ProjectionSource; account?: AccountInfo; te
         ? <EnvironmentLine key={route.projectId} projectId={route.projectId} access={environment} changed={state.snapshot.observedAtEpochMs} dockerTold={setup !== null && dockerDown(capacity?.runtime) !== null} /> : null}
       <UnavailableNotice parts={state.snapshot?.unavailable} />
       <main id="content" ref={mainRef} tabIndex={-1}>
-        <MaySeeDocker value={team.admin}><Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(props.source, state)} setup={setup} settings={settingsControlsFor(props.source, state)} developers={developerControlsFor(props.source, state)} runEnvironment={environment} work={{ ...team, port: props.source.work ?? null }} runs={{ port: props.source.runs ?? null, connected: team.connected }} health={{ port: props.source.health ?? null, connected: team.connected }} docker={docker} team={team} github={{ ...team, port: props.source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: props.source.workflow ?? null }} requests={{ ...team, port: props.source.requests ?? null, slack: props.source.slack ?? null }} terminals={props.terminals ?? null} /></MaySeeDocker>
+        <MaySeeDocker value={team.admin}><Content state={state} route={route} projectId={projectId} now={now} decide={decisionControlsFor(source, state)} setup={setup} settings={settingsControlsFor(source, state)} developers={developerControlsFor(source, state)} runEnvironment={environment} work={{ ...team, port: source.work ?? null }} runs={{ port: source.runs ?? null, connected: team.connected }} health={{ port: source.health ?? null, connected: team.connected }} docker={docker} team={team} github={{ ...team, port: source.github ?? null }} githubReturn={props.githubReturn ?? null} workflow={{ ...team, port: source.workflow ?? null }} requests={{ ...team, port: source.requests ?? null, slack: source.slack ?? null }} terminals={props.terminals ?? null} /></MaySeeDocker>
       </main>
     </div></Shell>
   </>;
+}
+
+/** What the menu knows about what goes on and what is missing, and the source
+    whose answers it follows. */
+function useAttention(given: ProjectionSource, state: ProjectionState, projectId: string | null): Readonly<{ source: ProjectionSource; notes: AttentionNotes }> {
+  const watch = useMemo(() => new AttentionWatch(given), [given]);
+  const notes = useSyncExternalStore(watch.subscribe, watch.getNotes, watch.getNotes);
+  const { admin, connected } = teamAccessFor(given, state);
+  const { snapshot } = state;
+  useEffect(() => {
+    if (!connected || !snapshot) return;
+    watch.look(snapshot.projects.map(({ project }) => project.id), projectId, admin);
+    return () => watch.rest();
+  }, [watch, admin, connected, snapshot, projectId]);
+  return { source: watch.source, notes };
 }
 
 /** Whether Docker runs and is big enough, read again whenever the server
@@ -206,7 +225,7 @@ function Content(props: { state: ProjectionState; route: Route; projectId: strin
   if (route.view === "docker") return <DockerView access={props.docker} snapshot={state.snapshot} now={now} />;
   if (isTeamRoute(route)) return <TeamView route={route} snapshot={state.snapshot} identity={state.identity} access={props.team} runs={props.runs} projectId={props.projectId} now={now} />;
   if (route.view === "runs") return <RunsView snapshot={state.snapshot} access={props.runs} filter={route.filter} canAsk={props.work.admin && props.work.port !== null} now={now} />;
-  if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} now={now} />;
+  if (route.view === "run") return <RunPage key={routeHref(route)} run={route.run} snapshot={state.snapshot} access={props.runs} work={props.work.admin ? props.work.port : null} admin={props.work.admin} now={now} />;
   if (route.view === "newWork") return <NewWorkView snapshot={state.snapshot} access={props.work} projectId={props.projectId} />;
   if (route.view === "overview") return <HomePage {...props} snapshot={state.snapshot} />;
   return <RoutedView snapshot={state.snapshot} route={route} now={now} decide={props.decide} settings={props.settings} developers={props.developers} runEnvironment={props.runEnvironment} github={props.github} workflow={props.workflow} requests={props.requests} setup={props.setup} terminals={props.terminals} team={props.team} />;
@@ -243,14 +262,15 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
     </StatePanel></PanelPage>;
   }
   if (route.view === "board") return <BoardView board={projectBoard(project)} attentionOnly={route.attentionOnly} layout={route.layout ?? "board"} step={route.step} now={now} onCheckAgain={checkAgain} />;
-  if (route.view === "projectSettings") return <ProjectSettingsView key={project.project.id} changed={snapshot.observedAtEpochMs} project={project} edit={props.settings} setup={props.setup} teamAgents={snapshot.teamAgents?.agents} runEnvironment={props.runEnvironment} github={props.github} openAt={route.section} now={now} />;
+  if (route.view === "projectSettings") return <ProjectSettingsView key={project.project.id} changed={snapshot.observedAtEpochMs} project={project} edit={props.settings} setup={props.setup} runEnvironment={props.runEnvironment} github={props.github} openAt={route.section} now={now} />;
   if (route.view === "developers") return <DevelopersView project={project} unread={snapshot.unavailable?.some((part) => part.method === "developer.list" && part.projectIds.includes(route.projectId)) ?? false} edit={props.developers} now={now} />;
   const requests = { project, access: props.requests, changed: snapshot.observedAtEpochMs, now };
   if (route.view === "requests") return <RequestsView key={route.projectId} {...requests} only={route.only} />;
   if (route.view === "request") return <RequestPage key={route.requestId} {...requests} requestId={route.requestId} />;
   const actAgain = port && admin && connected ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
   const tryStep: TryStep | null = port && admin && connected ? async (at) => { const result = await port.tryStep(at.projectId, at.taskId, at.milestoneId); return result.ok ? null : result.message; } : null;
-  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} onActAgain={actAgain} onTryStep={tryStep} now={now} />;
+  const tryAction: TryAction | null = port && admin && connected ? async (at) => { if (at.kind === "fixer") return null; const result = await port.tryAction(at.projectId, at.taskId, at.milestoneId, at.answer, at.kind); return result.ok ? null : result.message; } : null;
+  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} onActAgain={actAgain} onTryStep={tryStep} onTryAction={tryAction} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref(homeRoute(route.projectId));

@@ -15,6 +15,9 @@ use termloop_domain::{
 };
 use termloop_platform::Cancellation;
 
+mod journal;
+pub use journal::SeenWorkbench;
+
 use crate::package_registries::{PackageRegistries, RegistryNeed};
 use crate::runtime::playbook_evaluation::run_container::image_build::ImagePlan;
 use crate::runtime::playbook_evaluation::run_container::memory_gate::light::only_runs_these;
@@ -428,6 +431,7 @@ impl CoreRuntime {
             agent.session = Some(session);
         }
         self.note_environment_setup_agent(&project_id, run_id, &selection);
+        self.begin_setup_agent_run(&project_id, run_id)?;
         Ok(Some(plan))
     }
 
@@ -447,6 +451,13 @@ impl CoreRuntime {
         self.setup_agent_of(run_id)
             .and_then(|agent| agent.session.as_ref())
             .is_some_and(|(id, epoch)| id == session_id && *epoch == runtime_epoch)
+    }
+
+    /// The run and the Session of the agent under way.
+    pub(crate) fn setup_agent_session(&self) -> Option<(&str, &str)> {
+        let running = self.playbook_evaluation.workspaces.set_up.as_ref()?;
+        let (session_id, _) = running.agent.as_ref()?.session.as_ref()?;
+        Some((running.run_id(), session_id))
     }
 
     pub(crate) fn sets_up_with_session(&self, session_id: &str) -> bool {
@@ -476,7 +487,7 @@ impl CoreRuntime {
     }
 
     /// The workbench of the caller's own setup. The token decides which.
-    pub fn environment_workbench_of(&self, token: &str) -> Result<Arc<Workbench>, CoreError> {
+    pub fn environment_workbench_of(&self, token: &str) -> Result<SeenWorkbench, CoreError> {
         let principal = self.mcp_authorizer.authenticate(token)?;
         let AgentMcpRole::EnvironmentSetup { run_id } = principal.role() else {
             return Err(CoreError::CapabilityDenied);
@@ -489,7 +500,11 @@ impl CoreRuntime {
             return Err(CoreError::CapabilityDenied);
         }
         self.setup_agent_of(run_id)
-            .map(|agent| agent.bench.clone())
+            .map(|agent| SeenWorkbench {
+                bench: agent.bench.clone(),
+                journals: self.playbook_evaluation.workspaces.journals.clone(),
+                run_id: run_id.clone(),
+            })
             .ok_or(CoreError::CapabilityDenied)
     }
 }

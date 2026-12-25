@@ -224,6 +224,7 @@ fn a_run_and_its_work_start_together_and_never_twice() {
         sent_to: None,
         opened: Vec::new(),
         answered_by_agent: false,
+        trial: false,
         note: None,
     };
     super::super::records::playbook_action::add_runs(&mut store.state, vec![waiting.clone()]);

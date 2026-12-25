@@ -5,7 +5,7 @@ use termloop_platform::Cancellation;
 
 use super::automation::RUBY;
 use super::*;
-use crate::runtime::playbook_evaluation::environment_setup::agent::Workbench;
+use crate::runtime::playbook_evaluation::environment_setup::agent::{SeenWorkbench, Workbench};
 use crate::runtime::playbook_evaluation::environment_setup::automation::AutomaticStep;
 use crate::session_launch::{AgentMcpRole, PlannedEvaluator, planned_evaluator};
 
@@ -36,6 +36,14 @@ impl Setting {
     pub(super) fn sets_up_with(
         &mut self,
         mut agent: impl FnMut(&Workbench, &PlannedEvaluator),
+    ) -> Value {
+        self.sets_up_seen(|_, bench, planned| agent(bench, planned))
+    }
+
+    /// The same, with what people can see meanwhile.
+    pub(super) fn sets_up_seen(
+        &mut self,
+        mut agent: impl FnMut(&mut CoreRuntime, &SeenWorkbench, &PlannedEvaluator),
     ) -> Value {
         let AutomaticStep::SetUp(plan) = self.look() else {
             panic!("nothing began: {}", self.automation());
@@ -74,7 +82,7 @@ impl Setting {
                         .contains(&planned.session_id)
                 );
                 let bench = runtime.environment_workbench_of(&token).unwrap();
-                agent(&bench, &planned);
+                agent(runtime, &bench, &planned);
                 runtime.note_environment_setup_exit(&planned.session_id, 1);
             }
             worker.join().unwrap()

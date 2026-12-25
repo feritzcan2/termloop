@@ -1,5 +1,6 @@
 use termloop_domain::{
-    EnvironmentSetup, EnvironmentSetupFailure, EnvironmentSetupState, EnvironmentSetupStep,
+    AgentRunActivity, AgentRunActivityEntry, AgentRunActivityKind, AgentRunKind, EnvironmentSetup,
+    EnvironmentSetupAgentRun, EnvironmentSetupFailure, EnvironmentSetupState, EnvironmentSetupStep,
     EnvironmentTool, InstalledTool, ProjectRunCache, ProjectRunEnvironment, RunCacheVolume,
     RunCacheWarmUp, RunCacheWarmUpOutcome,
 };
@@ -22,6 +23,7 @@ fn setup(project_id: &str, state: EnvironmentSetupState) -> EnvironmentSetup {
         }],
         build: None,
         source: None,
+        agent_run: None,
     }
 }
 
@@ -151,6 +153,7 @@ fn what_was_tried_survives_a_restart() {
             failure: EnvironmentSetupFailure::NotRecognised,
             detail: Some("Ruby (Gemfile)".into()),
             output: None,
+            agent_run_id: None,
         }],
         ..EnvironmentAutomation::new("one")
     };
@@ -184,4 +187,93 @@ fn what_was_tried_survives_a_restart() {
         ..known
     };
     assert!(!spoiled.is_valid());
+}
+
+#[test]
+fn the_run_of_a_setups_agent_outlives_the_setup() {
+    let authority = issue_core_write_authority_for_composition();
+    let path = std::env::temp_dir().join(format!(
+        "termloop-setup-run-{}/state.json",
+        termloop_platform::generate_opaque_id()
+    ));
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let mut store = Store::open(&path).unwrap();
+    store.keep_run_history(&authority, true);
+    store
+        .insert_project(
+            &authority,
+            ProjectRecord {
+                id: "one".into(),
+                name: "one".into(),
+                folder_path: "/tmp/one".into(),
+            },
+        )
+        .unwrap();
+    let with_run = |id: &str, state| EnvironmentSetup {
+        agent_run: Some(EnvironmentSetupAgentRun {
+            id: id.into(),
+            started_at_epoch_ms: 6,
+            commands: None,
+        }),
+        ..setup("one", state)
+    };
+    let past = |store: &Store| {
+        store
+            .project_run_history("one")
+            .into_iter()
+            .flat_map(|history| history.runs())
+            .map(|run| run.run().id().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let keep = |store: &mut Store, setup| store.keep_environment_setup(&authority, setup, None);
+    keep(
+        &mut store,
+        with_run("first", EnvironmentSetupState::Running),
+    )
+    .unwrap();
+    // The same run goes on; it is not a past one.
+    keep(&mut store, with_run("first", EnvironmentSetupState::Failed)).unwrap_err();
+    let failed = EnvironmentSetup {
+        failure: Some(EnvironmentSetupFailure::AgentGaveUp),
+        ..with_run("first", EnvironmentSetupState::Failed)
+    };
+    keep(&mut store, failed.clone()).unwrap();
+    store.read_run_history("one");
+    assert_eq!(past(&store), [""; 0]);
+    keep(&mut store, setup("one", EnvironmentSetupState::Running)).unwrap();
+    assert_eq!(past(&store), ["first"]);
+
+    keep(
+        &mut store,
+        with_run("second", EnvironmentSetupState::Running),
+    )
+    .unwrap();
+    let mut said = AgentRunActivityEntry::new(AgentRunActivityKind::Said, 7);
+    said.text = Some("It is a workspace.".into());
+    let mut activity = AgentRunActivity::default();
+    activity.add(said);
+    store.keep_agent_run_activity(
+        &authority,
+        "one",
+        (AgentRunKind::Setup, "first"),
+        activity.clone(),
+    );
+    drop(store);
+
+    let mut store = Store::open(&path).unwrap();
+    store.keep_run_history(&authority, true);
+    store
+        .interrupt_environment_setups_on_restart(&authority, 20)
+        .unwrap();
+    let interrupted = store.environment_setup("one").unwrap();
+    assert_eq!(interrupted.state, EnvironmentSetupState::Interrupted);
+    assert_eq!(interrupted.agent_run.as_ref().unwrap().id, "second");
+    store.read_run_history("one");
+    let history = store.project_run_history("one").unwrap();
+    assert_eq!(
+        history.activity(AgentRunKind::Setup, "first"),
+        Some(&activity)
+    );
+    assert_eq!(past(&store), ["first"]);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }

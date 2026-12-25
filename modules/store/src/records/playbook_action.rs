@@ -71,6 +71,30 @@ fn awaits_its_pull_request(run: &PlaybookActionRun) -> bool {
 }
 
 impl Store {
+    /// Adds an action a person tries, which follows no answer.
+    pub fn add_playbook_action_trial(
+        &mut self,
+        _authority: &CoreWriteAuthority,
+        run: PlaybookActionRun,
+    ) -> Result<(), StoreError> {
+        if !run.trial || !run.is_valid() || run.state != PlaybookActionState::Waiting {
+            return Err(StoreError::ConstraintViolation);
+        }
+        let previous = self.state.clone();
+        let id = run.id.clone();
+        add_runs(&mut self.state, vec![run]);
+        if !self
+            .state
+            .playbook_action_runs
+            .iter()
+            .any(|run| run.id == id)
+        {
+            self.state = previous;
+            return Err(StoreError::ConstraintViolation);
+        }
+        self.commit_or_restore(previous).map(|_| ())
+    }
+
     pub fn playbook_action_runs(&self) -> &[PlaybookActionRun] {
         &self.state.playbook_action_runs
     }

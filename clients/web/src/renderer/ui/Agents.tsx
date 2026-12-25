@@ -7,6 +7,7 @@ import { routeHref } from "../state/route.js";
 import { Face, ProgramMark } from "./FlowMark.js";
 import { Glyph } from "./icons.js";
 import { PageHead } from "./parts.js";
+import { RuntimesMark } from "./Shell.js";
 import type { RunsAccess } from "./Runs.js";
 
 /** What the kept runs tell of an agent. */
@@ -77,7 +78,7 @@ export function AgentsView(props: { agents: readonly TeamAgentDto[]; runs: RunsA
     <PageHead crumbs={[{ label: "Agents" }]}>
       <input type="search" className="setup-select agents-find" aria-label="Find an agent" placeholder="Find an agent" value={search} onChange={(event) => setSearch(event.target.value)} />
       <a className="button quiet" href={routeHref({ view: "teamTools" })}>Outside tools</a>
-      <a className="button quiet" href={routeHref({ view: "teamRuntimes" })}>Runtimes</a>
+      <a className="button quiet" href={routeHref({ view: "teamRuntimes" })}>Runtimes<RuntimesMark /></a>
       {props.askHref ? <a className="button" href={props.askHref}><Glyph name="add" />New agent</a> : null}
     </PageHead>
     <h2 className="visually-hidden">Agents</h2>

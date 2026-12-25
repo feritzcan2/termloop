@@ -167,7 +167,7 @@ fn a_message_is_answered_and_listed_with_the_runs() {
     let project = help.run.project.clone();
     let listed = |help: &mut Help| {
         let params = json!({ "projectId": project });
-        help.run.runtime.list_agent_runs(params).unwrap()
+        help.run.runtime.handle("agentRun.list", params).unwrap()
     };
     let current = listed(&mut help)["current"][0].clone();
     assert_eq!(current["kind"], "containerHelp");
@@ -195,7 +195,7 @@ fn a_message_is_answered_and_listed_with_the_runs() {
     assert_eq!(entry["outcome"], "replied");
     assert_eq!(entry["agentName"], "Docker setup");
     let params = json!({ "projectId": project, "kind": "containerHelp", "id": entry["id"] });
-    let detail = help.run.runtime.get_agent_run(params).unwrap();
+    let detail = help.run.runtime.handle("agentRun.get", params).unwrap();
     assert_eq!(detail["summary"], "It waits for memory.");
     help.change("send", json!({ "text": "And now?" }));
     assert_eq!(help.view()["turn"]["state"], "waiting");

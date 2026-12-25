@@ -91,25 +91,25 @@ describe("publishing results", () => {
 describe("a Project's settings page", () => {
   it("shows an admin the switch as the source has it, and what it writes", () => {
     const on = render(PUBLISHING, EDIT);
-    expect(on).toMatch(/type="checkbox"[^>]*checked=""/);
-    expect(on).not.toMatch(/type="checkbox"[^>]*disabled/);
-    expect(on).toContain("On. Last written 12m ago.");
-    expect(on).toContain("as the server&#x27;s GitHub account. Never a review or an approval.");
+    expect(on).toMatch(/role="switch"[^>]*aria-checked="true"/);
+    expect(on).not.toMatch(/role="switch"[^>]*disabled/);
+    expect(on).toContain("a status for each step and one comment. Last written 12m ago.");
     const off = render(QUIET, EDIT);
-    expect(off).not.toContain("checked=\"\"");
-    expect(off).toContain("Off. Results stay in this dashboard.");
-    expect(render(QUIET, { ...EDIT, connected: false })).toMatch(/type="checkbox"[^>]*disabled/);
+    expect(off).toMatch(/role="switch"[^>]*aria-checked="false"/);
+    expect(off).toContain("Results stay in this dashboard.");
+    expect(render(QUIET, { ...EDIT, connected: false })).toMatch(/role="switch"[^>]*disabled/);
   });
 
   it("shows a viewer the same state, read-only", () => {
     const html = render(PUBLISHING, null);
-    expect(html).toMatch(/type="checkbox"[^>]*disabled=""[^>]*checked=""/);
+    expect(html).not.toMatch(/<(button|input|select|textarea)/);
+    expect(html).toContain(">On</span>");
     expect(html).toContain("Only an admin can change these settings.");
   });
 
   it("says why the last write failed and what to do without a source", () => {
     const failed = { ...PUBLISHING, pullRequestSources: PUBLISHING.pullRequestSources.map((source) => ({ ...source, verdictPublication: { ...source.verdictPublication!, failureReason: "permissionDenied" as const } })) };
-    expect(render(failed, EDIT)).toContain("On, but the last write failed: GitHub refused the write");
+    expect(render(failed, EDIT)).toContain("The last write failed: GitHub refused the write");
     expect(render({ ...PUBLISHING, pullRequestSources: [] }, EDIT)).toContain("termloopctl source create --project proj-payments");
     for (const html of [render(failed, EDIT), render(QUIET, null)]) expect(html.toLowerCase()).not.toContain("evaluator");
   });

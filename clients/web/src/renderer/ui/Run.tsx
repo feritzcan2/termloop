@@ -11,6 +11,7 @@ import { CancelWork } from "./AgentWork.js";
 import { Mark } from "./FlowMark.js";
 import { StatusIcon } from "./icons.js";
 import { loadedFrom, PageHead, StatePanel, type Crumb, type Loaded } from "./parts.js";
+import { RunActivity } from "./RunActivity.js";
 import type { RunsAccess } from "./Runs.js";
 import { WaitRemedyLink } from "./WaitRemedyLink.js";
 
@@ -18,7 +19,7 @@ const runsCrumb = (projectId: string): Crumb => ({ label: "Runs", href: routeHre
 
 /** One run, read again whenever the server reports a change. `work` is null
     for a device that may only look. */
-export function RunPage(props: { run: RunKey; snapshot: TeamsSnapshot; access: RunsAccess; work: AgentWorkPort | null; now: number }) {
+export function RunPage(props: { run: RunKey; snapshot: TeamsSnapshot; access: RunsAccess; work: AgentWorkPort | null; /** Only an admin is sent what it said and did. */ admin: boolean; now: number }) {
   const { snapshot, access } = props;
   const { port, connected } = access;
   const { projectId, kind, id } = props.run;
@@ -40,11 +41,11 @@ export function RunPage(props: { run: RunKey; snapshot: TeamsSnapshot; access: R
     </>;
   }
   const run = runDetailView(detail.value, snapshot, props.now);
-  return <RunDetail run={run} actions={props.work && run.cancellable
+  return <RunDetail run={run} admin={props.admin} actions={props.work && run.cancellable
     ? <CancelWork title={run.title} projectId={run.key.projectId} id={run.key.id} state={run.cancellable} port={props.work} connected={connected} onChanged={() => setAgain((value) => value + 1)} /> : null} />;
 }
 
-export function RunDetail(props: { run: RunDetailView; actions?: ReactNode }) {
+export function RunDetail(props: { run: RunDetailView; admin?: boolean; actions?: ReactNode }) {
   const { run } = props;
   const { projectId } = run.key;
   const change = (taskId: string, label: string) => <a href={routeHref({ view: "change", projectId, taskId })}>{label}</a>;
@@ -72,7 +73,8 @@ export function RunDetail(props: { run: RunDetailView; actions?: ReactNode }) {
           <h3 id="run-asked" className="section-title">{run.askedLabel}</h3>
           <pre className="team-instructions">{run.asked}</pre>
         </section> : null}
-        {!run.said && !run.why && !run.criteria.length && !run.asked ? <section className="detail-section"><p className="quiet">{run.over ? "Nothing more was kept of this run." : "It has said nothing yet."}</p></section> : null}
+        {run.activity ? <RunActivity activity={run.activity} over={run.over} end={run} /> : null}
+        {!run.said && !run.why && !run.criteria.length && !run.asked && !run.activity ? <section className="detail-section"><p className="quiet">{run.over && run.kind === "setup" && !props.admin ? "Only admins see what it did." : run.over ? "Nothing more was kept of this run." : "It has said nothing yet."}</p></section> : null}
       </div>
       <aside className="properties" aria-labelledby="run-properties">
         <h3 id="run-properties" className="properties-title">Properties</h3>
