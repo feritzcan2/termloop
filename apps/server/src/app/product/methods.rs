@@ -50,6 +50,7 @@ pub(super) const TEAMS_METHODS: &[&str] = &[
     "playbook.checkAgain",
     "playbook.tryStep",
     "playbook.tryAction",
+    "playbook.stepTrialSet",
     "playbook.actionRunAgain",
     "developer.list",
     "developer.setEnabled",

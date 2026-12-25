@@ -112,6 +112,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         project_run_caches,
         shared_run_limits,
         environment_setups,
+        step_helps,
         environment_automations,
         playbook_fixer_runs,
         playbook_action_runs,
@@ -141,6 +142,7 @@ pub(super) fn holds_teams_data(state: &CurrentState) -> bool {
         || !project_run_caches.is_empty()
         || shared_run_limits.is_some()
         || !environment_setups.is_empty()
+        || !step_helps.is_empty()
         || !environment_automations.is_empty()
         || !playbook_fixer_runs.is_empty()
         || !playbook_action_runs.is_empty()
@@ -197,6 +199,7 @@ fn tool_is_new(tool: McpToolName) -> bool {
             | McpToolName::ContainerHelpReply
             | McpToolName::EnvironmentCommand
             | McpToolName::EnvironmentSubmit
+            | McpToolName::StepWaySubmit
     )
 }
 
@@ -302,6 +305,7 @@ fn step_is_new(step: &PlaybookMilestone) -> bool {
         on_no,
         on_yes_actions,
         on_no_actions,
+        trials,
     } = step;
     let check_is_new = deterministic_check
         .as_ref()
@@ -322,6 +326,7 @@ fn step_is_new(step: &PlaybookMilestone) -> bool {
         || !on_no.is_default()
         || !on_yes_actions.is_empty()
         || !on_no_actions.is_empty()
+        || !trials.is_empty()
 }
 
 fn answer_is_new(answer: &PlaybookStepProgress) -> bool {

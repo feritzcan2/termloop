@@ -80,6 +80,9 @@ main > .workflow { flex: 1 1 0; }
 .step-trials time { margin-left: .5714rem; color: var(--muted-foreground); font-size: var(--text-caption); }
 .step-trials-earlier { margin-top: .2857rem; }
 .step-trials-earlier > summary { font-size: var(--text-caption); color: var(--muted-foreground); cursor: pointer; }
+.step-learned > * + *, .step-learned details > * + * { margin-top: .5714rem; }
+.step-learned pre { margin-bottom: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-caption); }
+.step-learned h5 { font-size: var(--text-caption); font-weight: var(--weight-medium); color: var(--muted-foreground); }
 .step-try { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .2857rem .5714rem; align-items: center; }
 .step-try > label, .step-try > .field-hint, .step-try > .access-error { grid-column: 1 / -1; }
 .step-try > label { font-size: var(--text-label); font-weight: var(--weight-medium); }

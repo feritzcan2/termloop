@@ -237,6 +237,7 @@ impl TryFrom<LegacyPlaybookMilestoneDraft> for PlaybookMilestoneDraft {
             on_no: Default::default(),
             on_yes_actions: None,
             on_no_actions: None,
+            ways: None,
         })
     }
 }
@@ -485,6 +486,12 @@ impl CoreRuntime {
                 .flat_map(|pipeline| &pipeline.milestones),
         );
         for step in steps {
+            if step.ways.is_some() {
+                return Err(CoreError::InvalidParams(format!(
+                    "step \"{}\": how it is done is not part of a version; leave ways out",
+                    step.title
+                )));
+            }
             for (yes, actions) in [(true, &step.on_yes_actions), (false, &step.on_no_actions)] {
                 if actions.iter().flatten().any(|action| {
                     !matches!(action, PlaybookStepAction::Comment { .. })

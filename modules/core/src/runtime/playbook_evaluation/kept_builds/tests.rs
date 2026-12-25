@@ -7,6 +7,7 @@ use termloop_teams_containers::{ContainerProgram, ContainerRuntime};
 
 use super::*;
 use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
+use crate::runtime::playbook_evaluation::workspace::EvaluationWorkspaceStep;
 use crate::runtime::playbook_evaluation::workspace::tests::install_fake_for;
 
 const GB_IN_KB: u64 = 1_024 * 1_024;
@@ -165,6 +166,36 @@ fn a_branch_is_built_once_a_run_wanted_it_and_kept() {
     assert!(fixture.build(now() + 2 * HOUR_MS));
     assert_eq!(fixture.made(), 1);
     assert_eq!(fixture.builds().current.unwrap().place.volume, volume);
+}
+
+#[test]
+fn what_a_helper_finds_out_and_its_proof_never_begin_from_a_kept_build() {
+    let mut fixture = ready();
+    fixture.wants(now());
+    assert!(fixture.build(now()));
+    let volume = fixture.builds().current.unwrap().place.volume;
+    let claim = fixture.run.claim("first");
+    let planned = fixture
+        .run
+        .runtime
+        .lease_evaluation_workspace(&claim)
+        .unwrap();
+    let EvaluationWorkspaceStep::Prepare(plan) = planned else {
+        panic!("it has a workspace");
+    };
+    let project = fixture.run.project.clone();
+    assert_ne!(fixture.run.runtime.kept_tree(&project), KeptTree::None);
+    let looked_for = |cli: &FakeCli| {
+        let asked = cli.calls_of("volume").into_iter();
+        asked
+            .filter(|call| call[1] == "inspect" && call.last() == Some(&volume))
+            .count()
+    };
+    let before = looked_for(&fixture.run.cli);
+    let (_prepared, proof) = plan.prepare_to_prove().unwrap();
+    let way = serde_json::from_value(json!({"commands": [{"command": "make"}]})).unwrap();
+    assert!(proof.repeats(&way).is_ok());
+    assert_eq!(looked_for(&fixture.run.cli), before);
 }
 
 #[test]

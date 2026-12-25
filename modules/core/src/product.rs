@@ -36,6 +36,9 @@ pub(crate) fn prepare_store(
     store
         .interrupt_environment_setups_on_restart(write_authority, now)
         .map_err(store_error)?;
+    store
+        .interrupt_step_helps_on_restart(write_authority, now)
+        .map_err(store_error)?;
     crate::runtime::outside_action::sweep_leftover_directories(store.state_directory());
     Ok(())
 }

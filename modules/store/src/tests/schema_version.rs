@@ -144,6 +144,26 @@ const TEAMS_CHANGES: &[(&str, Change)] = &[
                 agent_run: None,
             });
     }),
+    ("step help", |state| {
+        state.step_helps.push(termloop_domain::StepHelpRecord {
+            id: "help-1".into(),
+            project_id: state.projects[0].id.clone(),
+            milestone_id: "tests".into(),
+            milestone_title: "Do the tests pass?".into(),
+            action: None,
+            run_id: "check-1".into(),
+            started_at_epoch_ms: 5,
+            finished_at_epoch_ms: Some(9),
+            state: termloop_domain::StepHelpState::Succeeded,
+            detail: None,
+            commands: None,
+        });
+    }),
+    ("step trial", |state| {
+        state.playbook_configurations[0].milestones[0].trials.push(
+            termloop_domain::PlaybookStepTrial::open(None, "asked".into(), 1),
+        );
+    }),
     ("outside tool", |state| {
         state.outside_tools.allowed = vec!["mcp__tracker__read".into()];
     }),

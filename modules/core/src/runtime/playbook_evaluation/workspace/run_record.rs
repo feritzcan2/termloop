@@ -114,6 +114,9 @@ impl CoreRuntime {
         };
         self.learn_container_runs(std::slice::from_ref(&record), &[]);
         self.propose_higher_limits(&record);
+        if let (Some(id), Some(memory_mb)) = (&lease.used_for.run.id, record.memory_peak_mb) {
+            self.note_trial_memory(&lease.project_id, id, memory_mb);
+        }
         let ended = &mut self.playbook_evaluation.workspaces.ended_runs;
         if ended.len() < ENDED_RUNS_MAX {
             ended.push(EndedContainerRun {

@@ -22,6 +22,7 @@ pub(crate) mod pull_request_task;
 pub(crate) mod request;
 pub(crate) mod server_activity;
 mod session_retirement;
+pub(crate) mod step_trials;
 pub(crate) mod steward_change;
 pub(crate) mod work_folders;
 pub(crate) mod workflow_pull_request;
@@ -142,6 +143,7 @@ impl CoreRuntime {
             "playbook.checkAgain" => self.check_playbook_step_again(params),
             "playbook.tryStep" => self.try_playbook_step(params),
             "playbook.tryAction" => self.try_playbook_action(params),
+            "playbook.stepTrialSet" => self.set_step_trial(params),
             "playbook.actionRunAgain" => self.run_outside_action_again(params),
             "playbookJob.list" => self.list_playbook_jobs(params),
             "workflowAssistant.get" => self.get_workflow_assistant(params),

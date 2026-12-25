@@ -7,6 +7,7 @@ import { permissionLabel } from "./team-model.js";
 import type { ProposedBuild } from "./request-flow.js";
 import { cleanLine } from "./untrusted.js";
 import { agentFacts, jobFacts, stepFacts, STEP_ENTRIES_DEFAULT, type Fact, type NamedAgents } from "./workflow-facts.js";
+import { wayTexts, withWays } from "./step-learning.js";
 import { actionName, stepActions, stepAgentAction, stepPullRequest } from "./workflow-actions.js";
 import { stepName, yesTarget } from "./workflow-exits.js";
 
@@ -65,8 +66,8 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
   const { workflow } = proposal.content;
   if (!workflow) return null;
   const before = base.playbook?.milestones ?? [];
-  const steps = workflow.steps.map(({ fixerJob, ...step }): PlaybookMilestoneDto => ({
-    ...step, routineId: before.find((old) => old.id === step.id)?.routineId ?? "", agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}),
+  const steps = workflow.steps.map(({ fixerJob, ways, ...step }): PlaybookMilestoneDto => ({
+    ...step, ...trialsAfter(before.find((old) => old.id === step.id)?.trials, ways), routineId: before.find((old) => old.id === step.id)?.routineId ?? "", agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}),
   }));
   const playbook: PlaybookDto = {
     ...unsaid(base.playbook) ?? { projectId: base.projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: 0 },
@@ -106,6 +107,13 @@ export function proposedFlow(proposal: WorkflowProposalDto, base: ProposalBase):
   return { playbook, drawn, marks, newExits, actions, onlyActs };
 }
 
+function trialsAfter(...of: Parameters<typeof withWays>): Pick<PlaybookMilestoneDto, "trials"> {
+  const trials = withWays(...of);
+  return trials ? { trials } : {};
+}
+
+const ways = (step: PlaybookMilestoneDto): Fact[] => wayTexts(step).map((way) => ({ ...way, quoted: true }));
+
 function changedActions(old: PlaybookMilestoneDto, step: PlaybookMilestoneDto): ChangedAction[] {
   const kinds = [...new Set([old, step].flatMap((value) => [...stepActions(value, "yes"), ...stepActions(value, "no")]).map((action) => action.kind))];
   return (["yes", "no"] as const).flatMap((answer) => kinds.flatMap((kind): ChangedAction[] => {
@@ -137,7 +145,10 @@ function stepChanges(before: readonly PlaybookMilestoneDto[], at: number, steps:
   // Compared without the places of steps that share a name, which also move
   // when a step before them is added.
   const numbered = (list: readonly PlaybookMilestoneDto[], place: number, names: typeof agentsThen) => stepFacts(list, place, names, false, tracked).map((fact) => fact.quoted ? fact : { ...fact, text: fact.text.replace(/ \(step \d+\)/, "") });
-  const changed = differing(numbered(before, at, agents), numbered(steps, index, agentsThen));
+  const changed = [
+    ...differing(numbered(before, at, agents), numbered(steps, index, agentsThen)),
+    ...differing(ways(before[at]!), ways(steps[index]!)),
+  ];
   // A step that goes on to whatever comes next did not change itself.
   return before[at]!.onYes || steps[index]!.onYes ? changed : changed.filter((fact) => fact.label !== "If yes");
 }

@@ -28,6 +28,7 @@ fn context() -> PlaybookFixerContext {
             }),
             reading_only: false,
             repository_rules: RepositoryRules::None,
+            way: None,
             run_environment: Some(PlaybookEvaluatorRunEnvironment {
                 network: termloop_domain::RunNetwork::None,
                 memory_mb: 2_048,

@@ -132,6 +132,13 @@ mod agent_docker;
 pub use agent_docker::{
     AGENT_DOCKER_FILE_MAX_BYTES, AgentDocker, AgentDockerNeed, AgentDockerNeedKind, AgentDockerRule,
 };
+pub use step_trial::{
+    PlaybookStepLeftOut, PlaybookStepTrial, PlaybookStepTrialAction, PlaybookStepTrialState,
+    PlaybookStepUsage, PlaybookStepWay, PlaybookStepWayCommand, STEP_LEFT_OUT_HOLDS_MS,
+    STEP_LEFT_OUT_RENEWED_AFTER_MS, STEP_TECHNICAL_ENDS_MAX, STEP_TRIAL_REPEATS_MAX,
+    STEP_TRIAL_TEXT_MAX_BYTES, STEP_WAY_COMMANDS_MAX, STEP_WAY_LINE_MAX_BYTES, STEP_WAY_LINES_MAX,
+    StepHelpRecord, StepHelpState, StepLeftOutReason, step_trial_action,
+};
 mod environment_automation;
 pub use environment_automation::{
     AgentEnvironmentSetup, ENVIRONMENT_ATTEMPTS_MAX, ENVIRONMENT_REASON_MAX_BYTES,
@@ -284,6 +291,7 @@ pub use playbook_watching::{
 mod project_developers;
 mod pull_request_verdict_publication;
 mod slack_link;
+mod step_trial;
 mod task_change_pull_request;
 mod task_landing;
 pub use slack_link::{
@@ -404,6 +412,8 @@ pub enum McpToolName {
     ContainerHelpReply,
     EnvironmentCommand,
     EnvironmentSubmit,
+    #[serde(rename = "step_way_submit")]
+    StepWaySubmit,
     #[serde(rename = "workflow_delegate")]
     WorkflowDelegate,
     #[serde(rename = "workflow_step_complete")]
@@ -483,7 +493,7 @@ pub enum McpToolName {
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 59] = [
+    pub const ALL: [Self; 60] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -505,6 +515,7 @@ impl McpToolName {
         Self::ContainerHelpReply,
         Self::EnvironmentCommand,
         Self::EnvironmentSubmit,
+        Self::StepWaySubmit,
         Self::WorkflowDelegate,
         Self::WorkflowStepComplete,
         Self::ProjectRead,
@@ -606,6 +617,7 @@ impl McpToolName {
             Self::PlaybookStepRead => "playbook_step_read",
             Self::PlaybookStepReport => "playbook_step_report",
             Self::ProposeJiraTask => "propose_jira_task",
+            Self::StepWaySubmit => "step_way_submit",
         }
     }
 }
@@ -636,6 +648,7 @@ impl std::str::FromStr for McpToolName {
             "container_help_reply" => Ok(Self::ContainerHelpReply),
             "environment_command" => Ok(Self::EnvironmentCommand),
             "environment_submit" => Ok(Self::EnvironmentSubmit),
+            "step_way_submit" => Ok(Self::StepWaySubmit),
             "workflow_delegate" => Ok(Self::WorkflowDelegate),
             "workflow_step_complete" => Ok(Self::WorkflowStepComplete),
             "project_read" => Ok(Self::ProjectRead),
@@ -1942,6 +1955,7 @@ mod tests {
                 "container_help_reply",
                 "environment_command",
                 "environment_submit",
+                "step_way_submit",
                 "workflow_delegate",
                 "workflow_step_complete",
                 "project_read",

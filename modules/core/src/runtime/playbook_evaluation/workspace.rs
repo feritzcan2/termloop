@@ -22,6 +22,7 @@ use termloop_observability::ContainerRunKind;
 mod command_record;
 pub(crate) mod engine_places;
 pub(crate) mod fixer_lease;
+pub(crate) mod proof_run;
 pub(crate) mod run_record;
 
 use serde_json::{Value, json};
@@ -932,6 +933,7 @@ impl CoreRuntime {
                         .contains_key(run_id.as_str())
                     && !self.playbook_fixer.runs.contains_key(run_id.as_str())
                     && !self.agent_work.runs.contains_key(run_id.as_str())
+                    && !self.step_helpers.has_run(run_id)
                     && !self.outside_actions.uses_checkout(run_id)
                     && !lease
                         .session_id

@@ -181,6 +181,7 @@ pub(super) async fn run_tracker_deadlines(state: AppState) {
             super::workflow_assistant::advance(&state).await;
             super::request::advance(&state).await;
             super::outside_action::advance(&state).await;
+            super::step_trials::advance(&state).await;
         }
         super::playbook_evaluation::reap_obsolete_evaluators(&state).await;
         let next_wake = {
@@ -198,6 +199,7 @@ pub(super) async fn run_tracker_deadlines(state: AppState) {
                     core.next_workflow_assistant_due_epoch_ms(),
                     core.next_request_due_epoch_ms(now),
                     core.next_outside_action_due_epoch_ms(now),
+                    core.next_step_help_due_epoch_ms(),
                 ]);
             }
             dues.into_iter().flatten().min()

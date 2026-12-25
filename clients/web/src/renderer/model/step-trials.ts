@@ -12,7 +12,8 @@ import { outcomeOf } from "./run-model.js";
 import { cleanLine, cleanText } from "./untrusted.js";
 import { agentDecides } from "./workflow-facts.js";
 
-/** One try of a step with a change. The step was not answered by it. */
+/** One try of a step with a change. The step was not answered by it, unless it
+    was the first run. */
 export type StepTrial = Readonly<{
   id: string;
   change: string;
@@ -21,6 +22,8 @@ export type StepTrial = Readonly<{
   label: string;
   tone: StatusTone;
   running: boolean;
+  /** The step's own first run, so what it said counts. */
+  first: boolean;
   /** What the agent said, or why it said nothing. */
   said: string;
   atEpochMs: number;
@@ -46,7 +49,7 @@ export function stepTrials(trials: readonly PlaybookStepTrialDto[] | undefined, 
       id: trial.id,
       change: change ? named(change, path) : cleanLine(trial.taskTitle, 200) || "Untitled change",
       changeHref: change ? routeHref({ view: "change", projectId, taskId: change.taskId }) : null,
-      label, tone, running,
+      label, tone, running, first: trial.first === true,
       said: cleanText(trial.evidence, 600),
       atEpochMs: trial.finishedAtEpochMs ?? trial.startedAtEpochMs,
       runHref: trial.hasRun ? routeHref({ view: "run", run: { projectId, kind: "check", id: trial.id } }) : null,
@@ -63,7 +66,7 @@ export function actionTrials(trials: readonly PlaybookActionRunDto[] | undefined
       id: run.id ?? `${trial.taskId}:${trial.createdAtEpochMs}`,
       change: change ? named(change, path) : "A change that is gone",
       changeHref: change ? routeHref({ view: "change", projectId, taskId: change.taskId }) : null,
-      label: run.label, tone: run.tone, running: trial.state === "waiting" || trial.state === "running",
+      label: run.label, tone: run.tone, running: trial.state === "waiting" || trial.state === "running", first: trial.first === true,
       said: [run.reason, run.message, run.note].filter(Boolean).join("\n"),
       atEpochMs: run.atEpochMs,
       runHref: actionRunHref(projectId, run),

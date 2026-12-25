@@ -19,6 +19,7 @@ pub enum AgentMcpProfile {
     OutsideAction,
     ContainerAssistant,
     EnvironmentSetup,
+    StepHelper,
 }
 
 impl AgentMcpProfile {

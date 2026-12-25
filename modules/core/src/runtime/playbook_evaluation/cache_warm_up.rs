@@ -597,7 +597,10 @@ impl CoreRuntime {
     }
 
     /// The branches the Project's sources track, each once.
-    pub(super) fn tracked_branches(&self, project_id: &str) -> Vec<String> {
+    pub(in crate::runtime::playbook_evaluation) fn tracked_branches(
+        &self,
+        project_id: &str,
+    ) -> Vec<String> {
         let mut branches = Vec::new();
         for branch in self
             .store

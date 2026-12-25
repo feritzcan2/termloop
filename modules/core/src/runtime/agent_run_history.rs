@@ -14,7 +14,7 @@ use termloop_domain::{
     AgentWorkState, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerHelpRecord,
     EnvironmentSetupFailure, EnvironmentSetupState, PastAgentRun, PlaybookActionRun,
     PlaybookActionState, PlaybookEvaluationOutcome, PlaybookFixerOutcome, PlaybookStepActionKind,
-    RequestTurnEnd, RequestTurnRecord, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent,
+    RequestTurnEnd, RequestTurnRecord, StepHelpState, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent,
     WorkflowAssistantFailure, WorkflowAssistantTurnState, bounded_excerpt,
 };
 
@@ -75,6 +75,7 @@ pub(crate) fn kind_name(kind: AgentRunKind) -> &'static str {
         AgentRunKind::Request => "request",
         AgentRunKind::ContainerHelp => "containerHelp",
         AgentRunKind::Setup => "setup",
+        AgentRunKind::StepHelp => "stepHelp",
     }
 }
 
@@ -93,6 +94,7 @@ fn parse_cursor(cursor: &str) -> Option<Place<'_>> {
         "request" => AgentRunKind::Request,
         "containerHelp" => AgentRunKind::ContainerHelp,
         "setup" => AgentRunKind::Setup,
+        "stepHelp" => AgentRunKind::StepHelp,
         _ => return None,
     };
     Some((at, kind, parts.next().filter(|id| !id.is_empty())?))
@@ -167,6 +169,12 @@ fn ending(run: AgentRun<'_>) -> (RunResult, &'static str) {
             EnvironmentSetupState::Failed => (Failed, "failed"),
             EnvironmentSetupState::Cancelled => (Failed, "cancelled"),
             EnvironmentSetupState::Interrupted => (Failed, "interrupted"),
+        },
+        AgentRun::StepHelp(run) => match run.state {
+            StepHelpState::Running => (Running, "running"),
+            StepHelpState::Succeeded => (Yes, "done"),
+            StepHelpState::Failed => (Failed, "failed"),
+            StepHelpState::Interrupted => (Failed, "interrupted"),
         },
     }
 }
@@ -333,6 +341,7 @@ impl CoreRuntime {
                     .filter(|setup| setup.agent_run.is_some())
                     .map(AgentRun::Setup),
             )
+            .chain(self.store.step_helps().iter().map(AgentRun::StepHelp))
             .filter(|run| run.project_id() == project_id);
         ProjectRuns {
             runs: past
@@ -379,7 +388,10 @@ impl CoreRuntime {
             AgentRun::Fix(run) => run.team_agent_id == team_agent_id,
             AgentRun::Work(run) => run.team_agent_id == team_agent_id,
             AgentRun::Request(_) => team_agent_id == TEAM_AGENT_PRODUCT_OWNER_ID,
-            AgentRun::Action(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => self
+            AgentRun::Action(_)
+            | AgentRun::ContainerHelp(_)
+            | AgentRun::Setup(_)
+            | AgentRun::StepHelp(_) => self
                 .run_note(run)
                 .is_some_and(|note| note.team_agent_id.as_deref() == Some(team_agent_id)),
         }
@@ -396,7 +408,10 @@ impl CoreRuntime {
                     .is_some_and(|action| action.task_id == task_id)
                     || self.task_of_agent_work(work) == Some(task_id)
             }
-            AgentRun::Request(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => false,
+            AgentRun::Request(_)
+            | AgentRun::ContainerHelp(_)
+            | AgentRun::Setup(_)
+            | AgentRun::StepHelp(_) => false,
         }
     }
 
@@ -569,9 +584,10 @@ impl CoreRuntime {
                 None,
                 None,
             ),
-            AgentRun::Action(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => {
-                (None, None, None, None)
-            }
+            AgentRun::Action(_)
+            | AgentRun::ContainerHelp(_)
+            | AgentRun::Setup(_)
+            | AgentRun::StepHelp(_) => (None, None, None, None),
             AgentRun::Work(run) => (
                 Some(run.team_agent_id.as_str()),
                 Some(run.team_agent_name.as_str()),
@@ -620,6 +636,7 @@ impl CoreRuntime {
                 (Some(run.started_at_epoch_ms), run.finished_at_epoch_ms)
             }
             AgentRun::Setup(setup) => (Some(run.at_epoch_ms()), setup.finished_at_epoch_ms),
+            AgentRun::StepHelp(run) => (Some(run.started_at_epoch_ms), run.finished_at_epoch_ms),
         };
         set("startedAtEpochMs", started.map(|at| json!(at)));
         set("finishedAtEpochMs", finished.map(|at| json!(at)));
@@ -628,7 +645,10 @@ impl CoreRuntime {
             AgentRun::Fix(run) => Some(run.task_id.as_str()),
             AgentRun::Action(run) => Some(run.task_id.as_str()),
             AgentRun::Work(run) => self.task_of_agent_work(run),
-            AgentRun::Request(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => None,
+            AgentRun::Request(_)
+            | AgentRun::ContainerHelp(_)
+            | AgentRun::Setup(_)
+            | AgentRun::StepHelp(_) => None,
         }
         .filter(|id| self.task_title(id).is_some());
         set("taskId", task_id.map(|id| json!(id)));
@@ -640,6 +660,7 @@ impl CoreRuntime {
                 run.question.lines().find(|line| !line.trim().is_empty())
             }
             AgentRun::Setup(_) => None,
+            AgentRun::StepHelp(run) => Some(run.milestone_title.as_str()),
             AgentRun::Fix(_) | AgentRun::Action(_) => note
                 .and_then(|note| note.task_title.as_deref())
                 .or_else(|| self.task_title(task_id?)),
@@ -652,7 +673,8 @@ impl CoreRuntime {
             | AgentRun::Action(_)
             | AgentRun::Request(_)
             | AgentRun::ContainerHelp(_)
-            | AgentRun::Setup(_) => None,
+            | AgentRun::Setup(_)
+            | AgentRun::StepHelp(_) => None,
         };
         set(
             "pullRequestNumber",
@@ -669,6 +691,7 @@ impl CoreRuntime {
                 .origin
                 .as_ref()
                 .map(|origin| origin.milestone_title.as_str()),
+            AgentRun::StepHelp(run) => Some(run.milestone_title.as_str()),
             AgentRun::Request(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => None,
         };
         set("stepTitle", step.map(|step| json!(short(step))));
@@ -678,6 +701,15 @@ impl CoreRuntime {
             _ => None,
         };
         set("actionName", action.map(|name| json!(short(name))));
+        // Of these the answer counts, unlike of one a person tried.
+        let is_first = match run {
+            AgentRun::Check(run) => self.is_first_run(run),
+            AgentRun::Action(run) => self.is_first_action(run),
+            AgentRun::Work(run) => runs
+                .asked_by(run)
+                .is_some_and(|action| self.is_first_action(action)),
+            _ => false,
+        };
         let trial = match run {
             AgentRun::Check(run) => run.trial,
             AgentRun::Action(run) => run.trial,
@@ -686,6 +718,9 @@ impl CoreRuntime {
         };
         if trial {
             set("trial", Some(json!(true)));
+        }
+        if is_first {
+            set("first", Some(json!(true)));
         }
         set("now", self.run_now(run));
         set("unbuilt", unbuilt.map(|level| json!(level)));
@@ -777,6 +812,10 @@ impl CoreRuntime {
                 let commands = setup.agent_run.as_ref().and_then(|run| run.commands);
                 set("commands", json!(commands));
                 set("detail", json!(setup.failure.and_then(setup_failure)));
+            }
+            AgentRun::StepHelp(run) => {
+                set("commands", json!(run.commands));
+                set("detail", json!(run.detail));
             }
         }
         if detail.get("commands").is_none()

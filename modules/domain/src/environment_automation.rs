@@ -237,6 +237,10 @@ pub struct EnvironmentAutomation {
     /// before another one is asked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_setup: Option<AgentEnvironmentSetup>,
+    /// What a run of a step missed, in words of an agent: from then on an
+    /// agent sets the environment up, and is told it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wanted: Option<String>,
     /// What worked in the environment the server made last.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proved: Option<ProvedCommands>,
@@ -287,6 +291,10 @@ impl EnvironmentAutomation {
                 .agent_setup
                 .as_ref()
                 .is_none_or(|setup| setup.problem().is_none())
+            && self
+                .wanted
+                .as_deref()
+                .is_none_or(|wanted| valid_environment_text(wanted, ENVIRONMENT_REASON_MAX_BYTES))
             && self.proved.as_ref().is_none_or(ProvedCommands::is_valid)
             && self.docker.is_valid()
     }

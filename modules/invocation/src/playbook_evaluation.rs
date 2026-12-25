@@ -225,6 +225,8 @@ pub struct PlaybookEvaluatorTaskContext {
     pub reading_only: bool,
     /// The repository's own rules. Only a headless launch carries them.
     pub repository_rules: RepositoryRules,
+    /// What earlier runs of the step taught. Only a headless launch carries it.
+    pub way: Option<ToldStepWay>,
 }
 
 /// The checkout prepared for one unattended evaluation. The commits are
@@ -410,6 +412,16 @@ pub fn playbook_evaluator_headless(
         delivered.push_str("\n\n");
         delivered.push_str(reading_only_template.body().trim());
     }
+    let way = step_helper::step_way_section(context.way.as_ref());
+    if let Some((template, bindings)) = &way {
+        assistant::validate_template_asset(template)?;
+        let ordered = bindings
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect::<Vec<_>>();
+        delivered.push_str("\n\n");
+        delivered.push_str(bind_ordered(template.body(), &ordered)?.trim());
+    }
     let rules =
         repository_rules::append_repository_rules(&context.repository_rules, &mut delivered)?;
     let mut resolved = resolve_headless_manifest(
@@ -453,6 +465,9 @@ pub fn playbook_evaluator_headless(
             reading_only_template.id
         ));
     }
+    if let Some((template, _)) = &way {
+        source.push_str(&format!(" + resources/prompts/{}.md", template.id));
+    }
     if let Some((template, _)) = &rules {
         source.push_str(&format!(" + resources/prompts/{}.md", template.id));
     }
@@ -484,6 +499,13 @@ pub fn playbook_evaluator_headless(
             "readingOnlyTemplateVersion",
             reading_only_template.version.to_string(),
         );
+    }
+    if let Some((template, bindings)) = way {
+        resolved.add_binding("wayTemplateRef", template.id);
+        resolved.add_binding("wayTemplateVersion", template.version.to_string());
+        for (name, value) in bindings {
+            resolved.add_binding(name, value);
+        }
     }
     for (name, value) in rules.into_iter().flat_map(|(_, bindings)| bindings) {
         resolved.add_binding(name, value);

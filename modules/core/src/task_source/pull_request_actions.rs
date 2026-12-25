@@ -741,14 +741,15 @@ impl CoreRuntime {
         project_id: &str,
         result: &mut serde_json::Value,
     ) {
-        let runs = |trials: bool| {
+        let runs = || {
             self.store
                 .playbook_action_runs()
                 .iter()
                 .rev()
-                .filter(move |run| run.project_id == project_id && run.trial == trials)
+                .filter(|run| run.project_id == project_id)
         };
-        let asked = runs(false)
+        let asked = runs()
+            .filter(|run| !run.trial)
             .take(PROJECTED_RUNS_MAX)
             .map(|run| self.action_run_row(run))
             .collect::<Vec<_>>();
@@ -756,8 +757,10 @@ impl CoreRuntime {
             result["actionRuns"] = serde_json::json!(asked);
         }
         let mut shown = std::collections::HashMap::<_, usize>::new();
-        let trials = runs(true)
-            .filter(|run| {
+        let trials = runs()
+            .map(|run| (run, self.is_first_action(run)))
+            .filter(|(run, is_first)| run.trial || *is_first)
+            .filter(|(run, _)| {
                 let of_action = shown
                     .entry((
                         &run.milestone_id,
@@ -769,7 +772,13 @@ impl CoreRuntime {
                 *of_action <= TRIALS_PER_ACTION
             })
             .take(PROJECTED_RUNS_MAX)
-            .map(|run| self.action_run_row(run))
+            .map(|(run, is_first)| {
+                let mut row = self.action_run_row(run);
+                if is_first {
+                    row["first"] = serde_json::json!(true);
+                }
+                row
+            })
             .collect::<Vec<_>>();
         if !trials.is_empty() {
             result["actionTrials"] = serde_json::json!(trials);

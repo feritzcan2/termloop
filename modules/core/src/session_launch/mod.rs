@@ -9,6 +9,7 @@ mod outside_action;
 mod playbook_evaluation;
 pub(crate) mod playbook_fixer;
 mod product_owner;
+mod step_helper;
 mod unattended_playbook_evaluator;
 pub(crate) mod workflow_assistant;
 pub use playbook_evaluation::PlaybookEvaluationLaunch;
@@ -175,6 +176,7 @@ pub struct AgentLaunchPlan {
     playbook_fixer_context: Option<termloop_invocation::PlaybookFixerContext>,
     agent_work_context: Option<termloop_invocation::AgentWorkContext>,
     environment_setup_context: Option<termloop_invocation::EnvironmentSetupContext>,
+    step_helper_context: Option<termloop_invocation::StepHelperContext>,
     pub(crate) outside_action_context: Option<termloop_invocation::OutsideActionContext>,
     product_owner: Option<ProductOwnerLaunch>,
 }
@@ -301,6 +303,12 @@ pub enum AgentMcpRole {
     EnvironmentSetup {
         run_id: String,
     },
+    /// Finds out how a step is best done. It can run commands in its own
+    /// container of the tracked branch and submit what it found, which the
+    /// server repeats.
+    StepHelper {
+        run_id: String,
+    },
     /// One target-bound Improve Agent. It may use ordinary Agent coordination
     /// tools, but configuration writes can create and activate versions only
     /// for its authenticated target after the user confirms in conversation.
@@ -337,7 +345,8 @@ impl AgentMcpRole {
             | Self::ProductOwner { .. }
             | Self::OutsideAction { .. }
             | Self::ContainerAssistant { .. }
-            | Self::EnvironmentSetup { .. } => true,
+            | Self::EnvironmentSetup { .. }
+            | Self::StepHelper { .. } => true,
             Self::Interactive
             | Self::Improver { .. }
             | Self::Steward { .. }
@@ -363,6 +372,7 @@ impl AgentMcpRole {
                 termloop_invocation::AgentMcpProfile::ContainerAssistant
             }
             Self::EnvironmentSetup { .. } => termloop_invocation::AgentMcpProfile::EnvironmentSetup,
+            Self::StepHelper { .. } => termloop_invocation::AgentMcpProfile::StepHelper,
             Self::Improver { .. } => termloop_invocation::AgentMcpProfile::Improver,
             Self::Steward { .. } => termloop_invocation::AgentMcpProfile::Steward,
             Self::Helper { .. } => termloop_invocation::AgentMcpProfile::Helper,
@@ -382,7 +392,8 @@ impl AgentMcpRole {
             | Self::ProductOwner { .. }
             | Self::OutsideAction { .. }
             | Self::ContainerAssistant { .. }
-            | Self::EnvironmentSetup { .. } => AgentResumeLane::Ordinary,
+            | Self::EnvironmentSetup { .. }
+            | Self::StepHelper { .. } => AgentResumeLane::Ordinary,
         }
     }
 }
@@ -824,6 +835,7 @@ impl CoreRuntime {
             playbook_fixer_context: None,
             agent_work_context: None,
             environment_setup_context: None,
+            step_helper_context: None,
             outside_action_context: None,
             product_owner: None,
         })
@@ -1969,6 +1981,7 @@ impl CoreRuntime {
         self.revalidate_product_owner_launch(plan)?;
         self.revalidate_outside_action_launch(plan)?;
         self.revalidate_environment_setup_launch(plan)?;
+        self.revalidate_step_helper_launch(plan)?;
         self.revalidate_workflow_launch(plan)?;
         self.revalidate_workflow_creator(plan)?;
         self.validate_history_launch_plan(plan)?;
@@ -2135,6 +2148,13 @@ impl CoreRuntime {
             )
         } else if matches!(&plan.mcp_role, AgentMcpRole::EnvironmentSetup { .. }) {
             environment_setup::environment_setup_launch(
+                plan,
+                conversation,
+                observation,
+                mcp.ok_or(CoreError::AgentUnsupported)?,
+            )
+        } else if matches!(&plan.mcp_role, AgentMcpRole::StepHelper { .. }) {
+            step_helper::step_helper_launch(
                 plan,
                 conversation,
                 observation,

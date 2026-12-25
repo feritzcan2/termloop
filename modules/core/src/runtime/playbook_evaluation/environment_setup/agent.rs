@@ -353,7 +353,7 @@ fn unusable(setup: &AgentEnvironmentSetup) -> Option<String> {
     None
 }
 
-fn proves_nothing(check: &str) -> Option<&'static str> {
+pub(crate) fn proves_nothing(check: &str) -> Option<&'static str> {
     if check
         .replace("&&", "")
         .replace("2>&1", "")
@@ -419,7 +419,7 @@ impl SetupAgent {
 impl CoreRuntime {
     /// The agent that works environments out: the one that also knows the
     /// container engine, for it has no shell on the server.
-    pub(super) fn environment_setup_agent(&self) -> Option<AgentLaunchSelection> {
+    pub(crate) fn environment_setup_agent(&self) -> Option<AgentLaunchSelection> {
         self.container_assistant_agent()
             .map(|(_, selection)| selection)
     }

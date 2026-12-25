@@ -104,6 +104,15 @@ fn delivered(plan: &super::AgentLaunchPlan) -> LaunchPayload {
         )
         .unwrap();
     }
+    if plan.step_helper_context.is_some() {
+        return super::step_helper::step_helper_launch(
+            plan,
+            termloop_invocation::AgentConversationLaunch::Fresh { resume_ref: None },
+            observation,
+            mcp.unwrap(),
+        )
+        .unwrap();
+    }
     if matches!(plan.mcp_role, super::AgentMcpRole::OutsideAction { .. }) {
         return super::outside_action::outside_action_launch(
             plan,

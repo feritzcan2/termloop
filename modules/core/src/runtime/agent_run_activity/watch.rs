@@ -274,6 +274,7 @@ impl CoreRuntime {
                 .as_ref()
                 .and_then(|turn| turn.started_at_epoch_ms),
             AgentRunKind::Setup => started(store.environment_setups().iter(), AgentRun::Setup, id),
+            AgentRunKind::StepHelp => started(store.step_helps().iter(), AgentRun::StepHelp, id),
         }
     }
 

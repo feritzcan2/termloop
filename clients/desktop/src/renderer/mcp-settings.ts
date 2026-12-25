@@ -21,6 +21,7 @@ export function mcpToolRoleLabel(role: McpToolRole): "Interactive" | "Improver" 
     case "outsideAction": return "Outside Action";
     case "containerAssistant": return "Container Assistant";
     case "environmentSetup": return "Environment Setup";
+    case "stepHelper": return "Step Helper";
   }
 }
 

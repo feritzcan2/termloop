@@ -55,7 +55,7 @@ function Trial({ trial, now }: { trial: StepTrial; now: number }) {
   return <li>
     <StatusIcon tone={trial.tone} />
     <div>
-      <p className="step-action-what">{trial.label}<time dateTime={new Date(trial.atEpochMs).toISOString()} title={formatTimestamp(trial.atEpochMs)}>{formatAgo(trial.atEpochMs, now)}</time></p>
+      <p className="step-action-what">{trial.first ? `Trial: ${trial.label}` : trial.label}<time dateTime={new Date(trial.atEpochMs).toISOString()} title={formatTimestamp(trial.atEpochMs)}>{formatAgo(trial.atEpochMs, now)}</time></p>
       {trial.said ? <p className="step-change-full">{trial.said}</p> : null}
       <p className="step-change-links">
         {trial.changeHref ? <a href={trial.changeHref}>{trial.change}</a> : <span>{trial.change}</span>}

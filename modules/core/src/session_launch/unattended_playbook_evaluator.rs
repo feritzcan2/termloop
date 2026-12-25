@@ -178,6 +178,9 @@ impl CoreRuntime {
         context.reading_only = self
             .assigned_team_agent_id(project_id, assignment)
             .is_some_and(|agent| self.only_reads_here(project_id, agent));
+        context.way = assignment["step"]["milestoneId"]
+            .as_str()
+            .and_then(|step| self.told_step_way(project_id, step, None));
         plan.playbook_evaluator_context = Some(context);
         Ok(Ok(plan))
     }
@@ -219,6 +222,7 @@ impl CoreRuntime {
             run_environment: None,
             reading_only: false,
             repository_rules: prepared.repository_rules.clone(),
+            way: None,
         })
     }
 }

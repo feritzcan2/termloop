@@ -48,6 +48,7 @@ export type MilestoneSpec = Readonly<{
   onYesActions?: PlaybookMilestoneDto["onYesActions"];
   onNoActions?: PlaybookMilestoneDto["onNoActions"];
   fixerJob?: PlaybookMilestoneDto["fixerJob"];
+  trials?: PlaybookMilestoneDto["trials"];
 }>;
 
 export type AnswerSpec = Readonly<Omit<PlaybookStepProgressDto, "taskId" | "evaluator" | "deterministicFallback"> & {
@@ -167,6 +168,7 @@ export function milestone(spec: MilestoneSpec): PlaybookMilestoneDto {
     ...(spec.teamAgentId ? { teamAgentId: spec.teamAgentId } : {}),
     ...(spec.fixerTeamAgentId ? { fixerTeamAgentId: spec.fixerTeamAgentId } : {}),
     ...(spec.fixerJob ? { fixerJob: spec.fixerJob } : {}),
+    ...(spec.trials ? { trials: spec.trials } : {}),
     ...(spec.checkId ? { checkId: spec.checkId } : {}),
     ...(spec.onYes ? { onYes: spec.onYes } : {}),
     ...(spec.onNo ? { onNo: spec.onNo } : {}),

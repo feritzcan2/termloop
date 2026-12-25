@@ -58,6 +58,7 @@ mod runtime_health;
 mod server_health;
 mod shell_history;
 mod slack;
+mod step_trials;
 mod steward_change;
 mod steward_presence;
 mod steward_project_agent_start;
@@ -270,6 +271,9 @@ fn generated_mcp_tool_catalog()
             }
             if termloop_contract::current::MCP_ENVIRONMENT_SETUP_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::EnvironmentSetup);
+            }
+            if termloop_contract::current::MCP_STEP_HELPER_TOOLS.contains(&tool_name) {
+                roles.push(termloop_core::McpToolRole::StepHelper);
             }
             if termloop_contract::current::MCP_HELPER_TOOLS.contains(&tool_name) {
                 roles.push(termloop_core::McpToolRole::Helper);

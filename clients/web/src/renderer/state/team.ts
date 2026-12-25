@@ -30,6 +30,9 @@ export interface TeamPort {
   tryStep(projectId: string, taskId: string, milestoneId: string): Promise<TeamResult<null>>;
   /** Carries out one action of a step for one change, for real. */
   tryAction(projectId: string, taskId: string, milestoneId: string, answer: PlaybookStepAnswer, kind: PlaybookStepActionKind): Promise<TeamResult<null>>;
+  /** Turns the trial of one of a step's agents off, or has its next run be
+      one. Without an action it is the agent that answers. */
+  setStepTrial(projectId: string, milestoneId: string, action: Readonly<{ answer: PlaybookStepAnswer; kind: PlaybookStepActionKind }> | null, on: boolean): Promise<TeamResult<null>>;
   /** Has an ended agent action run once more. */
   actAgain(projectId: string, actionRunId: string): Promise<TeamResult<null>>;
 }

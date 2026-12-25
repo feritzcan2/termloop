@@ -631,6 +631,7 @@ mod tests {
             "playbook.checkAgain",
             "playbook.tryStep",
             "playbook.tryAction",
+            "playbook.stepTrialSet",
             "playbook.actionRunAgain",
             "developer.setEnabled",
             "developer.contactSet",

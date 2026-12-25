@@ -20,8 +20,14 @@ const TEST_WRITER = {
   provider: "claude", model: null, reasoning: null, permission: "write",
 } as const;
 
-function draftOf({ routineId: _routine, ...step }: PlaybookMilestoneDto): PlaybookMilestoneDraftDto {
+function draftOf({ routineId: _routine, trials: _trials, ...step }: PlaybookMilestoneDto): PlaybookMilestoneDraftDto {
   return step;
+}
+
+/** Applying leaves the first runs of the steps that stay as they are. */
+function trialsOf(playbook: PlaybookDto | null, id: string): Pick<PlaybookMilestoneDto, "trials"> {
+  const trials = playbook?.milestones.find((step) => step.id === id)?.trials;
+  return trials ? { trials } : {};
 }
 
 /** "Tests cover the change?" after the first step, with an agent that writes
@@ -265,7 +271,7 @@ export function fixtureWorkflow(options: FixtureWorkflowOptions): WorkflowPort {
       if (requestFlow) options.flows?.build(projectId, requestFlow.build ?? null);
       if (workflow) {
         if (before && !versions.has(projectId)) keep(before, "", []);
-        const steps = workflow.steps.map(({ fixerJob, ...step }): PlaybookMilestoneDto => ({ ...step, routineId: before?.milestones.find((old) => old.id === step.id)?.routineId ?? `routine-${step.id}`, agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}) }));
+        const steps = workflow.steps.map(({ fixerJob, ways: _ways, ...step }): PlaybookMilestoneDto => ({ ...step, ...trialsOf(before, step.id), routineId: before?.milestones.find((old) => old.id === step.id)?.routineId ?? `routine-${step.id}`, agentReport: step.agentReport ?? "off", ...(fixerJob ? { fixerJob } : {}) }));
         const { independentLines: _before, ...rest } = before ?? { projectId, revision: 0, savedPipelines: [], updatedAtEpochMs: now() };
         const playbook: PlaybookDto = { ...rest, activePipelineName: workflow.name, milestones: steps, ...(workflow.changePath ? { changePath: workflow.changePath } : {}), ...(workflow.independentLines ? { independentLines: true } : {}) };
         keep(playbook, proposal.title, teamAgents.map((agent) => `Agent ${agent.name}`));

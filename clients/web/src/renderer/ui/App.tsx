@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import type { ContainerCapacityDto } from "@termloop/contract/current";
+import type { ContainerCapacityDto, PlaybookStepActionKind } from "@termloop/contract/current";
 import { attentionMarks, NO_MARKS, type AttentionNotes } from "../model/attention.js";
 import { findChange, overview, projectBoard } from "../model/board-model.js";
 import type { ProjectionState } from "../state/projection-store.js";
@@ -40,6 +40,7 @@ import { Shell } from "./Shell.js";
 import { SlackView } from "./Slack.js";
 import { TeamView } from "./Team.js";
 import type { CheckAgain } from "./TryAgain.js";
+import type { SetTrial } from "./StepLearning.js";
 import type { TryAction, TryStep } from "./TryStep.js";
 import type { TeamAccess } from "./TeamAgent.js";
 import { WorkflowView, type WorkflowAccess } from "./Workflow.js";
@@ -270,7 +271,8 @@ function RoutedView(props: { snapshot: TeamsSnapshot; route: Exclude<Route, { vi
   const actAgain = port && admin && connected ? async (id: string) => { const result = await port.actAgain(route.projectId, id); return result.ok ? null : result.message; } : null;
   const tryStep: TryStep | null = port && admin && connected ? async (at) => { const result = await port.tryStep(at.projectId, at.taskId, at.milestoneId); return result.ok ? null : result.message; } : null;
   const tryAction: TryAction | null = port && admin && connected ? async (at) => { if (at.kind === "fixer") return null; const result = await port.tryAction(at.projectId, at.taskId, at.milestoneId, at.answer, at.kind); return result.ok ? null : result.message; } : null;
-  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} onActAgain={actAgain} onTryStep={tryStep} onTryAction={tryAction} now={now} />;
+  const setTrial: SetTrial | null = port && admin && connected ? async (at) => { const { act } = at; if (act?.kind === "fixer") return null; const result = await port.setStepTrial(at.projectId, at.milestoneId, act && { answer: act.answer, kind: act.kind as PlaybookStepActionKind }, at.on); return result.ok ? null : result.message; } : null;
+  if (route.view === "workflow") return <WorkflowView key={workflowPlace(route)} project={project} agents={snapshot.teamAgents?.agents ?? []} access={props.workflow} requests={props.requests} ask={route.ask} taskId={route.taskId} runEnvironment={props.runEnvironment} onCheckAgain={checkAgain} onActAgain={actAgain} onTryStep={tryStep} onTryAction={tryAction} onSetTrial={setTrial} now={now} />;
   const change = findChange(snapshot, route.projectId, route.taskId);
   if (!change) {
     const boardHref = routeHref(homeRoute(route.projectId));

@@ -22,6 +22,7 @@ pub enum McpToolRole {
     OutsideAction,
     ContainerAssistant,
     EnvironmentSetup,
+    StepHelper,
 }
 
 impl McpToolRole {
@@ -40,6 +41,7 @@ impl McpToolRole {
             Self::OutsideAction => "outsideAction",
             Self::ContainerAssistant => "containerAssistant",
             Self::EnvironmentSetup => "environmentSetup",
+            Self::StepHelper => "stepHelper",
         }
     }
 }
