@@ -14,6 +14,8 @@ const waitingReason: Record<NonNullable<PlaybookEvaluationDto["reason"]>, string
   outsideToolNotAllowed: "The Team agent this step names uses an outside tool that is not allowed on this server.",
   runEnvironmentMissing: "This step's agent runs commands, but the Project has no run environment turned on.",
   containerRuntimeUnavailable: "The server cannot run containers now.",
+  engineMemory: "Docker has no memory free for it now. It starts when there is enough.",
+  engineRestarting: "Docker is being given more memory. It starts after that.",
   runImageMissing: "The run environment's image is not on the server.",
   runContainerFailed: "The container for this step's commands could not be started.",
   runDiskLimit: "This step's run used more disk than the run environment allows and was stopped.",

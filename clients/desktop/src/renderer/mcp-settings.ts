@@ -7,7 +7,7 @@ export type McpSettingsMutationResult =
   | { ok: true; result: McpToolSettingsResult }
   | { ok: false; code: ErrorCode | undefined; details: ProtocolErrorDetails | undefined; message: string };
 
-export function mcpToolRoleLabel(role: McpToolRole): "Interactive" | "Improver" | "Helper" | "Steward" | "Agent Creator" | "Playbook Evaluator" | "Playbook Fixer" | "Workflow Assistant" | "Product Owner" | "Outside Action" {
+export function mcpToolRoleLabel(role: McpToolRole): "Interactive" | "Improver" | "Helper" | "Steward" | "Agent Creator" | "Playbook Evaluator" | "Playbook Fixer" | "Workflow Assistant" | "Product Owner" | "Outside Action" | "Container Assistant" | "Environment Setup" {
   switch (role) {
     case "interactive": return "Interactive";
     case "improver": return "Improver";
@@ -19,6 +19,8 @@ export function mcpToolRoleLabel(role: McpToolRole): "Interactive" | "Improver" 
     case "workflowAssistant": return "Workflow Assistant";
     case "productOwner": return "Product Owner";
     case "outsideAction": return "Outside Action";
+    case "containerAssistant": return "Container Assistant";
+    case "environmentSetup": return "Environment Setup";
   }
 }
 
