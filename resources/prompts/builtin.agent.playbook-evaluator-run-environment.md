@@ -11,7 +11,8 @@ code and output. It is the only way to run the repository's code. Your own shell
 stays limited as described above; never try to build or test with it.
 
 - `/workspace` in the container is a private copy of the commit your checkout
-  stands at, without its Git data. Every command starts there. Changes made in
+  stands at. Every command starts there. Its `.git` only holds that one commit,
+  for tools that need one: history is in your own checkout. Changes made in
   it are discarded with the container, so change what a build needs, but never
   present such a change as part of the pull request.
 - Commands run as a plain user, who can write `/workspace`, `$HOME`, and `/tmp`.

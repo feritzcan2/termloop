@@ -7,6 +7,7 @@ use termloop_invocation::PlaybookEvaluatorSetupOutcome;
 mod cache;
 mod cache_layer;
 mod disk;
+pub(crate) mod git_copy;
 mod internet;
 mod killed;
 mod measures;
@@ -164,6 +165,7 @@ pub(super) fn request(
         run_id: "check-1".into(),
         environment,
         source: folders.source(),
+        git: None,
         cache: RunCacheMount::None,
         makes_image: false,
         docker: OwnDocker::Off,
@@ -222,6 +224,7 @@ fn the_container_is_created_with_exactly_these_arguments() {
             ..environment()
         },
         source,
+        git: None,
         cache: RunCacheMount::None,
     };
     let arguments = create_arguments(
@@ -883,6 +886,7 @@ fn a_real_engine_isolates_a_run() {
                 ..ProjectRunEnvironment::unconfigured("termloop-test-project")
             },
             source: folders.source(),
+            git: None,
             cache: RunCacheMount::None,
         })
         .expect("the container starts");
@@ -984,6 +988,7 @@ fn a_real_engine_isolates_a_run() {
                 ..ProjectRunEnvironment::unconfigured("termloop-test-project")
             },
             source: folders.source(),
+            git: None,
             cache: RunCacheMount::None,
         })
         .unwrap();
@@ -1024,6 +1029,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
                 ..ProjectRunEnvironment::unconfigured("termloop-test-project")
             },
             source,
+            git: None,
             cache: RunCacheMount::None,
         })
         .expect("the container starts");

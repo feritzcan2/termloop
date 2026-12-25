@@ -2,6 +2,7 @@
 //! written by the pull request's own code, so terminal sequences, control
 //! characters, and invisible characters never pass through.
 
+use termloop_domain::may_not_be_public;
 use termloop_platform::CommandOutputTail;
 
 /// The start and the end of `head` + `tail` as text of at most `max_bytes`,
@@ -143,6 +144,31 @@ fn is_error(line: &str) -> bool {
     ];
     let line = line.to_ascii_lowercase();
     SAID.iter().any(|said| line.contains(said))
+}
+
+const WITHHELD_LINE: &str = "[a line that may hold a secret was left out]";
+
+/// `text` without the lines that look like they hold a secret. It says where
+/// one was, so that nobody looks for a reason that is not there. `None` when
+/// a secret may go over several lines, like a private key.
+pub(crate) fn without_secrets(text: &str) -> Option<String> {
+    let mut lines = text
+        .lines()
+        .map(|line| {
+            if may_not_be_public(line) {
+                WITHHELD_LINE
+            } else {
+                line
+            }
+        })
+        .collect::<Vec<_>>();
+    lines.dedup_by(|later, earlier| *later == WITHHELD_LINE && later == earlier);
+    let kept = lines.join("\n");
+    (!may_not_be_public(&kept) && !text.contains("-----BEGIN ")).then_some(kept)
+}
+
+pub(crate) fn clean_text(text: &str) -> String {
+    clean(text.as_bytes())
 }
 
 /// `bytes` as text without terminal sequences; every other control, bidi, or

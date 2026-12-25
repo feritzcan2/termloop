@@ -26,7 +26,7 @@ use super::work_folders::clones_in;
 use crate::runtime::playbook_evaluation::run_container::remaining::RunPart;
 use crate::runtime::playbook_evaluation::workspace::workspace_slots;
 use crate::runtime::playbook_evaluation::workspace_worktree::{
-    EVALUATION_WORKTREES_DIRECTORY, slot_name,
+    EVALUATION_WORKTREES_DIRECTORY, git_name, slot_name,
 };
 use crate::runtime::playbook_fixer::submission::CHECKOUTS_FOLDER;
 use crate::runtime::server_activity::{RunLabel, ServerActivity};
@@ -469,7 +469,9 @@ pub(super) fn unneeded_checkouts(state_directory: &Path, activity: &ServerActivi
             add(pool, None);
             continue;
         }
-        let pooled = workspace_slots().map(slot_name).collect::<Vec<_>>();
+        let pooled = workspace_slots()
+            .flat_map(|slot| [slot_name(slot), git_name(slot)])
+            .collect::<Vec<_>>();
         for checkout in folders_in(&state_directory.join(&pool)) {
             if !pooled.contains(&checkout) {
                 add(format!("{pool}/{checkout}"), Some(project_id.clone()));

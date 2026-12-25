@@ -8,6 +8,7 @@ use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::playbook_runtime::tests::{
     HEAD_A, HEAD_B, refresh_pull_request_seven,
 };
+use crate::runtime::agent_run_activity::watch::tests::Watching;
 use crate::runtime::playbook_evaluation::run_commands::tests::Run;
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
@@ -298,10 +299,14 @@ fn an_unclear_end_is_never_repeated_by_itself() {
     let position = fixture.position();
     let (run_id, planned) = fixture.start(NOW);
     assert!(!fixture.runtime().end_finished_outside_actions(NOW + 1));
+    let mut watching = Watching::default();
+    watching.hears(fixture.runtime(), &run_id, "The ticket was closed already.");
     fixture.agent_ends(&planned.session_id);
     assert!(fixture.runtime().end_finished_outside_actions(NOW + 2));
     assert_eq!(fixture.view()["state"], "unclear");
     assert_eq!(fixture.view()["reason"], "noReport");
+    assert!(watching.looks(fixture.runtime()));
+    assert_eq!(fixture.view()["message"], "The ticket was closed already.");
     assert_eq!(fixture.position(), position);
     assert!(fixture.nothing_starts(NOW + 100 * HOUR));
 

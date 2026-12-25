@@ -1,9 +1,10 @@
-import { TermLoopControlError, type AgentRunDto, type AgentRunGetResult, type AgentRunOutcome } from "@termloop/contract/current";
+import { TermLoopControlError, type AgentRunActivityEntryDto, type AgentRunDto, type AgentRunGetResult, type AgentRunOutcome } from "@termloop/contract/current";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { formatDuration } from "../src/renderer/model/duration.js";
 import { runDays, runDetailView, runView } from "../src/renderer/model/run-model.js";
+import { activityView } from "../src/renderer/model/run-activity.js";
 import { withNewest, withOlder, type RunFilter, type RunsPort } from "../src/renderer/state/runs.js";
 import { daemonRuns, RUN_METHODS } from "../src/renderer/transport/daemon/runs.js";
 import { demoSnapshot } from "../src/renderer/transport/fixture/fixture-data.js";
@@ -62,6 +63,24 @@ describe("one run", () => {
     expect(runView(run({ outcome: "beamedUp" as never }), SNAPSHOT, NOW).label).toBe("beamedUp");
   });
 
+  it("tells how each command and submission went, and keeps quiet about what is held back", () => {
+    const at = NOW - 60_000;
+    const view = (entries: AgentRunActivityEntryDto[], running = false) => activityView({ run: running ? { ...run({ result: "running", outcome: "running" }), finishedAtEpochMs: undefined } as never : run(), activity: { leftOut: 0, entries } })!;
+    const results = view([
+      { kind: "command", text: "a", atEpochMs: at, finishedAtEpochMs: at, timedOut: true }, { kind: "command", text: "b", atEpochMs: at },
+      { kind: "submission", text: "c", atEpochMs: at, finishedAtEpochMs: at, answer: "accepted" }, { kind: "submission", text: "pkgs.acme.example", atEpochMs: at, finishedAtEpochMs: at, answer: "noted" }, { kind: "said", text: "d", atEpochMs: at },
+    ]).entries.map((entry) => entry.result?.label);
+    expect(results).toEqual(["Timed out", "Not finished", "Submitted, and it works on the server", "Submitted that it needs a password", undefined]);
+    const [hidden, kept] = view([{ kind: "command", withheld: true, exitCode: 0, atEpochMs: at }, { kind: "command", text: "env", withheld: true, exitCode: 0, atEpochMs: at }]).entries;
+    expect([hidden!.text.all, hidden!.outputHidden, kept!.text.all, kept!.outputHidden]).toEqual(["A command, hidden because it may hold a secret", false, "env", true]);
+    // Thinking, unless an entry is under way; nothing at all from an older server.
+    expect(view([{ kind: "said", text: "d", atEpochMs: at }], true).now).toEqual({ words: "Thinking", sinceEpochMs: null });
+    expect(view([{ kind: "command", text: "b", atEpochMs: at }], true).now).toBeNull();
+    expect(activityView({ run: { ...run({ outcome: "running" }), finishedAtEpochMs: undefined } as never })).toBeNull();
+    const long = view([{ kind: "command", text: "x", output: Array.from({ length: 20 }, (_, line) => `line ${line}`).join("\n"), exitCode: 0, atEpochMs: at }]).entries[0]!.output!;
+    expect(long.part).toBe("line 14\nline 15\nline 16\nline 17\nline 18\nline 19");
+  });
+
   it("names a turn of a request by its channel, and leads to the request", () => {
     const turn = run({ kind: "request", result: "failed", outcome: "failed", requestFailure: "noAnswer", requestId: "req/1", channelName: "product", title: "Refund part of a payment" });
     expect(runView(turn, SNAPSHOT, NOW)).toMatchObject({ at: "Slack #product", label: "No answer", tone: "blocked", href: "#/projects/proj-payments/requests/req%2F1" });
@@ -83,6 +102,15 @@ describe("one run", () => {
     const html = page({ run: run({ title: "An old change" }) });
     expect(html).toContain("Nothing more was kept of this run.");
     for (const label of ["Commit", "Commands", "Step", "Runs on", "Change", "Pull request", "What was asked"]) expect(html).not.toContain(`>${label}<`);
+  });
+
+  it("says in the agent's own words why nothing was changed", () => {
+    const nothing = run({ kind: "work", result: "no", outcome: "nothingToSubmit", workState: "nothingToSubmit" });
+    const view = runDetailView({ run: nothing, detail: "The page is right already." }, SNAPSHOT, NOW);
+    expect(view).toMatchObject({ label: "Changed nothing", said: "The page is right already.", why: "" });
+    expect(page({ run: nothing, detail: "The page is right already." })).toContain('<p class="run-text">The page is right already.</p>');
+    const failed = run({ kind: "work", result: "failed", outcome: "failed", workState: "failed" });
+    expect(runDetailView({ run: failed, summary: "I left the lock file alone.", detail: "Too large" }, SNAPSHOT, NOW)).toMatchObject({ said: "I left the lock file alone.", why: "Too large" });
   });
 
   it("shows what an agent wrote as text only", () => {

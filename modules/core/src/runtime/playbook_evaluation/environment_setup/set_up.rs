@@ -7,9 +7,9 @@ use std::time::{Duration, Instant};
 
 use termloop_domain::{
     AgentDockerRule, AgentEnvironmentSetup, EnvironmentBuild, EnvironmentBuildOutcome,
-    EnvironmentSetup, EnvironmentSetupFailure as Failure, EnvironmentSetupState,
-    EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment, RunCacheVolume, RunCacheWarmUp,
-    RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork, may_not_be_public,
+    EnvironmentSetup, EnvironmentSetupAgentRun, EnvironmentSetupFailure as Failure,
+    EnvironmentSetupState, EnvironmentSetupStep, ProjectRunCache, ProjectRunEnvironment,
+    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunEnvironmentSource, RunNetwork,
 };
 use termloop_platform::Cancellation;
 
@@ -26,13 +26,15 @@ use crate::runtime::playbook_evaluation::run_container::trial::{Probe, TrialFail
 use crate::runtime::playbook_evaluation::run_container::{
     ContainerRuntime, RunContainer, RunContainerFailure, RunContainerRequest,
 };
-use crate::runtime::playbook_evaluation::run_output::condensed;
+use crate::runtime::playbook_evaluation::run_output::{condensed, without_secrets};
 use crate::runtime::playbook_evaluation::workspace::engine_places::ENGINE_RESTARTING;
 use crate::runtime::playbook_evaluation::workspace::{
-    EvaluationCommit, EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
+    EvaluationCommit, EvaluationWorkspaceFailure, EvaluationWorkspaceProvider,
     EvaluationWorkspaceRequest, Lease,
 };
 use crate::{CoreError, CoreRuntime, store_error};
+
+mod with_docker;
 
 const TOTAL_TIME: Duration = Duration::from_secs(60 * 60);
 pub(crate) const BUILDER_COMMAND_SECONDS: u32 = 30 * 60;
@@ -52,7 +54,6 @@ pub(crate) struct RunningSetup {
     record: EnvironmentSetup,
     run_id: String,
     cancelled: Cancellation,
-    image: String,
     /// What was saved when it began.
     replaces: Option<ProjectRunEnvironment>,
     /// What the automatic one tries. `None` for one an admin pressed for.
@@ -68,6 +69,10 @@ impl RunningSetup {
 
     pub(super) fn project_id(&self) -> &str {
         &self.record.project_id
+    }
+
+    pub(crate) fn note_agent_run(&mut self, run: Option<EnvironmentSetupAgentRun>) {
+        self.record.agent_run = run;
     }
 }
 
@@ -96,6 +101,14 @@ pub struct EnvironmentSetupPlan {
     docker: AgentDockerRule,
 }
 
+/// The commit it is made for. Every container gets the same copy of it, so
+/// what worked here works in a run.
+struct Checkout {
+    directory: PathBuf,
+    git: Option<PathBuf>,
+    commit: String,
+}
+
 /// One environment to make and try.
 struct Trying<'a> {
     plan: &'a ImagePlan,
@@ -103,6 +116,7 @@ struct Trying<'a> {
     environment: &'a ProjectRunEnvironment,
     probes: &'a [Probe],
     build: Option<&'a str>,
+    test: Option<&'a str>,
 }
 
 /// How it ended.
@@ -200,12 +214,7 @@ impl EnvironmentSetupPlan {
         containers
             .ensure_proxy_image()
             .map_err(|failure| image_failed(failure, Failure::DownloadFailed))?;
-        if matches!(self.docker, AgentDockerRule::Has)
-            || (self.docker == AgentDockerRule::MayAsk && self.agent.is_some())
-        {
-            // Without it the setup goes on as if there were none.
-            containers.ensure_docker_image();
-        }
+        self.fetch_docker(&containers);
         self.goes_on()?;
         let workspace = self
             .provider
@@ -214,6 +223,11 @@ impl EnvironmentSetupPlan {
                 EvaluationWorkspaceFailure::StorageFailed => Failure::DiskLimit,
                 _ => Failure::RepositoryUnreadable,
             })?;
+        let workspace = Checkout {
+            git: containers.noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
+            directory: PathBuf::from(workspace.directory),
+            commit: workspace.commit,
+        };
         if self.known.is_none() && self.agent.is_none() {
             let trying = Trying {
                 plan: &proposal.plan,
@@ -221,6 +235,7 @@ impl EnvironmentSetupPlan {
                 environment: &proposal.environment,
                 probes: &proposal.recipe.probes,
                 build: proposal.recipe.build.as_deref(),
+                test: None,
             };
             return self.make(&containers, &workspace, &trying, reached, leftover);
         }
@@ -251,7 +266,7 @@ impl EnvironmentSetupPlan {
     /// one works.
     fn with_agent(
         &self,
-        (containers, workspace): (&Arc<ContainerRuntime>, &EvaluationWorkspace),
+        (containers, workspace): (&Arc<ContainerRuntime>, &Checkout),
         bench: &Workbench,
         ends_at: Instant,
         reached: &impl Fn(EnvironmentSetupStep),
@@ -260,11 +275,7 @@ impl EnvironmentSetupPlan {
         self.goes_on()?;
         let usual = &self.proposal;
         let mut request = self.builder_request(workspace, &usual.environment, RunNetwork::Internet);
-        request.docker = match self.docker {
-            AgentDockerRule::Has => OwnDocker::Started,
-            AgentDockerRule::MayAsk => OwnDocker::Prepared,
-            _ => OwnDocker::Off,
-        };
+        request.docker = self.docker_of_the_agent();
         let builder = containers
             .open_builder(&usual.plan, &request)
             .map_err(|failure| image_failed(failure, Failure::ContainerFailed))?;
@@ -333,7 +344,7 @@ impl EnvironmentSetupPlan {
             .collect::<Vec<_>>()
             .join("; ");
         let answer = builder
-            .run_command(&asks, None, crate::CommandUser::Own)
+            .run_unseen(&asks, None, crate::CommandUser::Own)
             .ok()?;
         answer
             .output
@@ -366,7 +377,7 @@ impl EnvironmentSetupPlan {
     fn repeats(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         setup: &AgentEnvironmentSetup,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -384,6 +395,7 @@ impl EnvironmentSetupPlan {
             environment: &environment,
             probes: &usual.recipe.probes,
             build: Some(&setup.check_command),
+            test: setup.test_command.as_deref(),
         };
         let made = self.make(containers, workspace, &trying, reached, leftover);
         if made.is_err() && environment.has_cache() && leftover.is_none() {
@@ -398,14 +410,15 @@ impl EnvironmentSetupPlan {
 
     fn builder_request(
         &self,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         environment: &ProjectRunEnvironment,
         network: RunNetwork,
     ) -> RunContainerRequest {
         RunContainerRequest {
             run_id: self.request.run_id.clone(),
             environment: builder_environment(environment, network),
-            source: PathBuf::from(&workspace.directory),
+            source: workspace.directory.clone(),
+            git: workspace.git.clone(),
             cache: RunCacheMount::None,
             makes_image: true,
             docker: OwnDocker::Off,
@@ -418,7 +431,7 @@ impl EnvironmentSetupPlan {
     fn make(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         trying: &Trying<'_>,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -440,7 +453,7 @@ impl EnvironmentSetupPlan {
     fn make_once(
         &self,
         containers: &Arc<ContainerRuntime>,
-        workspace: &EvaluationWorkspace,
+        workspace: &Checkout,
         trying: &Trying<'_>,
         reached: &impl Fn(EnvironmentSetupStep),
         leftover: &mut Option<Arc<RunContainer>>,
@@ -456,6 +469,7 @@ impl EnvironmentSetupPlan {
         if trying.plan.script.is_none() {
             // A recipe's commands need nothing of the repository.
             builder.source = PathBuf::new();
+            builder.git = None;
         }
         containers
             .make_environment_image(trying.image_hash, trying.plan, &builder)
@@ -466,7 +480,8 @@ impl EnvironmentSetupPlan {
         let mut request = RunContainerRequest {
             run_id: self.request.run_id.clone(),
             environment: trying.environment.for_warm_up(),
-            source: PathBuf::from(&workspace.directory),
+            source: workspace.directory.clone(),
+            git: workspace.git.clone(),
             cache: RunCacheMount::Fill(self.volume.clone()),
             makes_image: false,
             docker: OwnDocker::Off,
@@ -530,12 +545,8 @@ impl EnvironmentSetupPlan {
             Some(_) => RunCacheMount::ReadOnly(self.volume.clone()),
             None => RunCacheMount::None,
         };
-        request.docker = if self.tries_with_docker() {
-            OwnDocker::Started
-        } else {
-            OwnDocker::Off
-        };
-        let trial = containers.try_out(&request, trying.probes, trying.build);
+        request.docker = self.docker_of_a_trial();
+        let trial = containers.try_out(&request, trying.probes, trying.build, trying.test);
         *leftover = trial.leftover;
         let tried = trial.result.map_err(|failure| match failure {
             TrialFailure::Container(failure) => container_failed(failure).into(),
@@ -561,13 +572,8 @@ impl EnvironmentSetupPlan {
             cache,
             build,
             agent_setup: None,
-            docker: self.tries_with_docker().then_some(trial.had_docker),
+            docker: request.docker.has_place().then_some(trial.had_docker),
         })
-    }
-
-    fn tries_with_docker(&self) -> bool {
-        let is_granted = |bench: &Arc<Workbench>| bench.has_docker();
-        self.docker == AgentDockerRule::Has || self.agent.as_ref().is_some_and(is_granted)
     }
 
     fn goes_on(&self) -> Result<(), Ended> {
@@ -609,13 +615,6 @@ impl Ended {
         }
     }
 
-    fn is_out_of_ideas(&self) -> bool {
-        matches!(
-            self,
-            Self::Failed(Failure::AgentGaveUp | Failure::TimedOut, _)
-        )
-    }
-
     /// The same for the agent whose submission it was.
     fn told(&self) -> Judged {
         let (reason, output) = match self {
@@ -624,7 +623,9 @@ impl Ended {
                     Failure::ImageFailed => "script failed in a clean container.",
                     Failure::CacheFailed => "A command of fetchCommands failed.",
                     Failure::InstallFailed => "A command of setupCommands failed.",
-                    Failure::BuildFailed => "checkCommand did not end with 0.",
+                    Failure::BuildFailed => {
+                        "checkCommand or testCommand did not end with 0; output starts with the one."
+                    }
                     Failure::DiskLimit => "It needs more disk space than a run may use.",
                     _ => "The image lost its usual tools: git does not answer.",
                 },
@@ -694,28 +695,14 @@ fn build_of(tried: Tried) -> EnvironmentBuild {
     }
 }
 
-const WITHHELD_LINE: &str = "[a line that may hold a secret was left out]";
 const WITHHELD: &str = "The output may hold a secret, so it is not kept.";
 
 /// What tells why it failed in `output`, without the lines that look like they
-/// hold a secret. It says where one was, so that nobody looks for a reason that is not there.
+/// hold a secret.
 pub(super) fn kept(output: &str) -> Option<String> {
-    let mut lines = output
-        .lines()
-        .map(|line| {
-            if may_not_be_public(line) {
-                WITHHELD_LINE
-            } else {
-                line
-            }
-        })
-        .collect::<Vec<_>>();
-    lines.dedup_by(|later, earlier| *later == WITHHELD_LINE && later == earlier);
-    let text = lines.join("\n");
-    // One that goes over several lines, like a private key.
-    if may_not_be_public(&text) || output.contains("-----BEGIN ") {
+    let Some(text) = without_secrets(output) else {
         return Some(WITHHELD.into());
-    }
+    };
     let kept = condensed(&text, KEPT_OUTPUT_MAX_BYTES);
     (!kept.is_empty()).then_some(kept)
 }
@@ -783,6 +770,7 @@ impl CoreRuntime {
             tools: proposal.recipe.tools.clone(),
             build: None,
             source: tries.as_ref().map(|tries| tries.source),
+            agent_run: None,
         };
         // Recorded first: a restart then finds what it ended.
         self.store
@@ -820,7 +808,6 @@ impl CoreRuntime {
             record,
             run_id: run_id.clone(),
             cancelled: cancelled.clone(),
-            image: proposal.environment.image.clone(),
             replaces: proposal.replaces.clone(),
             tries,
             agent: agent.clone().map(SetupAgent::new),
@@ -954,20 +941,22 @@ impl CoreRuntime {
         };
         record.finished_at_epoch_ms =
             Some(termloop_platform::current_epoch_ms().max(record.started_at_epoch_ms));
+        if let Some(run) = &mut record.agent_run {
+            run.commands = self
+                .playbook_evaluation
+                .workspaces
+                .journals
+                .commands(run_id);
+        }
         if let Some(tries) = &running.tries {
             let ended = match &result {
                 Ok(made) => Ok(made.agent_setup.clone()),
                 Err(ended) => Err(ended),
             };
-            self.automatic_set_up_ended(&project_id, record.step, tries, ended)?;
+            let agent_run_id = record.agent_run.as_ref().map(|run| run.id.clone());
+            self.automatic_set_up_ended(&project_id, (record.step, agent_run_id), tries, ended)?;
         }
-        match &result {
-            Ok(made) => self.docker_of_setup_ended(&project_id, made.docker)?,
-            Err(ended) if ended.is_of_the_project() || ended.is_out_of_ideas() => {
-                self.docker_of_setup_ended(&project_id, None)?;
-            }
-            Err(_) => {}
-        }
+        self.keep_docker_of(&project_id, &result)?;
         let mut made = None;
         match result {
             Ok(done) => {
@@ -1001,23 +990,29 @@ impl CoreRuntime {
     /// The newest setup as clients see it.
     pub(crate) fn environment_set_up_status(&self, project_id: &str) -> Option<serde_json::Value> {
         let mut shown = serde_json::json!(self.store.environment_setup(project_id)?);
-        shown.as_object_mut()?.remove("projectId");
+        let shown_fields = shown.as_object_mut()?;
+        shown_fields.remove("projectId");
+        if let Some(run) = shown_fields.remove("agentRun") {
+            shown_fields.insert("agentRunId".into(), run["id"].clone());
+        }
         Some(shown)
     }
 
-    /// Those of `listed` that no Project's environment names and no setup is
-    /// about to use.
+    /// Those of `listed` that no Project's environment names. None while a
+    /// setup is under way: it may just have made one that nothing names yet,
+    /// and its end asks again.
     pub fn unneeded_environment_images(&self, listed: Vec<String>) -> Vec<String> {
-        let running = self.playbook_evaluation.workspaces.set_up.as_ref();
+        if self.playbook_evaluation.workspaces.set_up.is_some() {
+            return vec![];
+        }
         listed
             .into_iter()
             .filter(|image| {
-                running.is_none_or(|running| running.image != *image)
-                    && !self
-                        .store
-                        .project_run_environments()
-                        .iter()
-                        .any(|environment| environment.image == *image)
+                !self
+                    .store
+                    .project_run_environments()
+                    .iter()
+                    .any(|environment| environment.image == *image)
             })
             .collect()
     }

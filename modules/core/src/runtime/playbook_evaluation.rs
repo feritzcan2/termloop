@@ -54,6 +54,21 @@ pub(crate) struct PlaybookEvaluationRuntime {
     pub(crate) noes_for_fixer: std::collections::HashSet<(String, String)>,
 }
 
+impl PlaybookEvaluationRuntime {
+    pub(crate) fn journals(&self) -> &crate::runtime::agent_run_activity::RunJournals {
+        &self.workspaces.journals
+    }
+
+    pub(crate) fn note_setup_agent_run(
+        &mut self,
+        run: Option<termloop_domain::EnvironmentSetupAgentRun>,
+    ) {
+        if let Some(running) = &mut self.workspaces.set_up {
+            running.note_agent_run(run);
+        }
+    }
+}
+
 pub(crate) struct PlaybookEvaluationWait {
     task_id: String,
     routine_generation: u64,
@@ -1049,6 +1064,14 @@ impl CoreRuntime {
         Ok(())
     }
 
+    pub fn session_is_running(&self, session_id: &str) -> bool {
+        self.store.sessions().iter().any(|session| {
+            session.id == session_id
+                && session.lifecycle_state == "running"
+                && session.runtime_epoch == self.runtime_epoch
+        })
+    }
+
     pub fn obsolete_playbook_evaluator_sessions(&mut self) -> Result<Vec<String>, CoreError> {
         let now = termloop_platform::current_epoch_ms();
         let current = self
@@ -1183,7 +1206,7 @@ pub(crate) mod repository_rules;
 pub(crate) mod review_feedback;
 pub(crate) mod run_commands;
 pub mod run_container;
-mod run_output;
+pub(crate) mod run_output;
 pub(crate) mod unattended;
 pub(crate) mod unchanged;
 pub mod workspace;

@@ -30,6 +30,9 @@ pub struct EnvironmentAttempt {
     /// The end of what the failed command printed, without what looks secret.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub output: Option<String>,
+    /// Of the agent that did not manage it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_run_id: Option<String>,
 }
 
 /// How one Project is built, as a setup agent found out and the server then
@@ -48,6 +51,9 @@ pub struct AgentEnvironmentSetup {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub setup_commands: Vec<String>,
     pub check_command: String,
+    /// A quick part of the tests, when `check_command` only builds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub test_command: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,6 +136,12 @@ impl AgentEnvironmentSetup {
                     std::slice::from_ref(&self.check_command),
                 )
             })
+            .or_else(|| {
+                crate::run_environment::commands_problem(
+                    "testCommand",
+                    self.test_command.as_slice(),
+                )
+            })
     }
 }
 
@@ -202,6 +214,10 @@ impl EnvironmentAutomation {
                     .output
                     .as_ref()
                     .is_none_or(|output| crate::environment_setup::valid_output(output))
+                    && attempt
+                        .agent_run_id
+                        .as_deref()
+                        .is_none_or(|id| valid_environment_text(id, 256))
                     && attempt.detail.as_deref().is_none_or(|detail| {
                         valid_environment_text(detail, ENVIRONMENT_REASON_MAX_BYTES)
                     })
@@ -230,6 +246,7 @@ mod tests {
             fetch_commands: vec!["bundle install".into()],
             setup_commands: vec![],
             check_command: "bundle exec rake".into(),
+            test_command: None,
         };
         assert_eq!(good.problem(), None);
         let changed = |change: &dyn Fn(&mut AgentEnvironmentSetup)| {
@@ -260,6 +277,9 @@ mod tests {
         }
         assert!(changed(&|setup| setup.script = "x".repeat(20_000)).starts_with("script: "));
         assert!(changed(&|setup| setup.check_command.clear()).starts_with("checkCommand: "));
+        assert!(
+            changed(&|setup| setup.test_command = Some(" ".into())).starts_with("testCommand: ")
+        );
         assert!(
             changed(&|setup| setup.fetch_commands = vec!["a\nb".into()])
                 .starts_with("fetchCommands: ")

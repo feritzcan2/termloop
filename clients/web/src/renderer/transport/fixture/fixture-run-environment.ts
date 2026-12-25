@@ -21,8 +21,8 @@ const automation = (state: ProjectEnvironmentAutomationDto["state"], explanation
 const NO_AGENT: ProjectEnvironmentAttemptDto = { source: "agent", failure: "agentUnavailable" };
 const READY = automation("ready", "Agents build and test this Project on the server.", { level: "recipe" });
 
-function settingUp(step: ProjectRunEnvironmentSetUpDto["step"], startedAtEpochMs: number, source: ProjectRunEnvironmentSetUpDto["source"] = "recipe", attempts: ProjectEnvironmentAttemptDto[] = []): Prepared {
-  return { ...automation("settingUp", "The server is preparing the environment.", { canRetry: false, attempts }), setUp: { state: "running", step, startedAtEpochMs, tools: step === "agent" ? [] : [{ name: "node", version: "22" }, { name: "pnpm", version: "10" }], ...(source ? { source } : {}) } };
+function settingUp(step: ProjectRunEnvironmentSetUpDto["step"], startedAtEpochMs: number, source: ProjectRunEnvironmentSetUpDto["source"] = "recipe", attempts: ProjectEnvironmentAttemptDto[] = [], agentRunId?: string): Prepared {
+  return { ...automation("settingUp", "The server is preparing the environment.", { canRetry: false, attempts }), setUp: { state: "running", step, startedAtEpochMs, tools: step === "agent" ? [] : [{ name: "node", version: "22" }, { name: "pnpm", version: "10" }], ...(source ? { source } : {}), ...(agentRunId ? { agentRunId } : {}) } };
 }
 
 /** How far the server is with each demo Project: every state there is. */
@@ -30,11 +30,11 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
   switch (projectId) {
     case "proj-storefront": return automation("queued", "The server prepares the environment as soon as it is this Project's turn.");
     case "proj-ledger": return settingUp("cache", now - 6 * 60_000);
-    case "proj-mobile": return settingUp("agent", now - 9 * 60_000, "agent", [{ source: "recipe", failure: "notRecognised", detail: "Java 25 (pom.xml)" }]);
+    case "proj-mobile": return settingUp("agent", now - 9 * 60_000, "agent", [{ source: "recipe", failure: "notRecognised", detail: "Java 25 (build.gradle.kts)" }], "setup-mobile");
     case "proj-catalog": return automation("waiting", "The server cannot read the repository right now.", { waitingFor: "repository" });
     case "proj-checkout": return automation("general", "Agents can change code here but not build or test it, because the Project's own build did not work there.", {
       level: "general",
-      attempts: [{ source: "recipe", step: "trial", failure: "buildFailed", output: "src/ledger.ts(41,7): error TS2322: Type 'string' is not assignable to type 'number'.\nELIFECYCLE Command failed with exit code 2." }, NO_AGENT],
+      attempts: [{ source: "recipe", step: "trial", failure: "buildFailed", output: "src/ledger.ts(41,7): error TS2322: Type 'string' is not assignable to type 'number'.\nELIFECYCLE Command failed with exit code 2." }, { source: "agent", failure: "agentGaveUp", agentRunId: "setup-checkout" }],
     });
     case "proj-infra": return automation("general", "Agents can change code here but not build or test it, because its packages need a password.", {
       level: "general", waitingFor: "registryPassword", registry: { host: "pkgs.acme.example", kind: "nuget", reason: "missing" },
@@ -52,6 +52,7 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
     case "proj-billing": return automation("nothingToBuild", "The repository has only documents, so there is nothing to build or test.", { level: "nothingToBuild" });
     case "proj-search": return automation("manual", "A person set this environment up, so the server leaves it as it is.", { canTakeOver: true });
     case "proj-mailer": return automation("off", "An admin turned the environment off.", { canTakeOver: true });
+    case "proj-payments": return { ...automation("ready", "Agents build and test this Project on the server.", { level: "agent" }), setUp: { state: "succeeded", step: "trial", startedAtEpochMs: now - 6 * 24 * 60 * 60_000, tools: [], agentRunId: "setup-payments" } };
     default: return READY;
   }
 }

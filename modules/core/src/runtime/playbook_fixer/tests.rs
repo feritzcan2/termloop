@@ -6,6 +6,7 @@ use super::*;
 use crate::companion_integrations::playbook_runtime::tests::{
     HEAD_A, HEAD_B, refresh_pull_request_seven,
 };
+use crate::runtime::agent_run_activity::watch::tests::Watching;
 use crate::runtime::playbook_evaluation::run_commands::tests::{Run, configuration};
 use crate::session_launch::{PlannedEvaluator, planned_evaluator};
 
@@ -632,13 +633,22 @@ fn a_run_ends_with_its_agent_its_time_or_its_step_but_never_during_a_submission(
 
     let mut fixing = Fixing::new();
     fixing.judge(PlaybookStepVerdict::Blocked);
-    fixing.started();
+    let run_id = fixing.started();
+    let mut watching = Watching::default();
+    watching.hears(
+        &mut fixing.run.runtime,
+        &run_id,
+        "The test needs a database.",
+    );
     assert!(
         fixing
             .run
             .runtime
             .end_finished_fixer_runs(now() + 24 * 3_600_000)
     );
+    assert!(watching.looks(&mut fixing.run.runtime));
+    let said = fixing.view()["fixerRuns"][0]["summary"].clone();
+    assert_eq!(said, "The test needs a database.");
     assert!(
         fixing.view()["fixerRuns"][0]["reason"]
             .as_str()

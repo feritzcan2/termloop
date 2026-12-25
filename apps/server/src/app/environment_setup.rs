@@ -68,9 +68,11 @@ async fn prepare_next(state: &AppState) -> Result<bool, CoreError> {
         .core
         .lock()
         .await
-        .begin_automatic_set_up(&project_id, detected)?;
-    match step {
-        AutomaticStep::Nothing => invalidate(state, vec![ProjectionTopic::Project]).await,
+        .begin_automatic_set_up(&project_id, detected);
+    // Also when nothing begins: it is no longer looked at.
+    invalidate(state, vec![ProjectionTopic::Project]).await;
+    match step? {
+        AutomaticStep::Nothing => {}
         AutomaticStep::SetUp(plan) => carry_out(*plan, state.clone()).await,
         AutomaticStep::WarmUp => {
             let started =
@@ -204,27 +206,31 @@ async fn carry_out(plan: termloop_core::EnvironmentSetupPlan, state: AppState) {
 }
 
 /// Removes the images of earlier setups that no Project names any more.
-async fn remove_unneeded_images(state: &AppState) {
+/// Whether none is left: one a container still uses stays until the next time.
+pub(super) async fn remove_unneeded_images(state: &AppState) -> bool {
     let Some(runtime) = state.core.lock().await.run_containers() else {
-        return;
+        return true;
     };
     let listing = runtime.clone();
     let listed = tokio::task::spawn_blocking(move || listing.environment_images()).await;
     let Ok(Some(listed)) = listed else {
-        return;
+        return false;
     };
     // Asked after the listing, so an image made meanwhile is not in it.
     let unneeded = state.core.lock().await.unneeded_environment_images(listed);
-    let _ = tokio::task::spawn_blocking(move || remove_images(&runtime, &unneeded)).await;
+    tokio::task::spawn_blocking(move || remove_images(&runtime, &unneeded))
+        .await
+        .unwrap_or(false)
 }
 
-/// One a container still uses stays until the next setup.
-fn remove_images(runtime: &ContainerRuntime, unneeded: &[String]) {
-    for image in unneeded {
-        if !runtime.remove_environment_image(image) {
+fn remove_images(runtime: &ContainerRuntime, unneeded: &[String]) -> bool {
+    unneeded.iter().fold(true, |gone, image| {
+        let removed = runtime.remove_environment_image(image);
+        if !removed {
             tracing::warn!("an unneeded environment image could not be removed yet");
         }
-    }
+        removed && gone
+    })
 }
 
 /// `project.runEnvironmentSetUpCancel`.

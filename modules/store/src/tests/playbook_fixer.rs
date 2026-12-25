@@ -1,5 +1,5 @@
 use super::*;
-use termloop_domain::{PlaybookFixerOutcome, PlaybookFixerRunRecord};
+use termloop_domain::{FIXER_SUMMARY_MAX_BYTES, PlaybookFixerOutcome, PlaybookFixerRunRecord};
 
 fn run(id: &str, head: char, attempt: u32) -> PlaybookFixerRunRecord {
     PlaybookFixerRunRecord {
@@ -107,4 +107,54 @@ fn attempts_are_spent_at_the_start_and_bounded_per_step_and_commit() {
         .unwrap();
     assert!(reopened.playbook_fixer_runs().is_empty());
     std::fs::remove_file(path).unwrap();
+}
+
+#[test]
+fn last_words_fill_only_what_an_ended_run_does_not_say() {
+    use termloop_domain::AgentRunKind;
+
+    let path = std::env::temp_dir().join(format!(
+        "termloop-last-words-{}.json",
+        termloop_platform::generate_opaque_id()
+    ));
+    let authority = issue_core_write_authority_for_composition();
+    let mut store = Store::open(&path).unwrap();
+    let project = ProjectRecord {
+        id: "project".into(),
+        name: "project".into(),
+        folder_path: "/tmp/project".into(),
+    };
+    store.insert_project(&authority, project).unwrap();
+    let keep = |store: &mut Store, kind, id: &str, words: &str| {
+        store
+            .keep_last_words(&authority, kind, id, |max| {
+                words[..words.len().min(max)].into()
+            })
+            .unwrap()
+    };
+    store
+        .start_playbook_fixer_run(&authority, run("a", 'a', 1), 2)
+        .unwrap();
+    assert!(!keep(&mut store, AgentRunKind::Fix, "a", "At work."));
+    let nothing = PlaybookFixerRunRecord {
+        finished_at_epoch_ms: Some(20),
+        outcome: PlaybookFixerOutcome::NothingPushed,
+        reason: Some("It ended.".into()),
+        ..run("a", 'a', 1)
+    };
+    store
+        .finish_playbook_fixer_run(&authority, nothing)
+        .unwrap();
+    assert!(!keep(&mut store, AgentRunKind::Check, "a", "Another kind."));
+    assert!(!keep(&mut store, AgentRunKind::Fix, "a", ""));
+    let long = "x".repeat(2_000);
+    assert!(keep(&mut store, AgentRunKind::Fix, "a", &long));
+    assert!(!keep(&mut store, AgentRunKind::Fix, "a", "Later."));
+    let summary = store.playbook_fixer_runs()[0].summary.clone().unwrap();
+    assert_eq!(summary, long[..FIXER_SUMMARY_MAX_BYTES]);
+    // It reads back as a valid record.
+    drop(store);
+    let store = Store::open(&path).unwrap();
+    assert_eq!(store.playbook_fixer_runs()[0].summary, Some(summary));
+    let _ = std::fs::remove_file(path);
 }

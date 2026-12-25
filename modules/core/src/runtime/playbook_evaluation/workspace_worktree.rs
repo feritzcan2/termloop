@@ -16,7 +16,8 @@ use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use termloop_gitio::{
-    GitError, GitRefName, GitRunner, ObjectId, PrivateFetch, RemoteFact, RepositoryFacts, TreeFiles,
+    GitError, GitRefName, GitRunner, ObjectId, PrivateFetch, RemoteFact, RepositoryFacts,
+    TreeFiles, WorkspaceCommit,
 };
 use termloop_providers::{
     GitHubAppConnection, GitHubAppFailure, GitHubRepository, parse_github_remote,
@@ -38,10 +39,17 @@ pub const EVALUATION_WORKTREES_DIRECTORY: &str = "teams-evaluation-worktrees";
 const PREPARATION_DEADLINE: Duration = Duration::from_secs(4 * 60);
 const REMOTE_READ_DEADLINE: Duration = Duration::from_millis(2_500);
 
+const GIT_SUFFIX: &str = "-git";
+
 /// What a place of the pool, counted from zero, is called in its Project's
 /// directory.
 pub(crate) fn slot_name(slot: usize) -> String {
     format!("termloop-evaluation-{}", slot + 1)
+}
+
+/// Where the small repository for a container's copy of that place is.
+pub(crate) fn git_name(slot: usize) -> String {
+    slot_name(slot) + GIT_SUFFIX
 }
 
 pub struct EvaluationWorktrees {
@@ -155,6 +163,17 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
         })
     }
 
+    fn git_for_a_copy(
+        &self,
+        request: &EvaluationWorkspaceRequest,
+        workspace: &EvaluationWorkspace,
+    ) -> Option<PathBuf> {
+        let slot = self
+            .slot_directory(&request.project_id, request.slot)
+            .ok()?;
+        write_git_for_a_copy(&slot, request, workspace)
+    }
+
     fn repository_rules(
         &self,
         project_folder: &Path,
@@ -226,6 +245,47 @@ impl EvaluationWorkspaceProvider for EvaluationWorktrees {
         found.truncated |= left_out;
         Ok((commit.as_hex().to_owned(), found))
     }
+}
+
+/// Beside the slot, whose lease it lasts as long as. The next one writes its
+/// own: branch, date, and files may all differ.
+fn write_git_for_a_copy(
+    slot: &Path,
+    request: &EvaluationWorkspaceRequest,
+    workspace: &EvaluationWorkspace,
+) -> Option<PathBuf> {
+    let place = slot.with_file_name(format!("{}{GIT_SUFFIX}", slot.file_name()?.to_str()?));
+    match place.symlink_metadata() {
+        // A real directory directly under the pool's own, as `slot` is.
+        Ok(found) if found.is_dir() => std::fs::remove_dir_all(&place).ok()?,
+        Ok(_) => return None,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(_) => return None,
+    }
+    let folder = Path::new(&workspace.directory)
+        .strip_prefix(slot)
+        .ok()?
+        .components()
+        .map(|part| part.as_os_str().to_str())
+        .collect::<Option<Vec<_>>>()?
+        .join("/");
+    let commit = ObjectId::from_hex(workspace.commit.as_bytes().to_vec()).ok()?;
+    let runner = GitRunner::discover().ok()?;
+    let repository = runner.inspect_repository(slot).ok()?;
+    std::fs::create_dir(&place).ok()?;
+    let written = runner.write_workspace_repository(
+        &place,
+        &repository.common_dir,
+        WorkspaceCommit {
+            commit: &commit,
+            folder: &folder,
+            branch: request.branch(),
+        },
+    );
+    if written.is_err() {
+        let _ = std::fs::remove_dir_all(&place);
+    }
+    written.ok()
 }
 
 /// Puts the slot at `commit`, reusing the worktree already there. One that

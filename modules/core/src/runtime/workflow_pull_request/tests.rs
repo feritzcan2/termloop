@@ -5,7 +5,9 @@ use super::*;
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
 use crate::companion_integrations::playbook_runtime::tests::{HEAD_A, HEAD_B, pull_request_seven};
 use crate::companion_integrations::tracker_runtime::TrackerCheckCapability;
+use crate::runtime::agent_run_activity::watch::tests::Watching;
 use crate::runtime::agent_work::tests::{COMMIT, TOKEN, Working, pushed};
+use crate::signed_in_accounts::PrivateAddresses;
 use crate::task_source::{OwnPullRequest, PullRequestLandingObservation};
 
 mod developers;
@@ -468,11 +470,53 @@ fn an_agent_that_changes_nothing_opens_nothing() {
     let mut flow = Flow::new();
     flow.no(TASK);
     let run_id = flow.agent_starts();
+    let mut watching = Watching::default();
+    let why =
+        "The page works on the dev site.\n\nNothing is left to change. Ask Dana@acme.example.";
+    watching.looks(flow.runtime());
+    let private = PrivateAddresses::new(["dana@acme.example".into()]);
+    flow.runtime().playbook_evaluation.journals().hide(private);
+    watching.hears(flow.runtime(), &run_id, why);
     flow.working.exit(&run_id);
     assert!(flow.advance());
     let row = flow.row(TASK);
     assert_eq!(row["state"], "done");
     assert_eq!(row["reason"], "nothingToSubmit");
+
+    // Its last words say why, with the action and with the work.
+    assert!(row.get("message").is_none());
+    assert!(watching.looks(flow.runtime()));
+    let said = "The page works on the dev site. Nothing is left to change. Ask <private address>.";
+    assert_eq!(flow.row(TASK)["message"], said);
+    let work = flow.working.list()[0].clone();
+    assert_eq!(
+        (&work["state"], &work["detail"]),
+        (&json!("nothingToSubmit"), &json!(said))
+    );
+    let project = flow.working.run.project.clone();
+    let params = json!({"projectId": project, "kind": "work", "id": work["id"]});
+    let run = flow.runtime().handle("agentRun.get", params).unwrap();
+    assert_eq!(run["detail"], said);
+    assert!(!watching.looks(flow.runtime()));
+}
+
+#[test]
+fn a_reason_the_agent_gave_is_not_replaced() {
+    let mut flow = Flow::new();
+    flow.no(TASK);
+    let run_id = flow.agent_starts();
+    let mut watching = Watching::default();
+    watching.hears(flow.runtime(), &run_id, &"Too long. ".repeat(300));
+    flow.working.exit(&run_id);
+    // Also when it is heard before the action knows of the end.
+    let now = termloop_platform::current_epoch_ms();
+    flow.runtime().end_finished_agent_work(now);
+    assert!(watching.looks(flow.runtime()));
+    let detail = flow.working.list()[0]["detail"].clone();
+    assert!(detail.as_str().unwrap().len() <= 1_000 && detail.as_str().unwrap().ends_with('…'));
+    assert!(flow.advance());
+    let message = flow.row(TASK)["message"].clone();
+    assert!(message.as_str().unwrap().starts_with("Too long. Too long."));
 }
 
 #[test]

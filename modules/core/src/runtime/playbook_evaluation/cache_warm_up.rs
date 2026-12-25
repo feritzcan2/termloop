@@ -132,6 +132,7 @@ impl CacheWarmUpPlan {
             }
             None => self.containers.clone(),
         };
+        let git = containers.noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace));
         let project_id = self.request.project_id;
         let WarmedCache {
             failure,
@@ -141,6 +142,7 @@ impl CacheWarmUpPlan {
             run_id: self.request.run_id,
             environment: self.environment,
             source: PathBuf::from(&workspace.directory),
+            git,
             cache: RunCacheMount::Fill(self.volume),
             makes_image: false,
             docker: OwnDocker::Off,

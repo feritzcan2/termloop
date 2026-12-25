@@ -48,6 +48,20 @@ impl AgentAccountContext {
         }
     }
 
+    /// The address Claude puts into its model's context: the one of a person's
+    /// sign-in, from the file Claude itself keeps it in. Codex tells its model
+    /// none. Blocking.
+    pub fn address_told_to_the_model(&self) -> Option<String> {
+        if self.agent_id != "claude" {
+            return None;
+        }
+        let folder = match &self.config_directory {
+            Some(directory) => directory.clone(),
+            None => termloop_platform::user_home_directory()?,
+        };
+        crate::claude_profile::signed_in_address(&folder)
+    }
+
     pub fn credential_args(&self) -> Vec<String> {
         if self.agent_id == "codex" && self.config_directory.is_some() {
             vec!["-c".into(), "cli_auth_credentials_store=\"file\"".into()]

@@ -785,6 +785,7 @@ impl CoreRuntime {
         }
         let summary = clean_summary(summary).ok_or(refused(ChangeSubmissionRefusal::Summary))?;
         let submission = ChangeSubmission {
+            signed_in: self.signed_in_accounts(),
             run_id: run.record.id.clone(),
             container: run.container.clone(),
             checkout: run.checkout.clone(),

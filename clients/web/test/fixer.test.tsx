@@ -63,7 +63,7 @@ describe("a step's fixer on the change page", () => {
     const pushed = { outcome: "pushed", finishedAtEpochMs: NOW, pushedCommit: "b".repeat(40), summary: "Check the bound" } as const;
     for (const [commands, text] of [
       [{ ran: 3, failed: 0, lastExitCode: 0 }, "Ran 3 commands, last exit 0"],
-      [{ ran: 1, failed: 1 }, "Ran 1 command, 1 failed, last timed out"],
+      [{ ran: 1, failed: 1 }, "Ran 1 command, 1 did not exit with 0, last timed out"],
       [{ ran: 0, failed: 0 }, "Ran no commands"],
     ] as const) {
       const value = snapshot([run({ ...pushed, commands })]);
@@ -105,8 +105,8 @@ describe("a pushed fix where the change is read", () => {
   });
 
   it("stays visible when a later attempt pushed nothing", () => {
-    const html = page(snapshot([run({ id: "run-2", attempt: 2, startedAtEpochMs: NOW, outcome: "nothingPushed", reason: "No change was made" }), pushed()]));
-    for (const text of ["Fixed by Mender", "Fixer runs", "Pushed nothing", "No change was made"]) expect(html).toContain(text);
+    const html = page(snapshot([run({ id: "run-2", attempt: 2, startedAtEpochMs: NOW, outcome: "nothingPushed", reason: "No change was made", summary: "The test needs a database <b>first</b>." }), pushed()]));
+    for (const text of ["Fixed by Mender", "Fixer runs", "Pushed nothing", "No change was made", "The test needs a database &lt;b&gt;first&lt;/b&gt;."]) expect(html).toContain(text);
   });
 
   it("is not lost when its step has left the Playbook", () => {

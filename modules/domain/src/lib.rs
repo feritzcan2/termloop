@@ -13,9 +13,14 @@ pub use agent_library::{
 };
 
 mod agent_run;
+mod agent_run_activity;
 pub use agent_run::{
     AGENT_RUN_ASKED_MAX_BYTES, AGENT_RUNS_PER_KIND_MAX, AgentRun, AgentRunKind, AgentRunNote,
     PAST_AGENT_RUNS_PER_KIND_MAX, PastAgentRun,
+};
+pub use agent_run_activity::{
+    AGENT_RUN_ACTIVITIES_MAX, AGENT_RUN_ACTIVITY_TEXT_MAX_BYTES, AgentRunActivity,
+    AgentRunActivityEntry, AgentRunActivityKind, SubmissionAnswer,
 };
 
 mod archive;
@@ -135,8 +140,8 @@ pub use environment_automation::{
 mod environment_setup;
 pub use environment_setup::{
     ENVIRONMENT_SETUP_OUTPUT_MAX_BYTES, ENVIRONMENT_SETUP_TOOLS_MAX, EnvironmentBuild,
-    EnvironmentBuildOutcome, EnvironmentSetup, EnvironmentSetupFailure, EnvironmentSetupState,
-    EnvironmentSetupStep, EnvironmentTool, InstalledTool,
+    EnvironmentBuildOutcome, EnvironmentSetup, EnvironmentSetupAgentRun, EnvironmentSetupFailure,
+    EnvironmentSetupState, EnvironmentSetupStep, EnvironmentTool, InstalledTool,
 };
 mod agent_work;
 pub use agent_work::{

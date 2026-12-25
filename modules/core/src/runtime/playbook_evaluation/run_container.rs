@@ -44,6 +44,7 @@ use super::run_commands::{
 };
 use super::run_output::{bounded_output, split};
 use crate::companion_integrations::steward::bounded_excerpt;
+use crate::runtime::agent_run_activity::{EndedCommand, RunJournals};
 pub(crate) use arguments::RUN_WAITS_MAX;
 use arguments::{
     CONTAINER_LIFETIME_GRACE, LABEL_RUN, create_arguments, prepare_arguments, run_volumes,
@@ -88,9 +89,23 @@ const ANSWER_MAX_BYTES: usize = 64 * 1_024;
 const NAME_PREFIX: &str = "termloop-run-";
 pub(crate) const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
 
-/// Copies the commit. `.git` only points at a folder on the server. A login
+/// Copies the commit. `.git` only points at a folder on the server, so the
+/// copy gets a repository of its own when there is one. The folder belongs to
+/// the container's root, which Git has to be told is right. Without a refresh
+/// some tools take every file for changed. None of it can fail a run. A login
 /// shell resets `PATH` in many images, so the image's own is put back.
-const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git && printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
+const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git || exit 1
+if [ -d /termloop-git ]; then
+  if cp -R /termloop-git /workspace/.git; then
+    printf '[safe]\n\tdirectory = /workspace\n' >> "$HOME/.gitconfig"
+    if command -v git > /dev/null && command -v timeout > /dev/null; then
+      timeout 30 git -C /workspace update-index -q --refresh > /dev/null 2>&1 || rm -f /workspace/.git/index.lock
+    fi
+  else
+    rm -rf /workspace/.git
+  fi
+fi
+printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
 /// Every process but the first one and this shell.
 const KILL_ALL: &str = "kill -9 -1 || true";
 
@@ -319,6 +334,7 @@ pub struct ContainerRuntime {
     availability: Mutex<Option<(Instant, ContainerRuntimeState)>>,
     shown: shown::Shown,
     measures: Arc<Measures>,
+    pub(crate) journals: RunJournals,
     gate: Arc<MemoryGate>,
     layer_support: SharedLayerSupport,
     /// Those of a setup, which can be called off as a whole.
@@ -361,6 +377,7 @@ impl ContainerRuntime {
             availability: Mutex::default(),
             shown: shown::Shown::default(),
             measures: Arc::default(),
+            journals: RunJournals::default(),
             gate: Arc::default(),
             layer_support: Arc::default(),
             limits: SetupLimits::default(),
@@ -373,6 +390,14 @@ impl ContainerRuntime {
     pub fn with_warnings(mut self, warn: impl Fn(&str) + Send + Sync + 'static) -> Self {
         self.warn = Arc::new(warn);
         self
+    }
+
+    /// Says so when a run goes on without the small repository of its copy.
+    pub(super) fn noting_no_git(&self, git: Option<PathBuf>) -> Option<PathBuf> {
+        if git.is_none() {
+            (self.warn)("a run's copy of the repository has no Git data");
+        }
+        git
     }
 
     pub fn program(&self) -> ContainerProgram {
@@ -585,7 +610,7 @@ impl ContainerRuntime {
         }
         if request.makes_image {
             return self
-                .copy_into_builder(name, &request.source)
+                .copy_into_builder(name, request)
                 .ok_or(RunContainerFailure::CopyFailed.into());
         }
         let copies_cache =
@@ -650,6 +675,8 @@ pub struct RunContainerRequest {
     pub environment: ProjectRunEnvironment,
     /// The pooled checkout, mounted read-only.
     pub source: PathBuf,
+    /// What `.git` of its copy is made from, when it gets one.
+    pub git: Option<PathBuf>,
     pub cache: RunCacheMount,
     /// Its commands are root in a container that can become an image, see
     /// [`image_build`]. It mounts no checkout; an empty `source` copies none.
@@ -919,9 +946,27 @@ impl RunContainer {
         Duration::from_secs(self.environment.command_timeout_seconds.into())
     }
 
-    /// Runs one command of the agent. Blocking, for at most the Project's
-    /// time per command.
+    /// Runs one command of the agent, and lets people see it. Blocking, for
+    /// at most the Project's time per command.
     pub fn run_command(
+        &self,
+        command: &str,
+        timeout_seconds: Option<u32>,
+        user: CommandUser,
+    ) -> Result<RunCommandOutput, RunCommandRefusal> {
+        let journals = &self.runtime.journals;
+        let number = journals.command_begins(&self.run_id, command);
+        let ran = self.run_unseen(command, timeout_seconds, user);
+        let ended = ran.as_ref().ok().map(|output| EndedCommand {
+            exit_code: output.exit_code,
+            output: &output.output,
+        });
+        journals.command_ends(&self.run_id, number, ended);
+        ran
+    }
+
+    /// The same for a command of the server's own.
+    pub(super) fn run_unseen(
         &self,
         command: &str,
         timeout_seconds: Option<u32>,

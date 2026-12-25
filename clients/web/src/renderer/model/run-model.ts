@@ -8,6 +8,7 @@ import { actorLabel } from "./change-model.js";
 import { formatDuration } from "./duration.js";
 import { commandsLabel } from "./fixer-model.js";
 import { providerMark, type FlowMark } from "./flow-tools.js";
+import { activityView, type ActivityView } from "./run-activity.js";
 import { requestFailure } from "./request-model.js";
 import { channelLabel } from "./slack-model.js";
 import { providerLabel } from "./team-model.js";
@@ -73,7 +74,7 @@ const REQUEST_FAILURES: Record<NonNullable<AgentRunDto["requestFailure"]>, strin
   serverRestarted: "Interrupted",
 };
 
-const UNTITLED: Partial<Record<AgentRunDto["kind"], string>> = { work: "Untitled work", request: "Untitled request", containerHelp: "A question about Docker" };
+const UNTITLED: Record<AgentRunDto["kind"], string> = { check: "Untitled change", fix: "Untitled change", action: "Untitled change", setup: "Preparing the Project", work: "Untitled work", request: "Untitled request", containerHelp: "A question about Docker" };
 
 export const RESULT_LABELS: Record<AgentRunResult, string> = { running: "Running", yes: "Yes", no: "No", waiting: "Not yet", failed: "Failed" };
 
@@ -84,6 +85,7 @@ function projectOf(snapshot: TeamsSnapshot, projectId: string): TeamsProjectSnap
 /** The name the run had. One without a name ran as its provider's own agent,
     or is of an agent that was deleted before names were kept. */
 function agentNameOf(run: AgentRunDto): string {
+  if (run.kind === "setup") return "Setup agent";
   const name = cleanLine(run.agentName, 80);
   if (name) return name;
   if (run.teamAgentId) return "Deleted agent";
@@ -109,11 +111,11 @@ export function runView(run: AgentRunDto, snapshot: TeamsSnapshot, now: number):
     agentId: snapshot.teamAgents?.agents.some((agent) => agent.id === run.teamAgentId) ? run.teamAgentId! : null,
     // The chat about Docker belongs to none.
     projectName: run.kind === "containerHelp" ? "" : cleanLine(project?.project.name, 120) || "Unnamed Project",
-    title: cleanLine(run.title, 200) || (UNTITLED[run.kind] ?? "Untitled change"),
+    title: cleanLine(run.title, 200) || (UNTITLED[run.kind] ?? "Untitled run"),
     pullRequest: run.pullRequestNumber === undefined ? null : `#${run.pullRequestNumber}`,
     taskId: run.taskId !== undefined && project?.tasks.some((task) => task.id === run.taskId) ? run.taskId : null,
     at: cleanLine(run.actionName, 120) || cleanLine(run.stepTitle, 120) || (run.channelName ? `Slack ${channelLabel(run.channelName)}` : run.kind === "containerHelp" ? "Docker setup" : ""),
-    label: run.trial ? `Test: ${outcome.label}` : (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? outcome.label,
+    label: run.trial ? `Test: ${outcome.label}` : (run.requestFailure && REQUEST_FAILURES[run.requestFailure]) ?? (run.kind === "setup" && run.outcome === "waiting" ? "Needs a password" : outcome.label),
     // Nobody has to act on an answer in a chat.
     tone: run.kind === "containerHelp" && run.outcome === "replied" ? "passed" : outcome.tone,
     over,
@@ -167,6 +169,8 @@ export type RunDetailView = RunView & Readonly<{
   remedy: WaitRemedy | null;
   criteria: readonly CriterionView[];
   commands: string;
+  /** What it says and does; null when that was not recorded. */
+  activity: ActivityView | null;
   model: string;
   provider: string;
   pullRequestUrl: string | null;
@@ -197,6 +201,11 @@ function causeOf(detail: AgentRunGetResult): string {
   return "";
 }
 
+/** Then the detail is all the agent itself said about it. */
+function changedNothing({ run, finding }: AgentRunGetResult): boolean {
+  return run.outcome === "nothingToSubmit" && !finding;
+}
+
 function whyOf(detail: AgentRunGetResult): string {
   const { run } = detail;
   if (run.outcome === "queued") return workWaitLabel(detail.waitReason);
@@ -206,11 +215,11 @@ function whyOf(detail: AgentRunGetResult): string {
     run.requestFailure ? requestFailure({ failure: run.requestFailure }) : "",
     detail.actionReason ? actionReasonLabel(detail.actionReason) : "",
     finding,
-    cleanText(detail.detail, 1_000),
+    changedNothing(detail) ? "" : cleanText(detail.detail, 1_000),
   ].filter(Boolean).join(" ");
 }
 
-const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked", request: "What was asked", containerHelp: "What was asked" };
+const ASKED: Record<AgentRunDto["kind"], string> = { check: "What was asked", fix: "What it had to fix", action: "What was asked", work: "What was asked", request: "What was asked", containerHelp: "What was asked", setup: "What was asked" };
 
 export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot, now: number): RunDetailView {
   const { run } = detail;
@@ -226,13 +235,14 @@ export function runDetailView(detail: AgentRunGetResult, snapshot: TeamsSnapshot
     cause: causeOf(detail),
     askedLabel: ASKED[run.kind] ?? "What was asked",
     asked: cleanText(detail.asked, 8_192),
-    said: cleanText(detail.evidence ?? detail.summary, 1_000),
+    said: cleanText(detail.evidence ?? detail.summary ?? (changedNothing(detail) ? detail.detail : undefined), 1_000),
     why: whyOf(detail),
     remedy: waitRemedy(run.outcome === "queued" ? detail.waitReason : detail.actionReason),
     criteria: (detail.criteria ?? []).map(({ criterion, status, evidence }) => ({
       criterion: cleanLine(criterion, 300), evidence: cleanText(evidence, 600), ...(CRITERIA[status] ?? { label: cleanLine(status, 40), tone: "notRecorded" as const }),
     })),
     commands: detail.readingOnly ? "Only read: the Project was not ready for tests" : commandsLabel(detail.commands),
+    activity: activityView(detail),
     model: cleanLine(run.model, 80),
     provider: run.provider ? providerLabel(run.provider) : "",
     pullRequestUrl: run.pullRequestNumber === undefined ? null : githubPullRequestUrl(repository, run.pullRequestNumber),

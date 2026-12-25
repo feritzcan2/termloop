@@ -79,6 +79,7 @@ impl CoreRuntime {
     /// Composes the server's container engine. Without it a step that needs
     /// commands waits.
     pub fn configure_run_containers(&mut self, runtime: Arc<ContainerRuntime>) {
+        self.playbook_evaluation.workspaces.journals = runtime.journals.clone();
         self.playbook_evaluation.workspaces.containers = Some(runtime);
     }
 

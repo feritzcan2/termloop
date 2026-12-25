@@ -1,7 +1,7 @@
 # Agent work
 
 - id: `builtin.agent.agent-work`
-- version: `2`
+- version: `3`
 
 You do one piece of work in one repository that a person asked this server for.
 Make the change, build and test it in the container described below, and submit
@@ -42,10 +42,11 @@ The change is made in a container of this run alone, through
 code and output. The TermLoop tools may still be connecting when you start: if
 they are missing, run `sleep 5` and look again, up to six times.
 
-- `/workspace` is a private copy of the commit, without its Git data. There is
-  no `.git` in it, so do not try to use Git, commit, or push: TermLoop does all
-  of that after you submit. `/source` is the untouched commit, read-only; use
-  `diff -r /source/<folder> /workspace/<folder>` to review what you changed.
+- `/workspace` is a private copy of the commit. Its `.git` is a small repository
+  made for this container: one commit, no history, no remote. Use it as you like,
+  for example `git diff`; nothing in it is ever read back or pushed. TermLoop
+  itself commits what the files in `/workspace` are when you submit. `/source` is
+  the untouched commit, read-only.
 - Edit files by running commands, for example `sed`, a here-document, or `patch`.
 - Commands run as a plain user, who can write `/workspace`, `$HOME`, and `/tmp`.
   There is no credential of any kind, and none can be had.

@@ -6422,9 +6422,9 @@
     "agentRunKind": {
       "x-codegen": true,
       "x-codegen-name": "AgentRunKind",
-      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow. request: it took one turn of a request. containerHelp: it answered in the server's Docker setup chat, which belongs to no Project; projectId is the one it ran under. More values may follow.",
+      "description": "Which record keeps the run. check: an agent answered a step. fix: it changed a pull request after a no. action: it did something outside TermLoop, or opened a pull request whose request for work is no longer known. work: it was asked for a change of its own, by a person or by a workflow. request: it took one turn of a request. containerHelp: it answered in the server's Docker setup chat, which belongs to no Project; projectId is the one it ran under. setup: it worked out how a Project is built, in a container of its own; the server then repeats what it submits. More values may follow.",
       "type": "string",
-      "enum": ["check", "fix", "action", "work", "request", "containerHelp"]
+      "enum": ["check", "fix", "action", "work", "request", "containerHelp", "setup"]
     },
     "agentRunResult": {
       "x-codegen": true,
@@ -6436,7 +6436,7 @@
     "agentRunOutcome": {
       "x-codegen": true,
       "x-codegen-name": "AgentRunOutcome",
-      "description": "The result in the run's own word. asked, replied, defined: a request's turn ended with a question, another answer, or a definition. More values may follow.",
+      "description": "The result in the run's own word. asked, replied, defined: a request's turn ended with a question, another answer, or a definition. For a setup: done when the server repeated a submission with success, waiting when it ended because a registry wants a password, failed when it gave up. More values may follow.",
       "type": "string",
       "enum": ["queued", "preparing", "running", "passed", "waiting", "blocked", "rewound", "interrupted", "pushed", "nothingPushed", "done", "unclear", "pullRequestOpened", "nothingToSubmit", "cancelled", "failed", "asked", "replied", "defined"]
     },
@@ -6629,7 +6629,53 @@
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
         "requestFailure": { "description": "Why the turn failed.", "$ref": "#/$defs/requestFailure" },
-        "unbuilt": { "description": "Set when the Project was not built or tested where the change was made: general or nothingToBuild.", "$ref": "#/$defs/projectEnvironmentLevel" }
+        "unbuilt": { "description": "Set when the Project was not built or tested where the change was made: general or nothingToBuild.", "$ref": "#/$defs/projectEnvironmentLevel" },
+        "now": { "description": "What it is doing at this moment, while a command or a submission of it is under way.", "$ref": "#/$defs/agentRunNowDto" }
+      }
+    },
+    "agentRunNowDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunNowDto",
+      "description": "command: a command runs in its container, or waits there for memory. submission: the server repeats what the agent of a setup submitted. More values may follow.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "sinceEpochMs"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["command", "submission"] },
+        "sinceEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "command": { "description": "For admins only, and absent when it may hold a secret. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1024 }
+      }
+    },
+    "agentRunActivityDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunActivityDto",
+      "description": "What an agent said and did in one run, as far as the server saw it. Every text is untrusted display text without what looks secret.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["entries", "leftOut"],
+      "properties": {
+        "entries": { "description": "Oldest first. One that is under way is the last of its kind and has no finishedAtEpochMs.", "type": "array", "maxItems": 200, "items": { "$ref": "#/$defs/agentRunActivityEntryDto" } },
+        "leftOut": { "description": "How many older entries are not here.", "type": "integer", "minimum": 0, "x-rust-type": "u32" }
+      }
+    },
+    "agentRunActivityEntryDto": {
+      "x-codegen": true,
+      "x-codegen-name": "AgentRunActivityEntryDto",
+      "description": "said: text is what the agent wrote. command: text is the command it ran in its container. submission: text is the check command a setup agent submitted, or the host of the registry it needs. More values may follow.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "atEpochMs"],
+      "properties": {
+        "kind": { "type": "string", "enum": ["said", "command", "submission"] },
+        "atEpochMs": { "description": "When it was said or began.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "finishedAtEpochMs": { "description": "Of a command or submission that is over.", "type": "integer", "minimum": 0, "x-rust-type": "u64" },
+        "text": { "type": "string", "minLength": 1, "maxLength": 4096 },
+        "output": { "description": "The end of what the command printed, or what the server's repeat of the submission printed.", "type": "string", "minLength": 1, "maxLength": 4096 },
+        "withheld": { "description": "True when text or output is not here because it may hold a secret.", "type": "boolean" },
+        "exitCode": { "description": "Of a command that ended by itself.", "type": "integer", "x-rust-type": "i32" },
+        "timedOut": { "type": "boolean" },
+        "answer": { "description": "What the server said to a submission. noted: it needs a registry's password, so the setup ends.", "type": "string", "enum": ["accepted", "refused", "noted"] },
+        "reason": { "description": "Why it was refused.", "type": "string", "minLength": 1, "maxLength": 1000 }
       }
     },
     "agentRunGetParams": {
@@ -6657,8 +6703,8 @@
         "evidence": { "type": "string", "minLength": 1, "maxLength": 600, "x-utf8-max-bytes": 600 },
         "criteria": { "type": "array", "maxItems": 12, "items": { "$ref": "#/$defs/playbookCriterionCheckDto" } },
         "exitTaken": { "$ref": "#/$defs/playbookExitTakenDto" },
-        "summary": { "description": "The agent's own words about what it did.", "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 },
-        "detail": { "description": "More about how it ended, for a person.", "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 },
+        "summary": { "description": "The agent's own words about what it did, or its last ones when it ended without a submission.", "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 },
+        "detail": { "description": "More about how it ended, for a person. For work with nothingToSubmit: the agent's own reason.", "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 },
         "commands": { "$ref": "#/$defs/playbookRunCommandsDto" },
         "readingOnly": { "description": "It could have run commands, but the Project had no run environment.", "type": "boolean" },
         "commit": { "description": "The commit it looked at or started from.", "type": "string", "minLength": 1, "maxLength": 64 },
@@ -6675,7 +6721,8 @@
         "source": { "$ref": "#/$defs/agentWorkSource" },
         "workflow": { "$ref": "#/$defs/agentWorkWorkflowDto" },
         "askedByTaskId": { "description": "For work of a workflow: the Task whose step asked for it.", "type": "string", "minLength": 1, "maxLength": 256 },
-        "conversation": { "description": "For a request's turn after the first: whether the agent went on with its earlier conversation or read the thread anew.", "type": "string", "enum": ["continued", "startedOver"] }
+        "conversation": { "description": "For a request's turn after the first: whether the agent went on with its earlier conversation or read the thread anew.", "type": "string", "enum": ["continued", "startedOver"] },
+        "activity": { "description": "For admins only, for every kind of run. It grows while the run is under way, and is kept for the newest runs of a Project afterwards; absent for older ones.", "$ref": "#/$defs/agentRunActivityDto" }
       }
     },
     "agentWorkStartParams": {
@@ -6964,9 +7011,9 @@
         "pushedCommit": { "type": "string", "minLength": 40, "maxLength": 64, "pattern": "^[0-9a-f]{40}([0-9a-f]{24})?$" },
         "pullRequestNumber": { "type": "integer", "minimum": 1, "x-rust-type": "u64" },
         "taskId": { "description": "The Task the pull request was imported as, once it was.", "type": "string", "minLength": 1, "maxLength": 256 },
-        "summary": { "description": "The agent's own words about its change. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
+        "summary": { "description": "The agent's own words about its change, or its last ones when it failed. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
         "failure": { "$ref": "#/$defs/agentWorkFailure" },
-        "detail": { "description": "More about the end, for a person. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
+        "detail": { "description": "More about the end, for a person. With nothingToSubmit: the agent's own reason. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 1000 },
         "commands": { "$ref": "#/$defs/playbookRunCommandsDto" },
         "workflow": { "description": "Present exactly for the source workflow.", "$ref": "#/$defs/agentWorkWorkflowDto" },
         "request": { "description": "Present exactly for the source request.", "$ref": "#/$defs/agentWorkRequestDto" },
@@ -7101,7 +7148,8 @@
         "step": { "$ref": "#/$defs/projectRunEnvironmentSetUpStep" },
         "failure": { "$ref": "#/$defs/projectRunEnvironmentSetUpFailure" },
         "detail": { "description": "What the server has no recipe for, or the host of the registry that wants a password. Untrusted display text.", "type": "string", "minLength": 1, "maxLength": 400 },
-        "output": { "description": "The first errors of what failed, each once, and its end. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 }
+        "output": { "description": "The first errors of what failed, each once, and its end. For admins only. Untrusted display text.", "type": "string", "maxLength": 8192 },
+        "agentRunId": { "description": "The agent's run, for agentRun.get with the kind setup. Absent when no agent started.", "type": "string", "minLength": 1, "maxLength": 256 }
       }
     },
     "projectEnvironmentAutomationDto": {
@@ -7457,6 +7505,12 @@
           "type": "integer",
           "minimum": 0,
           "x-rust-type": "u64"
+        },
+        "agentRunId": {
+          "description": "Once an agent works it out: its run, for agentRun.get with the kind setup. It stays after the end.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
         },
         "failure": {
           "$ref": "#/$defs/projectRunEnvironmentSetUpFailure"
@@ -22226,7 +22280,7 @@
         "id": { "description": "For playbook.actionRunAgain.", "type": "string", "minLength": 1, "maxLength": 256 },
         "name": { "description": "For agent and pullRequest: what it does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 80 },
         "note": { "description": "For agent: what TermLoop says about how it ran, such as why it started fresh instead of going on with an earlier conversation.", "type": "string", "minLength": 1, "maxLength": 500 },
-        "message": { "description": "For agent and pullRequest: the sentence its agent reported. Untrusted text.", "type": "string", "minLength": 1, "maxLength": 500, "x-utf8-max-bytes": 500 },
+        "message": { "description": "For agent and pullRequest: the sentence its agent reported, or its last words when it ended without a report or a change. Untrusted text.", "type": "string", "minLength": 1, "maxLength": 500, "x-utf8-max-bytes": 500 },
         "waits": { "description": "For pullRequest: the change waits for it.", "type": "boolean" },
         "holds": { "description": "For pullRequest, present when true: the change is held at its step for it right now.", "type": "boolean" },
         "waitReason": { "description": "For pullRequest: why its agent has not started yet, when the reason lies with the server.", "$ref": "#/$defs/agentWorkWaitReason" },
@@ -23309,7 +23363,7 @@
     "playbookRunCommandsDto": {
       "x-codegen": true,
       "x-codegen-name": "PlaybookRunCommandsDto",
-      "description": "What the commands of one agent run did, as the server that ran them recorded it once the run ended. For a fixer that pushed, up to that submission. Setup and refused commands do not count. Absent for a run that could not run any or from before this was recorded.",
+      "description": "What the commands of one agent run did, as the server that ran them recorded it. While the run is under way it counts those that are over. For a fixer that pushed, up to that submission. Setup and refused commands do not count. Absent for a run that could not run any or from before this was recorded.",
       "type": "object",
       "additionalProperties": false,
       "required": ["ran", "failed"],
@@ -23339,7 +23393,7 @@
         "finishedAtEpochMs": { "type": "integer", "minimum": 0, "x-rust-type": "u64" },
         "outcome": { "$ref": "#/$defs/playbookFixerOutcome" },
         "pushedCommit": { "type": "string", "minLength": 40, "maxLength": 64 },
-        "summary": { "description": "The agent's own untrusted words about its change.", "type": "string", "minLength": 1, "maxLength": 300 },
+        "summary": { "description": "The agent's own untrusted words about its change, or its last ones when nothing was pushed.", "type": "string", "minLength": 1, "maxLength": 300 },
         "reason": { "description": "Why nothing was pushed. It may name untrusted paths.", "type": "string", "minLength": 1, "maxLength": 1000 },
         "commands": { "$ref": "#/$defs/playbookRunCommandsDto" }
       }

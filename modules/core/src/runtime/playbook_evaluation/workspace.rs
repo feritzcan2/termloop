@@ -42,6 +42,7 @@ use super::run_container::{
     RunContainerFailure, RunContainerRequest,
 };
 use crate::companion_integrations::tracker_runtime::{StewardRoutineClaim, TrackerCheckCapability};
+use crate::runtime::agent_run_activity::RunJournals;
 use crate::runtime::request::REQUEST_WORKSPACES;
 use crate::runtime::server_activity::RunLabel;
 use crate::task_source::ChangePair;
@@ -104,6 +105,18 @@ pub struct EvaluationWorkspaceRequest {
     /// Where GitHub says each pull request of a comparison begins, by number:
     /// for one whose beginning the tracked branches do not show.
     pub known_bases: Vec<(u64, String)>,
+}
+
+impl EvaluationWorkspaceRequest {
+    /// The branch the commit is on or goes to.
+    pub(crate) fn branch(&self) -> &str {
+        match (&self.commit, &self.target_branch) {
+            (EvaluationCommit::Landed { branch, .. }, _) => branch,
+            (EvaluationCommit::Comparison { pair, .. }, _) => &pair.target_branch,
+            (_, Some(branch)) => branch,
+            _ => self.tracked_branches.first().map_or("main", String::as_str),
+        }
+    }
 }
 
 /// A workspace that stands at exactly `commit`.
@@ -247,6 +260,18 @@ pub trait EvaluationWorkspaceProvider: Send + Sync {
         None
     }
 
+    /// A small repository of its own for a copy of the workspace, see
+    /// `termloop_gitio::WorkspaceCommit`: only what a run's container is
+    /// given. It lasts as long as the lease. Blocking: Git, but not the
+    /// network. A run does without it when it cannot be made.
+    fn git_for_a_copy(
+        &self,
+        _request: &EvaluationWorkspaceRequest,
+        _workspace: &EvaluationWorkspace,
+    ) -> Option<PathBuf> {
+        None
+    }
+
     /// The repository's own rules at the workspace's `rules_commit`. Blocking:
     /// Git, but not the network. It cannot fail a preparation.
     fn repository_rules(
@@ -366,6 +391,8 @@ pub(crate) struct EvaluationWorkspacePool {
     pub(super) leases: HashMap<String, Lease>,
     /// The engine that runs commands. Without it a step needing them waits.
     pub(super) containers: Option<Arc<ContainerRuntime>>,
+    /// The engine's own, once there is one.
+    pub(crate) journals: RunJournals,
     /// Containers of ended runs, until the server takes them to remove them.
     pub(super) ended_containers: Vec<EndedRunContainer>,
     pub(super) caches: super::cache_warm_up::RunCaches,
@@ -502,6 +529,9 @@ impl EvaluationWorkspacePlan {
                     run_id: self.request.run_id.clone(),
                     environment: run.environment,
                     source: PathBuf::from(&workspace.directory),
+                    git: run
+                        .containers
+                        .noting_no_git(self.provider.git_for_a_copy(&self.request, &workspace)),
                     cache: run.cache,
                     makes_image: false,
                     docker,

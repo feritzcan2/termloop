@@ -380,6 +380,10 @@ fn an_agent_can_name_only_a_registry_of_the_repositorys() {
         assert_eq!(bench.submit(needs(HOST))["status"], "noted");
     });
     assert_eq!(set_up["failure"], "registryPasswordNeeded");
+    let runtime = &mut setting.run.runtime;
+    let runs = runtime.handle("agentRun.list", json!({})).unwrap();
+    assert_eq!(runs["entries"][0]["id"], set_up["agentRunId"]);
+    assert_eq!(runs["entries"][0]["result"], "waiting");
     assert!(waits(&setting));
     assert_eq!(setting.automation()["registry"]["reason"], "missing");
 

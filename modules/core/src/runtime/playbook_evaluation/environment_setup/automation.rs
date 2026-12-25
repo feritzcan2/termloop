@@ -128,6 +128,7 @@ fn attempt(source: Source, failure: Failure) -> EnvironmentAttempt {
         failure,
         detail: None,
         output: None,
+        agent_run_id: None,
     }
 }
 
@@ -508,7 +509,7 @@ impl CoreRuntime {
     pub(super) fn automatic_set_up_ended(
         &mut self,
         project_id: &str,
-        step: EnvironmentSetupStep,
+        (step, agent_run_id): (EnvironmentSetupStep, Option<String>),
         tries: &Tries,
         ended: Result<Option<AgentEnvironmentSetup>, &Ended>,
     ) -> Result<(), CoreError> {
@@ -543,6 +544,7 @@ impl CoreRuntime {
                     step: Some(step),
                     detail: Some(need.host.to_string()),
                     output: output.clone(),
+                    agent_run_id,
                     ..attempt(tries.source, need.failure())
                 };
                 goes_past(&mut automation, has_environment, failed);
@@ -560,6 +562,7 @@ impl CoreRuntime {
                     let failed = EnvironmentAttempt {
                         step: Some(step),
                         output: output.clone(),
+                        agent_run_id,
                         ..attempt(tries.source, *failure)
                     };
                     goes_past(&mut automation, has_environment, failed);

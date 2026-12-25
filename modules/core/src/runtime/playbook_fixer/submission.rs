@@ -12,7 +12,8 @@ use std::time::Duration;
 
 use termloop_domain::{FIXER_REASON_MAX_BYTES, FIXER_SUMMARY_MAX_BYTES, fold_case};
 use termloop_gitio::{
-    CommitIdentity, GitError, GitRunner, ObjectId, PreparedRepository, PushOutcome, PushTarget,
+    CommitIdentity, GitError, GitRunner, ObjectId, PreparedChange, PreparedRepository, PushOutcome,
+    PushTarget,
 };
 use termloop_invocation::UnbuiltReason;
 use termloop_providers::{
@@ -22,6 +23,7 @@ use termloop_providers::{
 
 use super::collection::{ChangeLimits, ChangeRefusal, collect_changes};
 use crate::runtime::playbook_evaluation::run_container::RunContainer;
+use crate::signed_in_accounts::{PRIVATE_ADDRESS_REFUSED, PrivateAddresses, SignedInAccounts};
 
 /// Each question to GitHub; one may take a token request before its own.
 pub(crate) const GITHUB_TIMEOUT: Duration = Duration::from_secs(15);
@@ -286,6 +288,7 @@ pub struct ChangeSubmission {
     pub(crate) summary: String,
     pub(crate) team_agent_name: String,
     pub(crate) milestone_title: String,
+    pub(crate) signed_in: SignedInAccounts,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -320,6 +323,7 @@ impl ChangeSubmission {
             state_directory: &self.state_directory,
             protected_paths: &self.protected_paths,
             base: &self.destination.head,
+            signed_in: &self.signed_in,
         }
         .make(
             &author,
@@ -390,6 +394,7 @@ pub(crate) struct ChangeCommit<'a> {
     pub(crate) protected_paths: &'a [String],
     /// The commit the run started from: the only parent.
     pub(crate) base: &'a str,
+    pub(crate) signed_in: &'a SignedInAccounts,
 }
 
 impl ChangeCommit<'_> {
@@ -439,6 +444,9 @@ impl ChangeCommit<'_> {
             )
             .map_err(SubmissionFailure::from)?
         };
+        if adds_private_address(&self.signed_in.addresses(), &repository, &collected.changes) {
+            return Err(SubmissionFailure::again(PRIVATE_ADDRESS_REFUSED).into());
+        }
         let commit = repository
             .make_commit(&collected.changes, author, message)
             .map_err(git_failure)?;
@@ -452,6 +460,27 @@ impl ChangeCommit<'_> {
             },
         )
     }
+}
+
+/// Whether a change holds a private address the commit did not hold there
+/// already: whoever works on their own repository may be named in it.
+fn adds_private_address(
+    addresses: &PrivateAddresses,
+    repository: &PreparedRepository<'_>,
+    changes: &[PreparedChange],
+) -> bool {
+    changes.iter().any(|change| {
+        let Some((_, content)) = &change.content else {
+            return false;
+        };
+        let written = addresses.count_in(content);
+        addresses.count_in(change.path.as_bytes()) > 0
+            || (written > 0
+                && repository
+                    .base_file(&change.path)
+                    .map_or(0, |before| addresses.count_in(&before))
+                    < written)
+    })
 }
 
 /// A folder of the daemon for one private repository, removed with the value.

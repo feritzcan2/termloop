@@ -11,10 +11,11 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use termloop_domain::{
     AGENT_RUN_ASKED_MAX_BYTES, AgentRun, AgentRunKind, AgentRunNote, AgentWorkRecord,
-    AgentWorkState, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerHelpRecord, PastAgentRun,
-    PlaybookActionRun, PlaybookActionState, PlaybookEvaluationOutcome, PlaybookFixerOutcome,
-    PlaybookStepActionKind, RequestTurnEnd, RequestTurnRecord, TEAM_AGENT_PRODUCT_OWNER_ID,
-    TeamAgent, WorkflowAssistantFailure, WorkflowAssistantTurnState,
+    AgentWorkState, CONTAINER_ASSISTANT_CONVERSATION_ID, ContainerHelpRecord,
+    EnvironmentSetupFailure, EnvironmentSetupState, PastAgentRun, PlaybookActionRun,
+    PlaybookActionState, PlaybookEvaluationOutcome, PlaybookFixerOutcome, PlaybookStepActionKind,
+    RequestTurnEnd, RequestTurnRecord, TEAM_AGENT_PRODUCT_OWNER_ID, TeamAgent,
+    WorkflowAssistantFailure, WorkflowAssistantTurnState,
 };
 
 use crate::companion_integrations::steward::bounded_excerpt;
@@ -74,6 +75,7 @@ pub(crate) fn kind_name(kind: AgentRunKind) -> &'static str {
         AgentRunKind::Work => "work",
         AgentRunKind::Request => "request",
         AgentRunKind::ContainerHelp => "containerHelp",
+        AgentRunKind::Setup => "setup",
     }
 }
 
@@ -91,6 +93,7 @@ fn parse_cursor(cursor: &str) -> Option<Place<'_>> {
         "work" => AgentRunKind::Work,
         "request" => AgentRunKind::Request,
         "containerHelp" => AgentRunKind::ContainerHelp,
+        "setup" => AgentRunKind::Setup,
         _ => return None,
     };
     Some((at, kind, parts.next().filter(|id| !id.is_empty())?))
@@ -151,6 +154,21 @@ fn ending(run: AgentRun<'_>) -> (RunResult, &'static str) {
             WorkflowAssistantTurnState::Failed => (Failed, "failed"),
             WorkflowAssistantTurnState::Cancelled => (Failed, "cancelled"),
         },
+        AgentRun::Setup(run) => match run.state {
+            EnvironmentSetupState::Running => (Running, "running"),
+            EnvironmentSetupState::Succeeded => (Yes, "done"),
+            // For somebody to say the password; the setup goes on then.
+            EnvironmentSetupState::Failed
+                if run
+                    .failure
+                    .is_some_and(EnvironmentSetupFailure::is_of_a_registry) =>
+            {
+                (Waiting, "waiting")
+            }
+            EnvironmentSetupState::Failed => (Failed, "failed"),
+            EnvironmentSetupState::Cancelled => (Failed, "cancelled"),
+            EnvironmentSetupState::Interrupted => (Failed, "interrupted"),
+        },
     }
 }
 
@@ -174,6 +192,21 @@ fn help_failure(failure: WorkflowAssistantFailure) -> &'static str {
         WorkflowAssistantFailure::TimedOut => "The agent took too long.",
         WorkflowAssistantFailure::ServerRestarted => "The server restarted meanwhile.",
     }
+}
+
+/// Why the agent that works out how a Project is built did not manage it.
+fn setup_failure(failure: EnvironmentSetupFailure) -> Option<&'static str> {
+    use EnvironmentSetupFailure as Failure;
+    Some(match failure {
+        Failure::RegistryPasswordNeeded => "A package registry wants a password.",
+        Failure::RegistryPasswordRejected => "A package registry refuses the saved password.",
+        Failure::AgentGaveUp => "The agent found no way that works.",
+        Failure::TimedOut => "It took too long.",
+        Failure::DiskLimit => "It needed more disk than there is.",
+        Failure::ContainerRuntimeUnavailable => "Docker could not be reached.",
+        Failure::ConfigurationChanged => "Somebody changed the settings meanwhile.",
+        _ => return None,
+    })
 }
 
 /// Whether an agent was started for this action. A comment has none, and one
@@ -288,6 +321,7 @@ impl CoreRuntime {
         let fixes = self.store.playbook_fixer_runs().iter();
         let actions = self.store.playbook_action_runs().iter();
         let work = self.store.agent_work().iter();
+        let setups = self.store.environment_setups().iter();
         let current = checks
             .map(AgentRun::Check)
             .chain(fixes.map(AgentRun::Fix))
@@ -295,6 +329,11 @@ impl CoreRuntime {
             .chain(work.map(AgentRun::Work))
             .chain(turns.requests.iter().map(AgentRun::Request))
             .chain(turns.help.iter().map(AgentRun::ContainerHelp))
+            .chain(
+                setups
+                    .filter(|setup| setup.agent_run.is_some())
+                    .map(AgentRun::Setup),
+            )
             .filter(|run| run.project_id() == project_id);
         ProjectRuns {
             runs: past
@@ -341,7 +380,7 @@ impl CoreRuntime {
             AgentRun::Fix(run) => run.team_agent_id == team_agent_id,
             AgentRun::Work(run) => run.team_agent_id == team_agent_id,
             AgentRun::Request(_) => team_agent_id == TEAM_AGENT_PRODUCT_OWNER_ID,
-            AgentRun::Action(_) | AgentRun::ContainerHelp(_) => self
+            AgentRun::Action(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => self
                 .run_note(run)
                 .is_some_and(|note| note.team_agent_id.as_deref() == Some(team_agent_id)),
         }
@@ -358,11 +397,29 @@ impl CoreRuntime {
                     .is_some_and(|action| action.task_id == task_id)
                     || self.task_of_agent_work(work) == Some(task_id)
             }
-            AgentRun::Request(_) | AgentRun::ContainerHelp(_) => false,
+            AgentRun::Request(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => false,
         }
     }
 
-    pub(crate) fn list_agent_runs(&mut self, params: Value) -> Result<Value, CoreError> {
+    /// `agentRun.list` and `agentRun.get`. What agents say and run is for
+    /// admins; everybody else sees that a run is at work, and its result.
+    pub fn agent_runs(
+        &mut self,
+        method: &str,
+        params: Value,
+        for_admin: bool,
+    ) -> Result<Value, CoreError> {
+        let mut answer = match method {
+            "agentRun.list" => self.list_agent_runs(params)?,
+            _ => self.get_agent_run(params)?,
+        };
+        if !for_admin {
+            without_what_agents_say(&mut answer);
+        }
+        Ok(answer)
+    }
+
+    fn list_agent_runs(&mut self, params: Value) -> Result<Value, CoreError> {
         let params: ListParams = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("agent runs".into()))?;
         let after = match &params.cursor {
@@ -446,7 +503,7 @@ impl CoreRuntime {
 
     /// One run with everything that is recorded about it. What is not, is
     /// left out.
-    pub(crate) fn get_agent_run(&mut self, params: Value) -> Result<Value, CoreError> {
+    fn get_agent_run(&mut self, params: Value) -> Result<Value, CoreError> {
         let params: GetParams = serde_json::from_value(params)
             .map_err(|_| CoreError::InvalidParams("agent run".into()))?;
         if !self.project_exists(&params.project_id) {
@@ -513,7 +570,9 @@ impl CoreRuntime {
                 None,
                 None,
             ),
-            AgentRun::Action(_) | AgentRun::ContainerHelp(_) => (None, None, None, None),
+            AgentRun::Action(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => {
+                (None, None, None, None)
+            }
             AgentRun::Work(run) => (
                 Some(run.team_agent_id.as_str()),
                 Some(run.team_agent_name.as_str()),
@@ -561,6 +620,7 @@ impl CoreRuntime {
             AgentRun::ContainerHelp(run) => {
                 (Some(run.started_at_epoch_ms), run.finished_at_epoch_ms)
             }
+            AgentRun::Setup(setup) => (Some(run.at_epoch_ms()), setup.finished_at_epoch_ms),
         };
         set("startedAtEpochMs", started.map(|at| json!(at)));
         set("finishedAtEpochMs", finished.map(|at| json!(at)));
@@ -569,7 +629,7 @@ impl CoreRuntime {
             AgentRun::Fix(run) => Some(run.task_id.as_str()),
             AgentRun::Action(run) => Some(run.task_id.as_str()),
             AgentRun::Work(run) => self.task_of_agent_work(run),
-            AgentRun::Request(_) | AgentRun::ContainerHelp(_) => None,
+            AgentRun::Request(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => None,
         }
         .filter(|id| self.task_title(id).is_some());
         set("taskId", task_id.map(|id| json!(id)));
@@ -580,6 +640,7 @@ impl CoreRuntime {
             AgentRun::ContainerHelp(run) => {
                 run.question.lines().find(|line| !line.trim().is_empty())
             }
+            AgentRun::Setup(_) => None,
             AgentRun::Fix(_) | AgentRun::Action(_) => note
                 .and_then(|note| note.task_title.as_deref())
                 .or_else(|| self.task_title(task_id?)),
@@ -591,7 +652,8 @@ impl CoreRuntime {
             AgentRun::Fix(_)
             | AgentRun::Action(_)
             | AgentRun::Request(_)
-            | AgentRun::ContainerHelp(_) => None,
+            | AgentRun::ContainerHelp(_)
+            | AgentRun::Setup(_) => None,
         };
         set(
             "pullRequestNumber",
@@ -608,7 +670,7 @@ impl CoreRuntime {
                 .origin
                 .as_ref()
                 .map(|origin| origin.milestone_title.as_str()),
-            AgentRun::Request(_) | AgentRun::ContainerHelp(_) => None,
+            AgentRun::Request(_) | AgentRun::ContainerHelp(_) | AgentRun::Setup(_) => None,
         };
         set("stepTitle", step.map(|step| json!(short(step))));
         let action = match run {
@@ -626,6 +688,7 @@ impl CoreRuntime {
         if trial {
             set("trial", Some(json!(true)));
         }
+        set("now", self.run_now(run));
         set("unbuilt", unbuilt.map(|level| json!(level)));
         if let AgentRun::Work(work) = run {
             set("workState", Some(json!(work.state)));
@@ -711,9 +774,38 @@ impl CoreRuntime {
                 set("summary", json!(run.answer.as_ref().map(short)));
                 set("detail", json!(run.failure.map(help_failure)));
             }
+            AgentRun::Setup(setup) => {
+                let commands = setup.agent_run.as_ref().and_then(|run| run.commands);
+                set("commands", json!(commands));
+                set("detail", json!(setup.failure.and_then(setup_failure)));
+            }
+        }
+        if detail.get("commands").is_none()
+            && let Some(commands) = self.commands_so_far(run)
+        {
+            detail["commands"] = json!(commands);
+        }
+        if let Some(activity) = self.run_activity(run) {
+            detail["activity"] = json!(activity);
         }
         detail
     }
+}
+
+fn without_what_agents_say(answer: &mut Value) {
+    let hide = |run: &mut Value| {
+        if let Some(now) = run.get_mut("now").and_then(Value::as_object_mut) {
+            now.remove("command");
+        }
+    };
+    if let Some(answer) = answer.as_object_mut() {
+        answer.remove("activity");
+    }
+    for list in ["current", "entries"] {
+        let runs = answer.get_mut(list).and_then(Value::as_array_mut);
+        runs.into_iter().flatten().for_each(hide);
+    }
+    answer.get_mut("run").into_iter().for_each(hide);
 }
 
 #[cfg(test)]

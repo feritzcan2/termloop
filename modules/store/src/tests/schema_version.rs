@@ -141,6 +141,7 @@ const TEAMS_CHANGES: &[(&str, Change)] = &[
                 tools: vec![],
                 build: None,
                 source: None,
+                agent_run: None,
             });
     }),
     ("outside tool", |state| {

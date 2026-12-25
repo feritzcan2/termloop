@@ -1,7 +1,7 @@
 import type { PlaybookFixerRunDto, PlaybookFixerWaitReason, PlaybookMilestoneDto, PlaybookRunCommandsDto, TeamAgentDto } from "@termloop/contract/current";
 import type { TeamsProjectSnapshot } from "../state/teams-snapshot.js";
 import type { StatusTone } from "../ui/icons.js";
-import { cleanLine, githubCommitUrl, shortCommit } from "./untrusted.js";
+import { cleanLine, cleanText, githubCommitUrl, shortCommit } from "./untrusted.js";
 import { DOCKER_WAITS, waitRemedy, type WaitRemedy } from "./wait-remedy.js";
 
 /** The repository a change's pull request is in, as its source reported it. */
@@ -18,6 +18,8 @@ export type FixerRunView = Readonly<{
   tone: StatusTone;
   /** What the agent says it changed, or why nothing was pushed. */
   detail: string;
+  /** The agent's last words, when it pushed nothing. */
+  said: string;
   /** What its commands did, as the server recorded it; empty when unknown. */
   commands: string;
   /** The commit the step was blocked at. */
@@ -82,7 +84,7 @@ export function fixerWaitLabel(reason: PlaybookFixerWaitReason | undefined): str
 export function commandsLabel(commands: PlaybookRunCommandsDto | undefined): string {
   if (!commands) return "";
   if (commands.ran === 0) return "Ran no commands";
-  const failed = commands.failed > 0 ? `, ${commands.failed} failed` : "";
+  const failed = commands.failed > 0 ? `, ${commands.failed} did not exit with 0` : "";
   const last = commands.lastExitCode === undefined ? "last timed out" : `last exit ${commands.lastExitCode}`;
   return `Ran ${commands.ran} ${commands.ran === 1 ? "command" : "commands"}${failed}, ${last}`;
 }
@@ -97,6 +99,7 @@ export function fixerRunView(run: PlaybookFixerRunDto, repository: ChangeReposit
     label: outcome.label,
     tone: outcome.tone,
     detail: cleanLine((run.outcome === "pushed" ? run.summary : run.reason) ?? "", 1_000),
+    said: run.outcome === "nothingPushed" ? cleanText(run.summary, 1_000) : "",
     commands: commandsLabel(run.commands),
     headCommit: shortCommit(run.headCommit),
     pushedCommit: shortCommit(run.pushedCommit),

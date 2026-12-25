@@ -94,7 +94,7 @@ pub enum OwnDocker {
 }
 
 impl OwnDocker {
-    pub(super) fn has_place(self) -> bool {
+    pub(in crate::runtime::playbook_evaluation) fn has_place(self) -> bool {
         matches!(self, Self::Prepared | Self::Started)
     }
 }
