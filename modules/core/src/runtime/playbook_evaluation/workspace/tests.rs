@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Mutex;
+use termloop_observability::ContainerRunKind;
 
 use super::*;
 use crate::companion_integrations::playbook_runtime::StewardStepVerdict;
@@ -227,7 +228,7 @@ fn occupy(runtime: &mut CoreRuntime, project: &str, count: usize) {
                 prepared: None,
                 session_id: None,
                 run: None,
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: None,
                 container: None,
@@ -261,7 +262,7 @@ pub(crate) fn occupy_with_containers(
                 prepared: None,
                 session_id: None,
                 run: Some(environment.clone()),
-                is_set_up: false,
+                kind: ContainerRunKind::Run,
                 ended_as: None,
                 cache: None,
                 container: None,
@@ -325,7 +326,7 @@ fn no_evaluator_ever_gets_the_place_a_request_keeps() {
     let mut slots = workspace_slots().collect::<Vec<_>>();
     slots.sort_unstable();
     // Each once, and none left out: every folder there is has an owner.
-    assert_eq!(slots, [0, 1, 2, 3, 4, 5]);
+    assert_eq!(slots, [0, 1, 2, 3, 4, 5, 6]);
     // Stored requests name these.
     assert_eq!(REQUEST_WORKSPACES, 2..4);
 }

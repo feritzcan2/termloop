@@ -7,7 +7,7 @@ import { TermLoopControlError, type PlaybookEvaluationDto, type ProjectAgentDock
 import type { ControlConnection } from "../src/renderer/access/access-connection.js";
 import { stepActionRuns } from "../src/renderer/model/action-model.js";
 import { projectBoard } from "../src/renderer/model/board-model.js";
-import { environmentState } from "../src/renderer/model/environment-state.js";
+import { environmentState, keptWords } from "../src/renderer/model/environment-state.js";
 import { environmentUse } from "../src/renderer/model/workflow-proposal.js";
 import type { ConnectionIdentity } from "../src/renderer/state/decision.js";
 import { ProjectionStore } from "../src/renderer/state/projection-store.js";
@@ -67,6 +67,18 @@ describe("the words of an environment", () => {
     expect(environmentState(anew)!.sentence).toContain("Agents build and test here meanwhile.");
     expect(environmentState({ ...anew, setUp: { ...anew.setUp, state: "succeeded" } })).toMatchObject({ title: "Ready", working: false, brief: null });
     expect(environmentState({ automation: automation!, setUp: { state: "failed", step: "image", startedAtEpochMs: NOW, tools: [] } })!.line).toContain("not test it");
+  });
+
+  it("say what is kept for later runs, and what the server does for them", () => {
+    const { automation, cache } = fixturePrepared("proj-payments", NOW);
+    expect(keptWords(cache, NOW)).toBe("Kept for later runs: packages (1.2 GB, 1d 2h ago) and a build of main (1.4 GB, 3h ago).");
+    expect(keptWords({ branches: ["main"] }, NOW)).toBeNull();
+    const at = NOW - 60_000;
+    const building = environmentState({ automation: automation!, cache: { ...cache!, buildingSinceEpochMs: at } })!;
+    // Agents build and test meanwhile: nothing of it is said over the pages.
+    expect(building).toMatchObject({ title: "Ready", brief: "Building for later runs", since: at, working: false, open: false });
+    expect(environmentState({ automation: automation!, cache: { ...cache!, warmingSinceEpochMs: at } })!.brief).toBe("Downloading packages");
+    expect(environmentState({ automation: automation!, cache: cache! })!.brief).toBeNull();
   });
 
   it("name what was tried, but not an agent that was never there", () => {
@@ -372,8 +384,8 @@ describe("the port", () => {
     } as unknown as ControlConnection;
     return { environment: daemonRunEnvironment(() => ({ connection, identity })), sent };
   }
-  const READY: RunEnvironmentStatus = { configuration: SAVED, runtime: FIXTURE_RUNTIME, ...fixturePrepared("proj-ledger", NOW) };
-  const got = { stateRevision: 7, cache: { branches: [] }, ...READY };
+  const READY: RunEnvironmentStatus = { configuration: SAVED, runtime: FIXTURE_RUNTIME, ...fixturePrepared("proj-ledger", NOW), cache: { branches: [] } };
+  const got = { stateRevision: 7, ...READY };
 
   it("saves only the rules, so that the server still looks after its environment", async () => {
     const next = { ...RULES, fixerAttemptsMax: 0 };

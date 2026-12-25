@@ -27,6 +27,7 @@ mod agent_launch;
 mod agent_run;
 mod agent_work;
 mod attachments;
+mod background_work;
 mod companion_supervisor;
 mod container_engine;
 mod control;

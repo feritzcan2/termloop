@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use termloop_domain::AgentRunKind;
 
-use super::playbook_evaluation::workspace::NO_FREE_WORKSPACE;
+use super::playbook_evaluation::workspace::{EvaluationWorkspacePool, NO_FREE_WORKSPACE};
 use super::server_activity::{RunLabel, title};
 use crate::CoreRuntime;
 
@@ -55,6 +55,8 @@ impl CoreRuntime {
             .iter()
             .map(|project| {
                 let mut used = busy.remove(project.id.as_str()).unwrap_or_default();
+                // It takes no place of theirs.
+                used.retain(|(slot, _)| !EvaluationWorkspacePool::is_background_slot(*slot));
                 used.sort_unstable_by_key(|(slot, _)| *slot);
                 ProjectWorkFolders {
                     project_id: project.id.clone(),

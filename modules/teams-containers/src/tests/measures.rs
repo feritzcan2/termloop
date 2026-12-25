@@ -130,6 +130,7 @@ fn waiting_for_memory_costs_a_run_neither_time_nor_a_command() {
     let other = environment();
     let enter = |command| {
         let wanted = Wanted {
+            is_background: false,
             alone: true,
             environment: &other,
             container: "another",

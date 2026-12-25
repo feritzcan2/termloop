@@ -36,6 +36,37 @@ fn two_jobs_share_the_engine_and_one_has_it_back_when_alone() {
     assert_eq!(last[1..3], ["--memory", "6000m"]);
 }
 
+#[test]
+fn the_servers_own_build_gives_back_what_a_run_wants() {
+    let folders = Folders::new();
+    let cli = FakeCli::new(|call| {
+        if let Some(at) = call.iter().position(|part| part == crate::disk::MEASURE) {
+            return exited(0, &"1 /x\n".repeat(call.len() - at - 2));
+        }
+        let asks_memory = call.join(" ").contains("memory.current");
+        exited(0, if asks_memory { "1073741824 0 0" } else { "" })
+    });
+    let runtime = runtime(&folders, cli);
+    let mut asked = request(&folders, environment());
+    asked.environment.memory_mb = 3_000;
+    let run = runtime.start(&asked).unwrap().container;
+    asked.run_id = "kept-build".into();
+    asked.tree = KeptTree::Fill("termloop-run-7-tree".into());
+    let build = runtime.create(&asked).unwrap();
+    for (memory_mb, left_mb) in [(4_096, 4_096 - 512 - 1_024 - 256), (2_048, 256)] {
+        runtime.gate.note_machine(Some(EngineMachine {
+            kind: EngineKind::NativeLinux,
+            cpus: 4,
+            memory_mb,
+            free_disk_mb: None,
+        }));
+        runtime.balance_once();
+        // The run has all there is, as if it were alone.
+        assert_eq!(run.allowed_mb(), 3_000.min(memory_mb - 512));
+        assert_eq!(build.allowed_mb(), left_mb);
+    }
+}
+
 /// Runs with `cargo test -p termloop-teams-containers --lib real_engine -- --ignored`.
 #[test]
 #[ignore = "needs a Docker engine with debian:13"]

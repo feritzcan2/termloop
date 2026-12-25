@@ -41,6 +41,7 @@ pub(super) fn watch(state: &AppState) {
             if worked {
                 continue;
             }
+            super::background_work::begin_next(&state).await;
             tokio::select! {
                 _ = tokio::time::sleep(LOOK_EVERY) => {}
                 () = state.environment_setup_wake.notified() => {}

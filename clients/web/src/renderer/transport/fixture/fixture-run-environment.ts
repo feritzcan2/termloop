@@ -14,7 +14,7 @@ export function fixtureEnvironment(projectId: string): ProjectRunEnvironmentDto 
 
 export const FIXTURE_RUNTIME: ContainerRuntimeDto = { program: "docker", state: "available", allowList: { proxyImage: "ubuntu/squid:7.2-26.04_stable", state: "available" } };
 
-type Prepared = Pick<RunEnvironmentStatus, "automation" | "setUp">;
+type Prepared = Pick<RunEnvironmentStatus, "automation" | "setUp" | "cache">;
 
 const automation = (state: ProjectEnvironmentAutomationDto["state"], explanation: string, more: Partial<ProjectEnvironmentAutomationDto> = {}): Prepared => ({ automation: { state, explanation, attempts: [], canRetry: state !== "manual" && state !== "off", ...more } });
 
@@ -52,7 +52,7 @@ export function fixturePrepared(projectId: string, now: number): Prepared {
     case "proj-billing": return automation("nothingToBuild", "The repository has only documents, so there is nothing to build or test.", { level: "nothingToBuild" });
     case "proj-search": return automation("manual", "A person set this environment up, so the server leaves it as it is.", { canTakeOver: true });
     case "proj-mailer": return automation("off", "An admin turned the environment off.", { canTakeOver: true });
-    case "proj-payments": return { ...automation("ready", "Agents build and test this Project on the server.", { level: "agent" }), setUp: { state: "succeeded", step: "trial", startedAtEpochMs: now - 6 * 24 * 60 * 60_000, tools: [], agentRunId: "setup-payments" } };
+    case "proj-payments": return { ...automation("ready", "Agents build and test this Project on the server.", { level: "agent" }), setUp: { state: "succeeded", step: "trial", startedAtEpochMs: now - 6 * 24 * 60 * 60_000, tools: [], agentRunId: "setup-payments" }, cache: { branches: ["main"], current: { branch: "main", commit: "4f1c2ab", warmedAtEpochMs: now - 26 * 60 * 60_000, sizeMb: 1_240 }, keptBuild: { branch: "main", commit: "4f1c2ab", builtAtEpochMs: now - 3 * 60 * 60_000, sizeMb: 1_434 } } };
     default: return READY;
   }
 }

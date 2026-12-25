@@ -62,6 +62,7 @@ struct Running {
     is_alone: bool,
     /// Something ran beside it at any time.
     had_company: bool,
+    is_background: bool,
 }
 
 impl Running {
@@ -76,6 +77,7 @@ struct Waiting {
     needs_mb: u32,
     /// Starts only when nothing runs.
     wants_all: bool,
+    is_background: bool,
     since: Instant,
 }
 
@@ -116,6 +118,10 @@ pub(super) struct Wanted<'a> {
     pub(super) command: &'a str,
     /// Nothing may run beside it.
     pub(super) alone: bool,
+    /// Of what the server does by itself. It starts only when nothing else
+    /// runs or waits, and later commands act as if it were not there: when
+    /// memory ends, the engine ends it first.
+    pub(super) is_background: bool,
 }
 
 /// What was seen of a command that is over.
@@ -230,7 +236,7 @@ impl State {
     /// every other container uses at rest. Alone it always does: a small
     /// engine would otherwise never run anything.
     fn fits(&self, waiting: &Waiting) -> bool {
-        let Some(machine) = self.machine.filter(|_| !self.running.is_empty()) else {
+        let Some(machine) = self.machine.filter(|_| self.in_the_way().next().is_some()) else {
             return true;
         };
         let only_in_use = waiting.since.elapsed() >= MAY_BE_PASSED_FOR;
@@ -239,7 +245,7 @@ impl State {
         } else {
             waiting.needs_mb
         };
-        let running = self.running.values().map(|running| {
+        let running = self.in_the_way().map(|running| {
             if only_in_use {
                 running.now_mb
             } else {
@@ -259,11 +265,20 @@ impl State {
         taken <= u64::from(machine.memory_mb)
     }
 
+    /// What runs and is not the server's own background work.
+    fn in_the_way(&self) -> impl Iterator<Item = &Running> {
+        let running = self.running.values();
+        running.filter(|running| !running.is_background)
+    }
+
     fn fits_now(&self, waiting: &Waiting) -> bool {
-        if waiting.wants_all {
-            return self.running.values().all(Running::is_light);
+        if waiting.is_background {
+            return self.running.is_empty() && self.waiting.iter().all(|one| one.is_background);
         }
-        let is_shared = self.running.values().all(|running| !running.is_alone);
+        if waiting.wants_all {
+            return self.in_the_way().all(Running::is_light);
+        }
+        let is_shared = self.in_the_way().all(|running| !running.is_alone);
         (is_shared || waiting.needs_mb <= EXPECTED_MIN_MB) && self.fits(waiting)
     }
 
@@ -276,11 +291,11 @@ impl State {
             if waiting.ticket == ticket {
                 return self.fits_now(waiting);
             }
-            if is_light {
+            if is_light || waiting.is_background {
                 continue;
             }
             // With nothing running the first in line starts right now.
-            if self.running.is_empty() || waiting.since.elapsed() >= MAY_BE_PASSED_FOR {
+            if self.in_the_way().next().is_none() || waiting.since.elapsed() >= MAY_BE_PASSED_FOR {
                 return false;
             }
         }
@@ -315,12 +330,14 @@ impl MemoryGate {
         state.last_ticket += 1;
         let ticket = state.last_ticket;
         let expected_mb = state.expected(&wanted);
-        let is_alone = wanted.alone || state.alone.contains(&wanted.key());
+        let is_alone =
+            !wanted.is_background && (wanted.alone || state.alone.contains(&wanted.key()));
         state.waiting.push_back(Waiting {
             ticket,
             container: wanted.container.to_owned(),
             needs_mb: expected_mb,
             wants_all: is_alone,
+            is_background: wanted.is_background,
             since,
         });
         let mut has_told = false;
@@ -351,6 +368,7 @@ impl MemoryGate {
                 now_mb: state.used.get(wanted.container).copied().unwrap_or(0),
                 is_alone,
                 had_company: !state.running.values().all(Running::is_light),
+                is_background: wanted.is_background,
             };
             if !running.is_light() {
                 for others in state.running.values_mut() {
@@ -498,6 +516,10 @@ impl Pass<'_> {
             was_alone: running.is_some_and(|running| !running.had_company),
             was_kept_alone: running.is_some_and(|running| running.is_alone),
         };
+        // Killed to make room for a run, it says nothing about runs.
+        if was_killed && self.wanted.is_background {
+            return seen;
+        }
         let key = self.wanted.key();
         if !was_killed {
             state.alone.remove(&key);

@@ -1,5 +1,5 @@
 import { useCallback, useContext, useEffect, useId, useRef, useState } from "react";
-import { environmentState, type EnvironmentState } from "../model/environment-state.js";
+import { environmentState, keptWords, type EnvironmentState } from "../model/environment-state.js";
 import { formatAgo } from "../model/duration.js";
 import { cleanText } from "../model/untrusted.js";
 import type { RunEnvironmentPort, RunEnvironmentStatus } from "../state/run-environment.js";
@@ -77,11 +77,11 @@ export function EnvironmentSection(props: { projectId: string; access: RunEnviro
     <h3>Building and testing</h3>
     {status.kind === "loading" ? <p className="setting quiet" aria-busy="true">Loading…</p>
       : status.kind === "failed" ? <p className="access-error" role="alert">{status.message}</p>
-        : <><Status state={state!} password={password} {...props} />{status.value.agentDocker ? <AgentDockerSetting docker={status.value.agentDocker} preparing={status.value.setUp?.state === "running"} projectId={props.projectId} access={access} onChanged={props.onChanged} /> : null}</>}
+        : <><Status state={state!} kept={state!.tone === "passed" ? keptWords(status.value.cache, props.now) : null} password={password} {...props} />{status.value.agentDocker ? <AgentDockerSetting docker={status.value.agentDocker} preparing={status.value.setUp?.state === "running"} projectId={props.projectId} access={access} onChanged={props.onChanged} /> : null}</>}
   </section>;
 }
 
-function Status(props: { state: EnvironmentState; password: PasswordOffer; projectId: string; access: RunEnvironmentAccess; onChanged: () => Promise<void>; now: number }) {
+function Status(props: { state: EnvironmentState; kept: string | null; password: PasswordOffer; projectId: string; access: RunEnvironmentAccess; onChanged: () => Promise<void>; now: number }) {
   const { state, password, access } = props;
   const { button } = password;
   const mayDocker = useContext(MaySeeDocker);
@@ -90,6 +90,7 @@ function Status(props: { state: EnvironmentState; password: PasswordOffer; proje
       <p className="setting-status"><StatusIcon tone={password.told ? "evaluating" : state.tone} />{password.told ? "Preparing…" : state.title}</p>
       <p>{password.told ?? state.sentence}{password.others ? ` ${password.others}` : null}{state.since === null ? null : ` Started ${formatAgo(state.since, props.now)}.`}</p>
       {state.agentRunId && !password.told ? <p><AgentRun projectId={props.projectId} id={state.agentRunId}>{state.working ? "Watch the agent" : "See what the setup agent did"}</AgentRun></p> : null}
+      {props.kept && !password.told ? <p className="setting-note">{props.kept}</p> : null}
       {state.note && state.since !== null && props.now - state.since >= LONG_MS && !password.told ? <p className="setting-note">{state.note}</p> : null}
     </div>
     {button ? button.open ? null : <button type="button" className="button primary" aria-expanded={false} aria-controls={button.controls} onClick={button.toggle}>{button.label}</button>

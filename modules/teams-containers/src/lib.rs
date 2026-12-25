@@ -21,6 +21,23 @@ use termloop_platform::{
     Cancellation, CommandOutputTail, CommandRequest, CommandTermination, PipedProcess,
 };
 
+/// The part of [`COPY`] that is about Git and the shell.
+macro_rules! copy_git {
+    () => {
+        r#"if [ -d /termloop-git ]; then
+  if cp -R /termloop-git /workspace/.git; then
+    printf '[safe]\n\tdirectory = /workspace\n' >> "$HOME/.gitconfig"
+    if command -v git > /dev/null && command -v timeout > /dev/null; then
+      timeout 30 git -C /workspace update-index -q --refresh > /dev/null 2>&1 || rm -f /workspace/.git/index.lock
+    fi
+  else
+    rm -rf /workspace/.git
+  fi
+fi
+printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#
+    };
+}
+
 mod arguments;
 mod balance;
 pub mod cache;
@@ -33,10 +50,12 @@ mod downloads;
 pub mod image_build;
 pub mod images;
 pub mod journals;
+pub mod kept_tree;
 pub mod killed;
 pub mod measures;
 pub mod memory_gate;
 pub mod own_docker;
+pub mod packages;
 mod platform;
 pub mod private_addresses;
 pub mod proxy;
@@ -56,10 +75,11 @@ use arguments::{
     volume_arguments, writable_volumes,
 };
 use cache::{COPY_CACHE, RunCacheMount};
-use cache_layer::{CHANGES_FOLDER, CacheLayer, NotCreated, SharedLayerSupport};
+use cache_layer::{CHANGES_FOLDER, NotCreated, SharedLayerSupport};
 use disk::DiskBudget;
 use images::SetupLimits;
 use journals::{EndedCommand, RunJournals};
+use kept_tree::KeptTree;
 use killed::{Bounds, EXECUTE, Kill, Tried, note_of};
 use measures::{COMMAND_TEXT_MAX_BYTES, CommandMemory, Measures};
 use memory_gate::{MemoryGate, NoRoom, Pass, Patience, Wanted};
@@ -104,18 +124,10 @@ pub const SERVER_IDENTITY_FILE: &str = "run-container-server-id";
 /// the container's root, which Git has to be told is right. Without a refresh
 /// some tools take every file for changed. None of it can fail a run. A login
 /// shell resets `PATH` in many images, so the image's own is put back.
-const COPY: &str = r#"cp -RP /source/. /workspace/ && rm -rf /workspace/.git || exit 1
-if [ -d /termloop-git ]; then
-  if cp -R /termloop-git /workspace/.git; then
-    printf '[safe]\n\tdirectory = /workspace\n' >> "$HOME/.gitconfig"
-    if command -v git > /dev/null && command -v timeout > /dev/null; then
-      timeout 30 git -C /workspace update-index -q --refresh > /dev/null 2>&1 || rm -f /workspace/.git/index.lock
-    fi
-  else
-    rm -rf /workspace/.git
-  fi
-fi
-printf '%s' "$PATH" > "$HOME/.image-path" && printf '%s\n' 'PATH=$(cat "$HOME/.image-path")' 'export PATH' > "$HOME/.profile""#;
+const COPY: &str = concat!(
+    "cp -RP /source/. /workspace/ && rm -rf /workspace/.git || exit 1\n",
+    copy_git!()
+);
 /// Every process but the first one and this shell.
 const KILL_ALL: &str = "kill -9 -1 || true";
 
@@ -473,7 +485,15 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
     ) -> Result<PreparedRun, RunContainerFailure> {
         let container = self.create(request)?;
-        let setup = container.set_up();
+        let mut setup = container.set_up();
+        if container.has_kept_tree()
+            && let KeptTree::ReadOnly { build, .. } = &request.tree
+        {
+            match container.build_on_tree(&setup, build) {
+                Some(built) => setup.push(built),
+                None => return self.start_anew(request, &container),
+            }
+        }
         if container.is_over_disk_budget() {
             // Whatever its end could not remove is tried once more.
             container.remove();
@@ -485,6 +505,23 @@ impl ContainerRuntime {
             setup,
             platform,
         })
+    }
+
+    /// The same without the kept tree, within what is left of the run's time.
+    fn start_anew(
+        self: &Arc<Self>,
+        request: &RunContainerRequest,
+        first: &RunContainer,
+    ) -> Result<PreparedRun, RunContainerFailure> {
+        let left = first.time_left(&lock(&first.state)) + RUN_REPORT_RESERVE;
+        (self.warn)("a run builds anew, as its build over the kept one did not work");
+        if !first.remove() {
+            return Err(RunContainerFailure::CreateFailed);
+        }
+        let mut request = request.clone();
+        request.tree = KeptTree::None;
+        request.environment.total_seconds = u32::try_from(left.as_secs()).unwrap_or(u32::MAX);
+        self.start(&request)
     }
 
     /// A running container that holds the commit.
@@ -549,6 +586,7 @@ impl ContainerRuntime {
         );
         let layer = self.plan_cache_layer(&name, request, rootless)?;
         let mut parts = self.parts_of(&name, request, way, layer);
+        parts.tree = self.plan_tree_layer(&name, request, rootless);
         self.measures
             .begin(&request.run_id, parts.measured(&name).collect());
         let created = self.create_all(&server_id, &name, request, way, rootless, &mut parts);
@@ -576,6 +614,7 @@ impl ContainerRuntime {
             disk: DiskBudget::new(
                 folders,
                 parts.layer.is_some(),
+                parts.tree.is_some(),
                 request.installs_programs(),
                 request.environment.effective_disk_mb(),
             ),
@@ -585,6 +624,8 @@ impl ContainerRuntime {
             environment: request.environment.clone(),
             allowed_mb: Mutex::new(request.environment.memory_mb),
             reads_cache: request.cache.is_for_reading(),
+            is_background: request.is_background(),
+            is_a_run: request.cache.filled().is_none() && request.tree.filled().is_none(),
             commands_max: if request.makes_image {
                 BUILDER_COMMANDS_MAX
             } else {
@@ -621,8 +662,9 @@ impl ContainerRuntime {
         request: &RunContainerRequest,
         way: WayOut<'_>,
         rootless: bool,
-        layer: Option<&CacheLayer>,
+        parts: &RunParts,
     ) -> Result<(), NotCreated> {
+        let (layer, tree) = (parts.layer.as_ref(), parts.tree.as_ref());
         let mut arguments = create_arguments(self.program, server_id, name, request, way, rootless)
             .ok_or(RunContainerFailure::CreateFailed)?;
         match way {
@@ -634,6 +676,7 @@ impl ContainerRuntime {
             self.created(&volume_arguments(server_id, &volume, request))?;
         }
         self.create_filled_cache(server_id, request, rootless)?;
+        self.create_filled_tree(server_id, request, rootless)?;
         let mut volumes = writable_volumes(name, request);
         if request.docker.has_place() {
             for (volume, folder) in own_docker::docker_volumes(name) {
@@ -646,33 +689,59 @@ impl ContainerRuntime {
             self.create_layer(server_id, request, layer)?;
             volumes.push((layer.changes.clone(), CHANGES_FOLDER));
         }
-        if !volumes.is_empty() {
-            self.created(&prepare_arguments(server_id, name, request, &volumes))?;
+        if let Some(tree) = tree {
+            self.create_tree_layer(server_id, request, tree)?;
+            tree.mount_in(&mut arguments);
         }
-        match layer {
-            Some(layer) => {
-                self.create_on_layer(layer, arguments)?;
-                self.try_layer(name)?;
-            }
-            None => self.created(&arguments)?,
+        if tree.is_some() || request.tree.filled().is_some() {
+            kept_tree::builds_alike(&mut arguments);
+        }
+        if !volumes.is_empty() {
+            let prepare = prepare_arguments(server_id, name, request, &volumes, tree.is_some());
+            self.created(&prepare)?;
+        }
+        if let Some(layer) = layer {
+            layer.mount_in(&mut arguments);
+        }
+        if layer.is_some() || tree.is_some() {
+            self.create_on_layer(&arguments)?;
+        } else {
+            self.created(&arguments)?;
+        }
+        if layer.is_some() {
+            self.try_layer(name)?;
         }
         if request.makes_image {
             return self
                 .copy_into_builder(name, request)
                 .ok_or(RunContainerFailure::CopyFailed.into());
         }
+        if let RunCacheMount::Refill { .. } = &request.cache {
+            self.call(
+                &["exec", "--", name, "sh", "-c", packages::SEED],
+                packages::SEED_TIMEOUT,
+            )
+            .filter(ContainerAnswer::success)
+            .ok_or(RunContainerFailure::CopyFailed)?;
+        }
         let copies_cache =
             layer.is_none() && request.cache.is_for_reading() && request.environment.copies_cache();
-        [Some(COPY), copies_cache.then_some(COPY_CACHE)]
-            .into_iter()
-            .flatten()
-            .all(|script| {
-                self.call(&["exec", "--", name, "sh", "-c", script], COPY_TIMEOUT)
-                    .is_some_and(|answer| answer.success())
-            })
-            .then(|| self.trust_relay(name, request))
-            .flatten()
-            .ok_or(RunContainerFailure::CopyFailed.into())
+        if tree.is_some() {
+            self.sync_tree(name)?;
+        }
+        [
+            tree.is_none().then_some(COPY),
+            copies_cache.then_some(COPY_CACHE),
+        ]
+        .into_iter()
+        .flatten()
+        .all(|script| {
+            self.call(&["exec", "--", name, "sh", "-c", script], COPY_TIMEOUT)
+                .is_some_and(|answer| answer.success())
+        })
+        .then(|| self.trust_relay(name, request))
+        .flatten()
+        .ok_or(RunContainerFailure::CopyFailed.into())
     }
 
     fn created(&self, arguments: &[String]) -> Result<(), RunContainerFailure> {
@@ -718,6 +787,8 @@ pub struct RunContainerRequest {
     /// What `.git` of its copy is made from, when it gets one.
     pub git: Option<PathBuf>,
     pub cache: RunCacheMount,
+    /// What an earlier build of the tracked branch left.
+    pub tree: KeptTree,
     /// Its commands are root in a container that can become an image, see
     /// [`image_build`]. It mounts no checkout; an empty `source` copies none.
     pub makes_image: bool,
@@ -731,12 +802,18 @@ impl RunContainerRequest {
         self.makes_image || self.environment.network == RunNetwork::Internet
     }
 
+    /// What the server does by itself for the runs to come, which must not
+    /// stand in the way of any.
+    pub(crate) fn is_background(&self) -> bool {
+        self.tree.filled().is_some() || matches!(self.cache, RunCacheMount::Refill { .. })
+    }
+
     /// A run still judges and changes code when the engine cannot offer the
     /// internet as it must be. What fetches for others has to say so instead.
     fn does_without_the_internet(&self) -> bool {
         self.environment.network == RunNetwork::Internet
             && !self.makes_image
-            && !matches!(self.cache, RunCacheMount::Fill(_))
+            && self.cache.filled().is_none()
     }
 }
 
@@ -817,6 +894,8 @@ struct RunState {
     commands: u32,
     /// How long its commands waited for memory, which costs it no time.
     waited: Duration,
+    /// How long its commands ran.
+    worked: Duration,
     waiting_since: Option<Instant>,
     /// The engine was asked whether anything in it was killed for memory.
     asked_if_killed: bool,
@@ -860,6 +939,10 @@ pub struct RunContainer {
     /// Its commands can be root there, see `run_command`.
     installs_programs: bool,
     reads_cache: bool,
+    /// See [`RunContainerRequest::is_background`].
+    is_background: bool,
+    /// Work of an agent, and none that is for the runs to come.
+    is_a_run: bool,
     commands_max: u32,
     ends_at_epoch_ms: u64,
     ends_at: Instant,
@@ -913,6 +996,17 @@ impl RunContainer {
             proved: None,
             docker: self.docker_context(),
         }
+    }
+
+    /// How long the commands of a run took, those of its setup included.
+    /// `None` for one that fills a cache or a tree.
+    pub fn worked(&self) -> Option<Duration> {
+        self.is_a_run.then(|| lock(&self.state).worked)
+    }
+
+    /// Whether its workspace began with what a build left.
+    pub fn has_kept_tree(&self) -> bool {
+        self.parts.tree.is_some()
     }
 
     pub fn unbuilt_source(&self) -> Option<termloop_domain::RunEnvironmentSource> {
@@ -1129,6 +1223,7 @@ impl RunContainer {
             self.close_and_remove();
             return Err(self.refusal());
         };
+        lock(&self.state).worked += began.1.elapsed();
         let (output, left_out) =
             bounded_output(&answer.stdout, &answer.stdout_tail, bounds.output_max_bytes);
         let failed = answer.code.is_some_and(|code| code != 0);
@@ -1186,11 +1281,12 @@ impl RunContainer {
             container: &self.name,
             command,
             alone,
+            is_background: self.is_background,
         };
         let left = RUN_WAITS_MAX.saturating_sub(self.waited());
         let patience = Patience {
             lasts: COMMAND_WAIT_MAX.min(left),
-            gives_up,
+            gives_up: gives_up || self.is_background,
         };
         let entered = self.runtime.gate.enter(
             wanted,

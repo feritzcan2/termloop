@@ -113,6 +113,7 @@ fn a_run_cache_survives_reopen_and_goes_with_its_commands_or_its_project() {
             branch: "main".into(),
             commit: "a".repeat(40),
             warmed_at_epoch_ms: 2,
+            size_mb: None,
         }),
         last_warm_up: RunCacheWarmUp {
             branch: "main".into(),
@@ -122,6 +123,8 @@ fn a_run_cache_survives_reopen_and_goes_with_its_commands_or_its_project() {
             outcome: RunCacheWarmUpOutcome::Succeeded,
             commands: vec![],
         },
+        packages: None,
+        builds: None,
     };
     let warmed = |project_id: &str| ProjectRunEnvironment {
         warm_up_commands: Some(vec!["npm ci".into()]),

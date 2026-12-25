@@ -98,6 +98,7 @@ pub(super) fn request(
         git: None,
         cache: RunCacheMount::None,
         makes_image: false,
+        tree: KeptTree::None,
         docker: OwnDocker::Off,
     }
 }
@@ -117,6 +118,40 @@ pub(super) fn real_runtime(folders: &Folders) -> Arc<ContainerRuntime> {
         .with_warnings(|why| println!("warned: {why}"));
     runtime.name_prefix = "termloop-test-";
     Arc::new(runtime)
+}
+
+/// The same with all it made gone at the end, also when a test fails.
+/// Declared after its folders, which hold the server label.
+pub(super) struct RealEngine(pub(super) Arc<ContainerRuntime>);
+
+impl RealEngine {
+    pub(super) fn new(folders: &Folders) -> Self {
+        Self(real_runtime(folders))
+    }
+}
+
+impl std::ops::Deref for RealEngine {
+    type Target = Arc<ContainerRuntime>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for RealEngine {
+    fn drop(&mut self) {
+        // What it swept once it does not look for again.
+        *lock(&self.0.swept) = None;
+        let swept = self.0.sweep_orphans();
+        let volumes = self.0.kept_volumes().unwrap_or_default();
+        let left = volumes
+            .iter()
+            .filter(|volume| !self.0.remove_cache_volume(volume))
+            .collect::<Vec<_>>();
+        let is_clean = swept && left.is_empty();
+        println!("cleaned up: {is_clean}, left: {left:?}");
+        assert!(is_clean || std::thread::panicking());
+    }
 }
 
 /// An image that is there already, as nothing here pulls one.
@@ -145,6 +180,7 @@ fn the_container_is_created_with_exactly_these_arguments() {
     let source = PathBuf::from("/state/pool/slot 1");
     let request = RunContainerRequest {
         makes_image: false,
+        tree: KeptTree::None,
         docker: OwnDocker::Off,
         run_id: "check-1".into(),
         environment: ProjectRunEnvironment {
@@ -616,6 +652,8 @@ fn a_command_gets_no_more_time_than_the_project_and_the_run_allow() {
     // A minute and a bit before the end only that bit is left; after it the
     // agent is told to report.
     let ending = |left: Duration| RunContainer {
+        is_background: false,
+        is_a_run: true,
         asked_docker: OwnDocker::Off,
         docker: None,
         commands_max: RUN_COMMANDS_MAX,
@@ -816,6 +854,7 @@ fn a_real_engine_isolates_a_run() {
     let prepared = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
             run_id: "termloop-test-run".into(),
             environment: ProjectRunEnvironment {
@@ -922,6 +961,7 @@ fn a_real_engine_isolates_a_run() {
     let left_behind = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
             run_id: "termloop-test-orphan".into(),
             environment: ProjectRunEnvironment {
@@ -960,6 +1000,7 @@ fn a_real_container_lists_and_reads_exactly_what_changed_in_it() {
     let prepared = runtime
         .start(&RunContainerRequest {
             makes_image: false,
+            tree: KeptTree::None,
             docker: OwnDocker::Off,
             run_id: "termloop-test-changes".into(),
             environment: ProjectRunEnvironment {

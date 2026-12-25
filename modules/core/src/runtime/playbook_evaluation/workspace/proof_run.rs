@@ -8,8 +8,8 @@ use termloop_domain::{PlaybookStepLeftOut, PlaybookStepWay, PlaybookStepWayComma
 
 use super::{
     ContainerRuntime, EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspacePlan,
-    EvaluationWorkspaceProvider, EvaluationWorkspaceRequest, OwnDocker, PreparedEvaluation,
-    ProjectRunEnvironment, RunCacheMount, RunContainerRequest,
+    EvaluationWorkspaceProvider, EvaluationWorkspaceRequest, KeptTree, OwnDocker,
+    PreparedEvaluation, ProjectRunEnvironment, RunCacheMount, RunContainerRequest,
 };
 use termloop_teams_containers::{
     CommandUser, PreparedRun, RunCommandOutput, RunCommandRefusal, RunContainerFailure,
@@ -38,10 +38,14 @@ pub(crate) enum Unproven {
 
 impl EvaluationWorkspacePlan {
     /// The preparation, and what repeats commands in a clean container of the
-    /// same commit. Blocking, like `prepare`.
+    /// same commit. Neither begins from a kept build: a way that leans on one
+    /// would leave out what others have to run. Blocking, like `prepare`.
     pub(crate) fn prepare_to_prove(
-        self,
+        mut self,
     ) -> Result<(PreparedEvaluation, ProofRun), EvaluationWorkspaceFailure> {
+        if let Some(run) = &mut self.run {
+            run.tree = KeptTree::None;
+        }
         let provider = self.provider.clone();
         let mut request = self.request.clone();
         let (containers, environment, cache, has_docker) = self
@@ -112,6 +116,7 @@ impl ProofRun {
             git: self.containers.noting_no_git(git),
             cache: self.cache.clone(),
             makes_image: false,
+            tree: KeptTree::None,
             docker: self.docker,
         })
     }

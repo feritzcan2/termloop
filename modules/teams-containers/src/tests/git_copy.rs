@@ -110,6 +110,7 @@ fn a_real_copy_works_with_git_and_says_nothing_to_the_server() {
     let runtime = real_runtime(&folders);
     let request = RunContainerRequest {
         makes_image: false,
+        tree: KeptTree::None,
         docker: Default::default(),
         run_id: "termloop-test-git-copy".into(),
         environment: environment("buildpack-deps:bookworm"),
@@ -179,6 +180,7 @@ fn a_real_net_project_that_asks_git_for_its_version_builds() {
     let runtime = real_runtime(&folders);
     let mut request = RunContainerRequest {
         makes_image: false,
+        tree: KeptTree::None,
         docker: Default::default(),
         run_id: "termloop-test-gitversion".into(),
         environment: ProjectRunEnvironment {

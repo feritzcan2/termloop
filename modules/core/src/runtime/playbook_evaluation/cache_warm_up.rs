@@ -13,9 +13,10 @@ use termloop_teams_containers::own_docker::OwnDocker;
 use serde_json::{Value, json};
 use termloop_domain::{
     ProjectRunCache, ProjectRunEnvironment, RunCacheCommand, RunCacheCommandOutcome,
-    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome,
+    RunCacheVolume, RunCacheWarmUp, RunCacheWarmUpOutcome, RunPackage,
 };
 use termloop_invocation::{PlaybookEvaluatorSetupCommand, PlaybookEvaluatorSetupOutcome};
+use termloop_observability::ContainerRunKind;
 use termloop_platform::Cancellation;
 
 use super::run_commands::EndedRunContainer;
@@ -25,6 +26,7 @@ use super::workspace::{
 use crate::package_registries::PackageRegistries;
 use crate::{CoreError, CoreRuntime, required_string};
 use termloop_teams_containers::cache::{RunCacheMount, WarmedCache};
+use termloop_teams_containers::kept_tree::KeptTree;
 use termloop_teams_containers::registry_relay::RegistryAccess;
 use termloop_teams_containers::{
     CONTAINER_RUNTIME_UNAVAILABLE, ContainerRuntime, RUN_CACHE_MISSING, RunContainer,
@@ -44,7 +46,9 @@ const ALREADY_WARMING: &str = "alreadyWarming";
 #[derive(Default)]
 pub(crate) struct RunCaches {
     /// The warm-ups under way, by Project.
-    warming: HashMap<String, Warming>,
+    pub(super) warming: HashMap<String, Warming>,
+    /// The kept build under way.
+    pub(super) building: Option<Building>,
     /// The volumes needed when the engine's were last compared. `None` before
     /// that, as after a restart: an earlier daemon may have left some.
     needed: Option<BTreeSet<String>>,
@@ -59,11 +63,17 @@ impl RunCaches {
     }
 }
 
-struct Warming {
-    volume: String,
-    branch: String,
-    started_at_epoch_ms: u64,
-    environment: ProjectRunEnvironment,
+pub(super) struct Warming {
+    pub(super) volume: String,
+    pub(super) branch: String,
+    pub(super) started_at_epoch_ms: u64,
+    pub(super) environment: ProjectRunEnvironment,
+}
+
+pub(super) struct Building {
+    pub(super) project_id: String,
+    pub(super) volume: String,
+    pub(super) since_epoch_ms: u64,
 }
 
 /// One warm-up to run outside the core lock.
@@ -74,6 +84,8 @@ pub struct CacheWarmUpPlan {
     environment: ProjectRunEnvironment,
     volume: String,
     registries: PackageRegistries,
+    /// Those that runs needed beside what the commands fetch.
+    packages: Vec<RunPackage>,
 }
 
 /// How a warm-up ended.
@@ -81,6 +93,8 @@ pub struct CacheWarmUpEnd {
     commit: Option<String>,
     outcome: RunCacheWarmUpOutcome,
     commands: Vec<RunCacheCommand>,
+    packages: Vec<RunPackage>,
+    size_mb: Option<u32>,
     leftover: Option<Arc<RunContainer>>,
 }
 
@@ -91,6 +105,8 @@ impl CacheWarmUpEnd {
             commit: None,
             outcome: RunCacheWarmUpOutcome::RunContainerFailed,
             commands: vec![],
+            packages: vec![],
+            size_mb: None,
             leftover: None,
         }
     }
@@ -137,16 +153,22 @@ impl CacheWarmUpPlan {
         let WarmedCache {
             failure,
             commands,
+            packages,
+            size_mb,
             leftover,
-        } = containers.warm_up(&RunContainerRequest {
-            run_id: self.request.run_id,
-            environment: self.environment,
-            source: PathBuf::from(&workspace.directory),
-            git,
-            cache: RunCacheMount::Fill(self.volume),
-            makes_image: false,
-            docker: OwnDocker::Off,
-        });
+        } = containers.warm_up(
+            &RunContainerRequest {
+                run_id: self.request.run_id,
+                environment: self.environment,
+                source: PathBuf::from(&workspace.directory),
+                git,
+                cache: RunCacheMount::Fill(self.volume),
+                makes_image: false,
+                tree: KeptTree::None,
+                docker: OwnDocker::Off,
+            },
+            &self.packages,
+        );
         let succeeded = commands
             .iter()
             .all(|command| command.outcome == PlaybookEvaluatorSetupOutcome::Exited(0));
@@ -167,6 +189,8 @@ impl CacheWarmUpPlan {
                 None => RunCacheWarmUpOutcome::CommandFailed,
             },
             commands: commands.into_iter().map(recorded).collect(),
+            packages,
+            size_mb,
             leftover,
         }
     }
@@ -263,6 +287,11 @@ impl CoreRuntime {
             .ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
         let provider = pool.provider.clone().ok_or(CONTAINER_RUNTIME_UNAVAILABLE)?;
         let slot = self.place_for_container(&project_id)?;
+        let packages = self
+            .saved_run_cache(&project_id)
+            .and_then(|cache| cache.packages.as_ref())
+            .map(|packages| packages.kept.clone())
+            .unwrap_or_default();
         let pool = &mut self.playbook_evaluation.workspaces;
         let run_id = format!("warm-up-{}", termloop_platform::generate_uuid_v4());
         let volume = containers.cache_volume_name();
@@ -279,7 +308,7 @@ impl CoreRuntime {
                 commit.clone(),
                 environment.clone(),
                 volume.clone(),
-                false,
+                ContainerRunKind::CacheWarmUp,
             ),
         );
         pool.caches.warming.insert(
@@ -310,6 +339,7 @@ impl CoreRuntime {
             environment,
             volume,
             registries: self.package_registries.clone(),
+            packages,
         })
     }
 
@@ -366,11 +396,24 @@ impl CoreRuntime {
                 branch: warmed.branch.clone(),
                 commit: commit.clone(),
                 warmed_at_epoch_ms: now,
+                size_mb: end.size_mb,
             }),
             _ => self
                 .saved_run_cache(project_id)
                 .and_then(|saved| saved.current.clone()),
         };
+        let mut packages = self
+            .saved_run_cache(project_id)
+            .and_then(|saved| saved.packages.clone());
+        if let Some(packages) = &mut packages
+            && outcome == RunCacheWarmUpOutcome::Succeeded
+        {
+            // What did not come this time is not in there.
+            packages.kept = end.packages;
+        }
+        let builds = self
+            .saved_run_cache(project_id)
+            .and_then(|saved| saved.builds.clone());
         self.store
             .record_project_run_cache(
                 &self.write_authority,
@@ -385,6 +428,8 @@ impl CoreRuntime {
                         outcome,
                         commands: end.commands,
                     },
+                    packages,
+                    builds,
                 },
             )
             .map_err(crate::store_error)?;
@@ -426,6 +471,13 @@ impl CoreRuntime {
         {
             status["warmingSinceEpochMs"] = json!(warming.started_at_epoch_ms);
         }
+        let building = &self.playbook_evaluation.workspaces.caches.building;
+        if let Some(building) = building
+            .as_ref()
+            .filter(|build| build.project_id == project_id)
+        {
+            status["buildingSinceEpochMs"] = json!(building.since_epoch_ms);
+        }
         if let Some(cache) = self.saved_run_cache(project_id) {
             if let Some(current) = &cache.current {
                 status["current"] = json!({
@@ -433,6 +485,20 @@ impl CoreRuntime {
                     "commit": current.commit,
                     "warmedAtEpochMs": current.warmed_at_epoch_ms,
                 });
+                if let Some(size_mb) = current.size_mb {
+                    status["current"]["sizeMb"] = json!(size_mb);
+                }
+            }
+            if let Some(build) = cache.builds.as_ref().and_then(|kept| kept.current.as_ref()) {
+                let place = &build.place;
+                status["keptBuild"] = json!({
+                    "branch": place.branch,
+                    "commit": place.commit,
+                    "builtAtEpochMs": place.warmed_at_epoch_ms,
+                });
+                if let Some(size_mb) = place.size_mb {
+                    status["keptBuild"]["sizeMb"] = json!(size_mb);
+                }
             }
             status["lastWarmUp"] = json!(cache.last_warm_up);
         }
@@ -493,7 +559,18 @@ impl CoreRuntime {
         self.store
             .project_run_caches()
             .iter()
-            .filter_map(|cache| Some(cache.current.as_ref()?.volume.clone()))
+            .flat_map(|cache| {
+                let kept = cache.builds.as_ref().and_then(|kept| kept.current.as_ref());
+                let volumes = [cache.current.as_ref(), kept.map(|kept| &kept.place)];
+                volumes.into_iter().flatten()
+            })
+            .map(|place| place.volume.clone())
+            .chain(
+                pool.caches
+                    .building
+                    .iter()
+                    .map(|build| build.volume.clone()),
+            )
             .chain(pool.leases.values().filter_map(|lease| lease.cache.clone()))
             .chain(
                 pool.caches
@@ -512,7 +589,7 @@ impl CoreRuntime {
             .find(|environment| environment.project_id == project_id)
     }
 
-    fn saved_run_cache(&self, project_id: &str) -> Option<&ProjectRunCache> {
+    pub(super) fn saved_run_cache(&self, project_id: &str) -> Option<&ProjectRunCache> {
         self.store
             .project_run_caches()
             .iter()

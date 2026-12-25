@@ -1,7 +1,9 @@
-import type { PackageRegistryKind, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectEnvironmentLevel, ProjectEnvironmentWait, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpFailure, ProjectRunEnvironmentSetUpStep, ProjectRunEnvironmentToolDto, ProjectRunEnvironmentToolName } from "@termloop/contract/current";
+import type { PackageRegistryKind, ProjectEnvironmentAttemptDto, ProjectEnvironmentAutomationDto, ProjectEnvironmentLevel, ProjectEnvironmentWait, ProjectRunCacheDto, ProjectRunEnvironmentSetUpDto, ProjectRunEnvironmentSetUpFailure, ProjectRunEnvironmentSetUpStep, ProjectRunEnvironmentToolDto, ProjectRunEnvironmentToolName } from "@termloop/contract/current";
 import type { RunEnvironmentStatus } from "../state/run-environment.js";
 import { dockerDown, downTitle } from "./docker-down.js";
 import { cleanLine } from "./untrusted.js";
+import { formatAgo } from "./duration.js";
+import { formatMemory } from "./health-model.js";
 import { capitalized } from "./workflow-facts.js";
 
 const TOOLS: Record<ProjectRunEnvironmentToolName, string> = { node: "Node.js", npm: "npm", pnpm: "pnpm", yarn: "Yarn", rust: "Rust", python: "Python", pip: "pip", uv: "uv", go: "Go", dotnet: ".NET", java: "Java", maven: "Maven", gradle: "Gradle" };
@@ -168,14 +170,33 @@ function preparing(setUp: ProjectRunEnvironmentSetUpDto | undefined): Pick<Envir
 const PLAIN = { open: false, working: false, why: null, attempts: [], again: null, takeOver: false, agentRunId: null, docker: false, registry: null, since: null, needs: null, brief: null, note: null, tone: "waiting" } as const;
 const WORKS = { ...PLAIN, title: "Preparing…", open: true, working: true, tone: "evaluating", note: "It happens in Docker on the server. There is nothing for you to do." } as const;
 
-type Status = Pick<RunEnvironmentStatus, "automation" | "setUp"> & Partial<Pick<RunEnvironmentStatus, "runtime">>;
+type Status = Pick<RunEnvironmentStatus, "automation" | "setUp"> & Partial<Pick<RunEnvironmentStatus, "runtime" | "cache">>;
 
 /** Null on a server that does not prepare environments. */
 export function environmentState(status: Status): EnvironmentState | null {
-  const state = status.automation ? stateOf(status, status.automation) : null;
+  const state = status.automation ? withCache(stateOf(status, status.automation), status.cache) : null;
   // It works in its own step only: what comes after is the server's.
   const agentRunId = !state?.working || status.setUp?.step === "agent" ? status.setUp?.agentRunId : undefined;
   return state && agentRunId && !state.attempts.some((attempt) => attempt.agentRunId === agentRunId) ? { ...state, agentRunId } : state;
+}
+
+/** What the server does for later runs, while agents work as before. */
+function withCache(state: EnvironmentState, cache: ProjectRunCacheDto | undefined): EnvironmentState {
+  if (!cache || state.tone !== "passed") return state;
+  const { buildingSinceEpochMs: building, warmingSinceEpochMs: warming } = cache;
+  if (building !== undefined) return { ...state, brief: "Building for later runs", since: building, sentence: `${state.sentence} TermLoop is building the branch, so that later runs have less to build.` };
+  if (warming !== undefined) return { ...state, brief: "Downloading packages", since: warming, sentence: `${state.sentence} TermLoop is downloading packages for later runs.` };
+  return state;
+}
+
+/** What is kept for the Project's runs, how much and since when; null for nothing. */
+export function keptWords(cache: ProjectRunCacheDto | undefined, now: number): string | null {
+  const facts = (at: number, sizeMb: number | undefined) => `(${sizeMb ? `${formatMemory(sizeMb)}, ` : ""}${formatAgo(at, now)})`;
+  const kept = [
+    ...cache?.current ? [`packages ${facts(cache.current.warmedAtEpochMs, cache.current.sizeMb)}`] : [],
+    ...cache?.keptBuild ? [`a build of ${cleanLine(cache.keptBuild.branch, 80)} ${facts(cache.keptBuild.builtAtEpochMs, cache.keptBuild.sizeMb)}`] : [],
+  ];
+  return kept.length ? `Kept for later runs: ${kept.join(" and ")}.` : null;
 }
 
 function stateOf({ setUp, runtime }: Status, automation: ProjectEnvironmentAutomationDto): EnvironmentState {
