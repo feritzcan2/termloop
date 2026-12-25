@@ -168,6 +168,7 @@ impl ContainerRuntime {
             warn: self.warn.clone(),
             swept: Mutex::new(Some(server_id)),
             availability: Mutex::default(),
+            shown: super::shown::Shown::default(),
             measures: self.measures.clone(),
             gate: self.gate.clone(),
             layer_support: self.layer_support.clone(),

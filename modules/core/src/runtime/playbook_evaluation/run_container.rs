@@ -34,6 +34,7 @@ mod public_only;
 pub(crate) mod registry_relay;
 pub(crate) mod remaining;
 mod removal;
+mod shown;
 pub(crate) mod trial;
 
 use super::run_commands::{
@@ -314,6 +315,7 @@ pub struct ContainerRuntime {
     /// container starts before, so the sweep can never meet a live one.
     swept: Mutex<Option<String>>,
     availability: Mutex<Option<(Instant, ContainerRuntimeState)>>,
+    shown: shown::Shown,
     measures: Arc<Measures>,
     gate: Arc<MemoryGate>,
     layer_support: SharedLayerSupport,
@@ -355,6 +357,7 @@ impl ContainerRuntime {
             warn: Arc::new(|_| ()),
             swept: Mutex::default(),
             availability: Mutex::default(),
+            shown: shown::Shown::default(),
             measures: Arc::default(),
             gate: Arc::default(),
             layer_support: Arc::default(),
