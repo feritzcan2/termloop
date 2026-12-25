@@ -3047,14 +3047,12 @@
             "maxLength": 240
           }
         },
-        "knownFailures": {
-          "description": "What you saw fail on the tracked branch itself, one per line with the reason.",
+        "leftOut": {
+          "description": "Tests that every later run leaves out: only those that cannot run in this environment or fail without any change. TermLoop runs shownBy in a clean container of the tracked branch and refuses all of it when that works.",
           "type": "array",
           "maxItems": 6,
           "items": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 240
+            "$ref": "#/$defs/stepLeftOutInput"
           }
         },
         "hints": {
@@ -3066,6 +3064,60 @@
             "minLength": 1,
             "maxLength": 240
           }
+        }
+      }
+    },
+    "stepLeftOutInput": {
+      "x-codegen": true,
+      "x-codegen-name": "StepLeftOutInput",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "tests",
+        "count",
+        "reason",
+        "why",
+        "filter",
+        "shownBy"
+      ],
+      "properties": {
+        "tests": {
+          "description": "Their names, or the name of their group.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "count": {
+          "description": "How many tests that are.",
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 100000,
+          "x-rust-type": "u32"
+        },
+        "reason": {
+          "type": "string",
+          "enum": [
+            "cannotRunHere",
+            "failsAlready"
+          ]
+        },
+        "why": {
+          "description": "One short sentence, such as: They need a sign-in to a cloud service.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "filter": {
+          "description": "The text that leaves them out, exactly as it stands in one of commands.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "shownBy": {
+          "description": "One command that runs only these tests and ends with an error by itself on the tracked branch, with a limit for a test that hangs.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
         }
       }
     },
@@ -3529,7 +3581,7 @@
           "type": "boolean"
         },
         "ways": {
-          "description": "How an agent of the step does it: commands, needs, known failures, hints. Only when somebody asks to change that; it cannot change the question. With answer and kind it is about the pull request that action opens, else about the agent that answers. way replaces the current one, null removes it.",
+          "description": "How an agent of the step does it: commands, needs, what is left out, hints. leftOut may only lose entries. Only when somebody asks to change that; it cannot change the question. With answer and kind it is about the pull request that action opens, else about the agent that answers. way replaces the current one, null removes it.",
           "type": "array",
           "maxItems": 9,
           "items": {

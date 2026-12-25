@@ -167,7 +167,7 @@ impl StepWayOutcome {
 impl StepWayProof {
     /// Blocking, for as long as its commands take.
     pub fn execute(&self) -> StepWayOutcome {
-        StepWayOutcome(self.proof.repeats(&self.way.commands))
+        StepWayOutcome(self.proof.repeats(&self.way))
     }
 }
 
@@ -209,6 +209,7 @@ fn unusable(submission: &Submission) -> Option<String> {
                 proves_nothing(&command.command)
                     .map(|problem| format!("command {}: {problem}", index + 1))
             })
+            .or_else(|| super::left_out::shows_nothing(way))
     })
 }
 
@@ -642,6 +643,14 @@ impl CoreRuntime {
             return refused(&problem);
         }
         let place = run.place.clone();
+        let silent = submission
+            .way
+            .as_ref()
+            .zip(self.known_way(&place))
+            .and_then(|(way, known)| way.leaves_out_in_silence(&known.way));
+        if let Some(problem) = silent {
+            return refused(&problem);
+        }
         if let Some(lacks) = &submission.environment_lacks {
             let asked_before = self
                 .trial_at(&place)
@@ -681,18 +690,30 @@ impl CoreRuntime {
             .collect::<Vec<_>>()
             .join("\n");
         let number = journals.submission_begins(&run_id, &shown);
+        let seen_in = self
+            .step_helpers
+            .runs
+            .get(&run_id)
+            .map(|run| self.environment_identity(run.container.environment()));
         let run = self
             .step_helpers
             .runs
             .get_mut(&run_id)
             .ok_or(CoreError::CapabilityDenied)?;
+        let seen_at_commit = Some(run.proof.commit().to_owned());
         run.submitting = true;
         run.submissions += 1;
         Ok(StepWayCall::Proves(Box::new(StepWayProof {
             proof: run.proof.clone(),
             run_id,
             submission,
-            way,
+            // Said by the server alone.
+            way: PlaybookStepWay {
+                seen_at_commit,
+                seen_at_epoch_ms: Some(now),
+                seen_in,
+                ..way
+            },
             journals,
             number,
         })))
@@ -911,10 +932,16 @@ impl CoreRuntime {
                 .filter(|text| !text.is_empty())
         };
         let found_a_way = way.as_ref().is_some_and(|way| !way.commands.is_empty());
+        // Nobody proved again what it leaves out, so that comes back.
+        let known = if self.is_to_be_seen_again(&place.project_id, &step, trial, now) {
+            trial.way.clone().map(PlaybookStepWay::with_all_tests)
+        } else {
+            trial.way.clone()
+        };
         let mut trial = PlaybookStepTrial {
             technical: trial.technical
                 || (submission.ended_for_technical_reason && self.was_a_no(place)),
-            way: way.or_else(|| trial.way.clone()),
+            way: way.or(known).filter(|way| !way.is_empty()),
             proposal: text(submission.proposal),
             missing: None,
             since_epoch_ms: now,

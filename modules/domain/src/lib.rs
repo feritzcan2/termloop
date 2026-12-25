@@ -133,10 +133,11 @@ pub use agent_docker::{
     AGENT_DOCKER_FILE_MAX_BYTES, AgentDocker, AgentDockerNeed, AgentDockerNeedKind, AgentDockerRule,
 };
 pub use step_trial::{
-    PlaybookStepTrial, PlaybookStepTrialAction, PlaybookStepTrialState, PlaybookStepUsage,
-    PlaybookStepWay, PlaybookStepWayCommand, STEP_TECHNICAL_ENDS_MAX, STEP_TRIAL_REPEATS_MAX,
+    PlaybookStepLeftOut, PlaybookStepTrial, PlaybookStepTrialAction, PlaybookStepTrialState,
+    PlaybookStepUsage, PlaybookStepWay, PlaybookStepWayCommand, STEP_LEFT_OUT_HOLDS_MS,
+    STEP_LEFT_OUT_RENEWED_AFTER_MS, STEP_TECHNICAL_ENDS_MAX, STEP_TRIAL_REPEATS_MAX,
     STEP_TRIAL_TEXT_MAX_BYTES, STEP_WAY_COMMANDS_MAX, STEP_WAY_LINE_MAX_BYTES, STEP_WAY_LINES_MAX,
-    StepHelpRecord, StepHelpState, step_trial_action,
+    StepHelpRecord, StepHelpState, StepLeftOutReason, step_trial_action,
 };
 mod environment_automation;
 pub use environment_automation::{

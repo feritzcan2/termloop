@@ -701,16 +701,26 @@ impl CoreRuntime {
             _ => None,
         };
         set("actionName", action.map(|name| json!(short(name))));
-        let trial = match run {
-            AgentRun::Check(run) => run.trial || self.is_first_run(run),
-            AgentRun::Action(run) => run.trial || self.is_first_action(run),
+        // Of these the answer counts, unlike of one a person tried.
+        let is_first = match run {
+            AgentRun::Check(run) => self.is_first_run(run),
+            AgentRun::Action(run) => self.is_first_action(run),
             AgentRun::Work(run) => runs
                 .asked_by(run)
-                .is_some_and(|action| action.trial || self.is_first_action(action)),
+                .is_some_and(|action| self.is_first_action(action)),
+            _ => false,
+        };
+        let trial = match run {
+            AgentRun::Check(run) => run.trial,
+            AgentRun::Action(run) => run.trial,
+            AgentRun::Work(run) => runs.asked_by(run).is_some_and(|action| action.trial),
             _ => false,
         };
         if trial {
             set("trial", Some(json!(true)));
+        }
+        if is_first {
+            set("first", Some(json!(true)));
         }
         set("now", self.run_now(run));
         set("unbuilt", unbuilt.map(|level| json!(level)));

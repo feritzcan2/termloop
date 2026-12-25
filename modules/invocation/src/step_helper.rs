@@ -37,7 +37,13 @@ pub struct ToldStepWay {
 
 impl ToldStepWay {
     fn as_json(&self) -> String {
-        let mut told = serde_json::to_value(&self.way).expect("a way serializes");
+        let mut told = serde_json::to_value(termloop_domain::PlaybookStepWay {
+            // For the server alone.
+            seen_at_epoch_ms: None,
+            seen_in: None,
+            ..self.way.clone()
+        })
+        .expect("a way serializes");
         if let Some(seconds) = self.usage.seconds {
             told["usualSeconds"] = seconds.into();
         }
@@ -150,7 +156,7 @@ fn run_lines(run: &StepHelperRun) -> String {
 }
 
 /// The names of the asset's values, in the order it uses them.
-const VALUES: [&str; 14] = [
+const VALUES: [&str; 17] = [
     "step",
     "run",
     "known",
@@ -160,10 +166,13 @@ const VALUES: [&str; 14] = [
     "network",
     "allowed_hosts",
     "docker",
+    "architecture",
     "command_seconds",
     "commands_max",
     "setup_status",
     "setup_results",
+    "proved_commands",
+    "proved_advice",
     "known_failures",
 ];
 
@@ -258,6 +267,34 @@ mod tests {
         let last = shown.last().unwrap();
         assert!(last["command"].as_str().unwrap().contains("-- 49"));
         assert!(!last["outputEnd"].as_str().unwrap().contains('\u{202e}'));
+    }
+
+    #[test]
+    fn a_later_run_is_told_what_to_leave_out_and_to_say_so() {
+        let told = ToldStepWay {
+            way: termloop_domain::PlaybookStepWay {
+                left_out: vec![termloop_domain::PlaybookStepLeftOut {
+                    tests: "Storage client tests".into(),
+                    count: 7,
+                    reason: termloop_domain::StepLeftOutReason::CannotRunHere,
+                    why: "They need a sign-in to a cloud service.".into(),
+                    filter: "--filter Category!=Cloud".into(),
+                    shown_by: "dotnet test --filter Category=Cloud".into(),
+                }],
+                seen_at_commit: Some("a".repeat(40)),
+                ..Default::default()
+            },
+            usage: Default::default(),
+        };
+        let (template, bindings) = step_way_section(Some(&told)).unwrap();
+        let way = &bindings[0].1;
+        assert!(way.contains(r#""reason":"cannotRunHere""#));
+        assert!(way.contains(r#""filter":"--filter Category!=Cloud""#));
+        assert!(way.contains(&"a".repeat(40)));
+        let body = template.body();
+        assert!(body.contains("Leaving them out is never a pass."));
+        assert!(body.contains("whether the repository's own CI ran"));
+        assert!(body.contains("When the change itself touches these"));
     }
 
     #[test]

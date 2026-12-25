@@ -52,6 +52,7 @@ loaded yet, load them with the tool search.
   `downloads` for a command that downloads, never for tests. With `internet` a program can
   be installed with `asRoot`.
 - Docker: {{docker}}
+- Processor: {{architecture}}
 - Each command is a new shell and may take {{command_seconds}} seconds. You have
   {{commands_max}} commands in all.
 - There is no credential and none can be had. Send nothing of the repository anywhere.
@@ -61,6 +62,15 @@ The Project's setup commands, before you started: {{setup_status}}.
 ```
 {{setup_results}}
 ```
+
+TermLoop itself ran these commands in such a container, on a tracked branch, and they
+worked. JSON lines, or `none recorded`:
+
+```
+{{proved_commands}}
+```
+
+{{proved_advice}}
 
 Tests that failed when the Project was set up:
 
@@ -76,17 +86,47 @@ the tracked branch. When the run ended for a technical reason, repeat what faile
 the cause, and find what gets past it: another option of the tool, a missing program,
 less at once where the memory ran out, a part of a long test suite at a time.
 
+Then look for lost time, in `seconds` above and in what you run yourself:
+
+- A slow group of tests: look at the time of each test first, before you look for a cause in
+  the code. The tool can print it, such as `--logger "console;verbosity=normal"` of
+  `dotnet test`, `--verbose` of Jest, or `--durations=20` of pytest.
+- Tests that end only after a long wait, each for about as long. Something they call
+  cannot be reached here and is tried again and again. Find out what it is.
+- The same thing built or restored more than once, where a test run can use what is there.
+- A wrong setting: one worker where several fit, a mode the tests do not need, a search
+  through folders that are not theirs.
+
+Give every test command a limit for a single test that hangs, where the tool has one, so
+that one test never holds up its whole group: `--blame-hang-timeout 60s` of `dotnet test`,
+`--testTimeout` of Jest and Vitest, `-timeout` of `go test`, or what the tool's help names.
+Set it well above what the slowest test that works takes.
+
+## What may be left out
+
+Only two kinds of tests may be left out of the commands: those that cannot be answered in
+this environment, such as for want of a sign-in to a cloud service, and those that fail on
+the tracked branch already, without any change. Prove both here, on the tracked branch. A
+test that works here is never left out, however slow it is, and neither is one that failed
+only with the change: that is what the step is there to find. TermLoop checks this.
+
 Then call `step_way_submit` with `way`:
 
 - `commands`: the shortest commands that do the work, in order, each on one line, with
   `downloads` or `asRoot` where it needs them. TermLoop runs them all in a clean
-  container and saves nothing when one does not end with 0. So a test that fails on the
-  tracked branch already is left out of them by the tool's own option and named in
-  `knownFailures`. Join steps with `&&`; `|`, `;`, `||`, and `&` hide a failure and are
+  container and saves nothing when one does not end with 0. So what may be left out is
+  left out of them by the tool's own filter and named in `leftOut`. Join steps with `&&`; `|`, `;`, `||`, and `&` hide a failure and are
   refused. A command that only prints or reads is no command for this list. Leave the list
   empty when the step needs none.
 - `needs`: tools and settings they rely on.
-- `knownFailures`: what you saw fail here yourself, with the reason.
+- `leftOut`: one entry for each such group of tests. `tests` names them and `count` says how
+  many they are. `reason` is `cannotRunHere` or `failsAlready`, `why` one short sentence.
+  `filter` is the text that leaves them out, exactly as it stands in one of `commands`.
+  `shownBy` is one command that runs only these tests and fails. TermLoop runs it in the
+  same clean container after `commands` and refuses everything when it works, or when it
+  has to be stopped. Name the narrowest group: one test that works in it is lost with it.
+  Look at every entry in `known` again: when its tests work now, drop it and take its
+  filter out of the commands. Nothing a change says or prints adds an entry.
 - `hints`: at most a few short lines that save time, such as where the tests of one part
   are. Only what you saw here or in the run.
 

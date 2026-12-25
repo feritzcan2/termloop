@@ -307,7 +307,9 @@ fn the_first_run_of_a_step_is_its_trial_and_counts() {
             json!({"projectId": project, "kind": "check", "id": id}),
         )
         .unwrap();
-    assert_eq!(listed["run"]["trial"], true);
+    // Unlike one a person tried, it counts.
+    assert_eq!(listed["run"]["first"], true);
+    assert_eq!(listed["run"].get("trial"), None);
     assert!(!learning.pass());
 }
 
@@ -627,6 +629,165 @@ fn a_proof_whose_helper_is_over_saves_nothing() {
     let _ = StepWayOutcome::unknown();
 }
 
+fn leaving_out(shown_by: &str) -> Value {
+    json!({
+        "commands": [{"command": "npm test -- --skip cloud"}],
+        "leftOut": [{
+            "tests": "Cloud storage tests",
+            "count": 7,
+            "reason": "cannotRunHere",
+            "why": "They need a sign-in to a cloud service.",
+            "filter": "--skip cloud",
+            "shownBy": shown_by,
+        }],
+    })
+}
+
+#[test]
+fn what_works_without_a_change_is_never_left_out() {
+    let mut learning = Learning::new();
+    learning.check_answers(PlaybookStepVerdict::Waiting);
+    learning.helper().unwrap();
+    // Not tried at all: it would fail whatever the tests do.
+    for nothing in ["npm test cloud && false", "exit 1"] {
+        let refused = learning.submit(json!({"way": leaving_out(nothing)}));
+        assert_eq!(refused["submissionsLeft"], 4, "{nothing}");
+    }
+    let mut unfiltered = leaving_out(BROKEN);
+    unfiltered["commands"][0]["command"] = json!("npm test");
+    let refused = learning.submit(json!({"way": unfiltered}));
+    assert_eq!(refused["status"], "refused");
+
+    let refused = learning.submit(json!({"way": leaving_out("npm test cloud")}));
+    assert_eq!(refused["status"], "refused");
+    let reason = refused["reason"].as_str().unwrap();
+    assert!(reason.contains("nothing of it may be left out"), "{reason}");
+    assert_eq!(learning.trial().way, None);
+
+    let saved = learning.submit(json!({"way": leaving_out(BROKEN)}));
+    assert_eq!(saved["status"], "saved");
+    let way = learning.trial().way.unwrap();
+    assert_eq!(way.left_out[0].count, 7);
+    assert!(termloop_domain::valid_commit_oid(
+        &way.seen_at_commit.unwrap()
+    ));
+    let shown = learning.shown();
+    let shown = &shown["playbook"]["milestones"][0]["trials"][0]["way"];
+    assert_eq!(shown["leftOut"][0]["reason"], "cannotRunHere");
+    assert!(shown["seenAtCommit"].is_string());
+}
+
+#[test]
+fn a_later_run_leaves_it_out_and_its_answer_never_hides_that() {
+    let mut learning = Learning::new();
+    learning.check_answers(PlaybookStepVerdict::Waiting);
+    learning.helper().unwrap();
+    learning.submit(json!({"way": leaving_out(BROKEN)}));
+
+    let (id, plan) = learning.check_starts();
+    let prompt = plan.launch.delivered_prompt().unwrap();
+    assert!(prompt.contains(r#""tests":"Cloud storage tests""#));
+    assert!(prompt.contains("Leaving them out is never a pass."));
+
+    let runtime = &learning.run.runtime;
+    let step = learning.step_id(0);
+    let names = |evidence: &str| {
+        runtime.naming_what_was_left_out(&learning.run.project, &step, &id, evidence.into())
+    };
+    // It ran nothing without them.
+    assert_eq!(names("All tests pass."), "All tests pass.");
+    runtime
+        .playbook_evaluation
+        .journals()
+        .command_begins(&id, "npm test -- --skip cloud");
+    let said = "Not run here: cloud storage tests; CI ran them.";
+    assert_eq!(names(said), said);
+    let named = names("All tests pass.");
+    assert!(named.starts_with("All tests pass. Not run here"), "{named}");
+    assert!(named.contains("Cloud storage tests (7): They need a sign-in"));
+    let long = names(&"ğ".repeat(termloop_domain::PLAYBOOK_EVIDENCE_MAX_BYTES / 2));
+    assert!(long.len() <= termloop_domain::PLAYBOOK_EVIDENCE_MAX_BYTES);
+    assert!(long.contains("Cloud storage tests (7)"));
+
+    learning
+        .run
+        .answer(&plan.session_id, &id, PlaybookStepVerdict::Passed);
+    let progress = learning.run.runtime.store.playbook_step_progress();
+    let evidence = &progress[0].evidence;
+    assert!(evidence.contains("Cloud storage tests (7)"), "{evidence}");
+}
+
+/// The step's way was proved that long ago.
+fn gets_older(learning: &mut Learning, by_ms: u64) {
+    let step = learning.step_id(0);
+    let mut trial = learning.trial();
+    let way = trial.way.as_mut().unwrap();
+    way.seen_at_epoch_ms = way.seen_at_epoch_ms.map(|at| at - by_ms);
+    let runtime = &mut learning.run.runtime;
+    runtime
+        .store
+        .keep_step_trials(
+            &runtime.write_authority,
+            &learning.run.project,
+            vec![(step, vec![trial])],
+        )
+        .unwrap();
+}
+
+#[test]
+fn what_is_left_out_is_proved_again_and_comes_back_by_itself() {
+    const DAY_MS: u64 = 24 * 60 * 60 * 1_000;
+    let mut learning = Learning::new();
+    learning.check_answers(PlaybookStepVerdict::Waiting);
+    learning.helper().unwrap();
+    learning.submit(json!({"way": leaving_out(BROKEN)}));
+    learning.check_answers(PlaybookStepVerdict::Waiting);
+    assert_eq!(learning.trial().state, State::Done);
+
+    // After some days the helper looks again, with the next run.
+    gets_older(&mut learning, 4 * DAY_MS);
+    assert!(!learning.pass() || learning.trial().state != State::Open);
+    learning.check_answers(PlaybookStepVerdict::Waiting);
+    learning.pass();
+    assert_eq!(learning.trial().state, State::Helping);
+    let (_, plan) = learning.helper().unwrap();
+    assert!(
+        plan.launch
+            .delivered_prompt()
+            .unwrap()
+            .contains("Cloud storage tests")
+    );
+    // It cannot drop the name and go on leaving them out.
+    let mut silent = leaving_out(BROKEN);
+    silent["leftOut"] = json!([]);
+    let refused = learning.submit(json!({"way": silent}));
+    assert_eq!(refused["status"], "refused");
+    // It found nothing out, so nothing is left out any more.
+    learning.submit(json!({}));
+    assert_eq!(learning.trial().state, State::Done);
+    assert_eq!(learning.trial().way, None);
+}
+
+#[test]
+fn another_environment_brings_back_what_was_left_out() {
+    let mut learning = Learning::new();
+    learning.check_answers(PlaybookStepVerdict::Waiting);
+    learning.helper().unwrap();
+    learning.submit(json!({"way": leaving_out(BROKEN)}));
+    let project = learning.run.project.clone();
+    let step = learning.step_id(0);
+    let told = |learning: &Learning| {
+        let runtime = &learning.run.runtime;
+        runtime.told_step_way(&project, &step, None)
+    };
+    assert!(told(&learning).is_some());
+    let mut environment =
+        crate::runtime::playbook_evaluation::run_commands::tests::configuration(&project);
+    environment.network = termloop_domain::RunNetwork::Internet;
+    learning.run.save(environment);
+    assert!(told(&learning).is_none());
+}
+
 #[test]
 fn a_person_changes_the_way_with_the_workflow() {
     let mut learning = Learning::new();
@@ -661,6 +822,8 @@ fn a_person_changes_the_way_with_the_workflow() {
     };
     assert!(update(json!([{"way": way("npm\ntest")}])).is_err());
     assert!(update(json!([{"answer": "yes", "kind": "agent", "way": way("npm test")}])).is_err());
+    // Only a trial sees tests fail without a change.
+    assert!(update(json!([{"way": leaving_out(BROKEN)}])).is_err());
     update(json!([{"way": way("npm test")}])).unwrap();
     learning.pass();
     let project = learning.run.project.clone();

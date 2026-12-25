@@ -794,6 +794,7 @@ impl CoreRuntime {
             )));
         }
         let waiting_kind = waiting_on.as_ref().map(|waiting_on| waiting_on.kind);
+        let evidence = self.with_what_was_left_out(check_id, evidence);
         let blocked = (verdict == termloop_domain::PlaybookStepVerdict::Blocked)
             .then(|| (evidence.clone(), criteria.clone()));
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
@@ -875,6 +876,7 @@ impl CoreRuntime {
         criteria: Vec<termloop_domain::PlaybookCriterionCheck>,
     ) -> Result<Value, CoreError> {
         self.stage_playbook_evaluation_criteria(token, check_id, criteria)?;
+        let evidence = self.with_what_was_left_out(check_id, evidence);
         self.finish_playbook_evaluation_report(token, check_id, |runtime, evaluation, now| {
             if runtime.is_step_trial(check_id) {
                 return runtime.finish_step_trial(check_id, Outcome::Rewound, evidence, now);
@@ -892,6 +894,18 @@ impl CoreRuntime {
                 now,
             )
         })
+    }
+
+    fn with_what_was_left_out(&self, check_id: &str, evidence: String) -> String {
+        let evaluation = self.playbook_evaluation.evaluations.get(check_id);
+        let Some((evaluation, step_id)) = evaluation.and_then(|evaluation| {
+            let step_id = evaluation.assignment["step"]["milestoneId"].as_str()?;
+            Some((evaluation, step_id))
+        }) else {
+            return evidence;
+        };
+        let project_id = &evaluation.capability.project_id;
+        self.naming_what_was_left_out(project_id, step_id, check_id, evidence)
     }
 
     /// Holds the report's criteria on its own authenticated evaluation so the

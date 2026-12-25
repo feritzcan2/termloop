@@ -15,6 +15,11 @@ use crate::{
 pub const STEP_WAY_COMMANDS_MAX: usize = 8;
 pub const STEP_WAY_LINES_MAX: usize = 6;
 pub const STEP_WAY_LINE_MAX_BYTES: usize = 240;
+pub const STEP_LEFT_OUT_TESTS_MAX: u32 = 100_000;
+/// After this long the helper proves again what is left out.
+pub const STEP_LEFT_OUT_RENEWED_AFTER_MS: u64 = 3 * 24 * 60 * 60 * 1_000;
+/// After this long nothing is left out any more that was not proved again.
+pub const STEP_LEFT_OUT_HOLDS_MS: u64 = 7 * 24 * 60 * 60 * 1_000;
 /// One sentence for people, such as what is missing.
 pub const STEP_TRIAL_TEXT_MAX_BYTES: usize = 600;
 /// How often the server runs a step again for one change to finish its trial.
@@ -42,6 +47,73 @@ pub struct PlaybookStepWayCommand {
     pub as_root: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum StepLeftOutReason {
+    /// Nobody can answer them in the Project's environment.
+    CannotRunHere,
+    /// They fail on the tracked branch as well.
+    FailsAlready,
+}
+
+/// Tests that later runs leave out from the start, and say so. The server saw
+/// them fail on the tracked branch, and the way's commands work without them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PlaybookStepLeftOut {
+    /// Their names, or that of their group.
+    pub tests: String,
+    pub count: u32,
+    pub reason: StepLeftOutReason,
+    /// In one short sentence.
+    pub why: String,
+    /// The text in the way's commands that leaves them out.
+    pub filter: String,
+    /// Runs only them, and does not end with 0 while the reason stands.
+    pub shown_by: String,
+}
+
+impl PlaybookStepLeftOut {
+    /// Whether this command ran without them.
+    pub fn is_left_out_by(&self, command: &str) -> bool {
+        command.contains(&self.filter)
+    }
+
+    fn problem(&self, commands: &[PlaybookStepWayCommand]) -> Option<String> {
+        let texts = [&self.tests, &self.why, &self.filter];
+        if !texts
+            .into_iter()
+            .all(|text| crate::valid_environment_text(text, STEP_WAY_LINE_MAX_BYTES))
+        {
+            return Some(format!(
+                "leftOut: tests, why, and filter are one line of 1 to {STEP_WAY_LINE_MAX_BYTES} bytes each"
+            ));
+        }
+        if self.count == 0 || self.count > STEP_LEFT_OUT_TESTS_MAX {
+            return Some("leftOut: count is the number of tests".into());
+        }
+        if let Some(problem) = command_problem("leftOut.shownBy", &self.shown_by) {
+            return Some(problem);
+        }
+        if self.is_left_out_by(&self.shown_by) {
+            return Some("leftOut: shownBy runs only what is left out, so without filter".into());
+        }
+        (!commands
+            .iter()
+            .any(|command| self.is_left_out_by(&command.command)))
+        .then(|| "leftOut: filter has to stand in one of the commands, word for word".into())
+    }
+}
+
+fn command_problem(name: &str, command: &String) -> Option<String> {
+    crate::run_environment::commands_problem(name, std::slice::from_ref(command)).or_else(|| {
+        command
+            .chars()
+            .any(is_unsafe_display_character)
+            .then(|| format!("{name}: plain characters only"))
+    })
+}
+
 /// How a step is best done. Its commands were run by the server or accepted
 /// by an admin; its lines are words of an agent or an admin.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -53,9 +125,17 @@ pub struct PlaybookStepWay {
     /// Tools and settings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub needs: Vec<String>,
-    /// What fails on the tracked branch already.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub known_failures: Vec<String>,
+    pub left_out: Vec<PlaybookStepLeftOut>,
+    /// The commit of the tracked branch the server saw that at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_at_commit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_at_epoch_ms: Option<u64>,
+    /// Stands for the environment it was seen in: another one may answer what
+    /// that one could not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_in: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hints: Vec<String>,
 }
@@ -71,19 +151,18 @@ impl PlaybookStepWay {
             return Some(format!("commands: at most {STEP_WAY_COMMANDS_MAX}"));
         }
         for command in &self.commands {
-            let command = std::slice::from_ref(&command.command);
-            if let Some(problem) = crate::run_environment::commands_problem("commands", command) {
+            if let Some(problem) = command_problem("commands", &command.command) {
                 return Some(problem);
             }
-            if command[0].chars().any(is_unsafe_display_character) {
-                return Some("commands: plain characters only".into());
-            }
         }
-        for (name, lines) in [
-            ("needs", &self.needs),
-            ("knownFailures", &self.known_failures),
-            ("hints", &self.hints),
-        ] {
+        if self.left_out.len() > STEP_WAY_LINES_MAX {
+            return Some(format!("leftOut: at most {STEP_WAY_LINES_MAX}"));
+        }
+        let problem = |left_out: &PlaybookStepLeftOut| left_out.problem(&self.commands);
+        if let Some(problem) = self.left_out.iter().find_map(problem) {
+            return Some(problem);
+        }
+        for (name, lines) in [("needs", &self.needs), ("hints", &self.hints)] {
             if lines.len() > STEP_WAY_LINES_MAX
                 || !lines
                     .iter()
@@ -97,14 +176,79 @@ impl PlaybookStepWay {
         None
     }
 
+    /// Whether what is left out has to be proved again.
+    pub fn is_to_be_seen_again(&self, environment: &str, now: u64) -> bool {
+        !self.left_out.is_empty()
+            && !self.was_seen_within(STEP_LEFT_OUT_RENEWED_AFTER_MS, environment, now)
+    }
+
+    /// Whether runs may still leave out what it leaves out.
+    pub fn holds(&self, environment: &str, now: u64) -> bool {
+        self.left_out.is_empty() || self.was_seen_within(STEP_LEFT_OUT_HOLDS_MS, environment, now)
+    }
+
+    fn was_seen_within(&self, max_ms: u64, environment: &str, now: u64) -> bool {
+        self.seen_in.as_deref() == Some(environment)
+            && self
+                .seen_at_epoch_ms
+                .is_some_and(|at| now.saturating_sub(at) <= max_ms)
+    }
+
+    /// The same with every test back in: no command leaves one out.
+    pub fn with_all_tests(mut self) -> Self {
+        let left_out = std::mem::take(&mut self.left_out);
+        self.commands.retain(|command| {
+            !left_out
+                .iter()
+                .any(|left_out| left_out.is_left_out_by(&command.command))
+        });
+        Self {
+            seen_at_commit: None,
+            seen_at_epoch_ms: None,
+            seen_in: None,
+            ..self
+        }
+    }
+
+    /// What `before` left out by name and this one still does without a word.
+    pub fn leaves_out_in_silence(&self, before: &Self) -> Option<String> {
+        before
+            .left_out
+            .iter()
+            .filter(|known| {
+                !self
+                    .left_out
+                    .iter()
+                    .any(|left_out| left_out.filter == known.filter)
+            })
+            .find(|known| {
+                self.commands
+                    .iter()
+                    .any(|command| known.is_left_out_by(&command.command))
+            })
+            .map(|known| {
+                format!(
+                    "leftOut: \"{}\" is no longer named, but a command still leaves it out",
+                    known.tests
+                )
+            })
+    }
+
     /// Every text of it.
     pub fn texts(&self) -> impl Iterator<Item = &String> {
         self.commands
             .iter()
             .map(|command| &command.command)
             .chain(&self.needs)
-            .chain(&self.known_failures)
             .chain(&self.hints)
+            .chain(self.left_out.iter().flat_map(|left_out| {
+                [
+                    &left_out.tests,
+                    &left_out.why,
+                    &left_out.filter,
+                    &left_out.shown_by,
+                ]
+            }))
     }
 }
 
@@ -239,7 +383,18 @@ impl PlaybookStepTrial {
             && self.task_id.as_deref().is_none_or(id)
             && sentence(&self.missing)
             && sentence(&self.proposal)
-            && self.way.as_ref().is_none_or(|way| way.problem().is_none())
+            && self.way.as_ref().is_none_or(|way| {
+                way.problem().is_none()
+                    && way
+                        .seen_at_commit
+                        .as_deref()
+                        .is_none_or(crate::valid_commit_oid)
+                    && way.seen_in.as_deref().is_none_or(id)
+                    && (way.left_out.is_empty()
+                        || (way.seen_at_commit.is_some()
+                            && way.seen_at_epoch_ms.is_some()
+                            && way.seen_in.is_some()))
+            })
     }
 }
 
@@ -340,6 +495,64 @@ mod tests {
             ..PlaybookStepWay::default()
         };
         assert!(many.problem().is_some());
+    }
+
+    #[test]
+    fn what_is_left_out_is_named_and_left_out_by_the_commands() {
+        let left_out = PlaybookStepLeftOut {
+            tests: "The tests of the storage client".into(),
+            count: 7,
+            reason: StepLeftOutReason::CannotRunHere,
+            why: "They need a sign-in to a cloud service.".into(),
+            filter: "--filter Category!=Cloud".into(),
+            shown_by: "dotnet test --filter Category=Cloud".into(),
+        };
+        let way = |left_out: PlaybookStepLeftOut| PlaybookStepWay {
+            commands: vec![PlaybookStepWayCommand {
+                command: "dotnet test --filter Category!=Cloud".into(),
+                downloads: false,
+                as_root: false,
+            }],
+            left_out: vec![left_out],
+            ..PlaybookStepWay::default()
+        };
+        assert_eq!(way(left_out.clone()).problem(), None);
+        let changed = |change: &dyn Fn(&mut PlaybookStepLeftOut)| {
+            let mut left_out = left_out.clone();
+            change(&mut left_out);
+            way(left_out).problem()
+        };
+        assert!(changed(&|value| value.tests.clear()).is_some());
+        assert!(changed(&|value| value.count = 0).is_some());
+        assert!(changed(&|value| value.filter = "--filter Other".into()).is_some());
+        assert!(changed(&|value| value.shown_by = "a\nb".into()).is_some());
+        assert!(changed(&|value| value.shown_by.push_str(" --filter Category!=Cloud")).is_some());
+
+        // Nothing is left out that the server did not see fail somewhere.
+        let mut trial = PlaybookStepTrial::open(None, "a".into(), 1);
+        trial.way = Some(way(left_out.clone()));
+        assert!(!trial.is_valid());
+        let known = trial.way.as_mut().unwrap();
+        known.seen_at_commit = Some("a".repeat(40));
+        known.seen_at_epoch_ms = Some(1_000);
+        known.seen_in = Some("one".into());
+        assert!(trial.is_valid());
+
+        // It gets old, and another environment may answer it.
+        let known = trial.way.unwrap();
+        let later = 1_000 + STEP_LEFT_OUT_RENEWED_AFTER_MS + 1;
+        assert!(!known.is_to_be_seen_again("one", 2_000));
+        assert!(known.is_to_be_seen_again("one", later) && known.holds("one", later));
+        assert!(!known.holds("one", 1_001 + STEP_LEFT_OUT_HOLDS_MS));
+        assert!(known.is_to_be_seen_again("two", 2_000) && !known.holds("two", 2_000));
+        let silent = PlaybookStepWay {
+            left_out: vec![],
+            ..known.clone()
+        };
+        assert!(silent.leaves_out_in_silence(&known).is_some());
+        assert!(known.leaves_out_in_silence(&known).is_none());
+        let all = known.with_all_tests();
+        assert!(all.is_empty(), "{all:?}");
     }
 
     #[test]

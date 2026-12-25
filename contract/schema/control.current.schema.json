@@ -6641,6 +6641,7 @@
         "stepTitle": { "type": "string", "minLength": 1, "maxLength": 1000 },
         "actionName": { "description": "What a step's action does, as the step named it.", "type": "string", "minLength": 1, "maxLength": 400 },
         "trial": { "description": "True for a check that only tried its step, so that nothing followed from it, and for an action a person tried.", "type": "boolean" },
+        "first": { "description": "True for the trial of its step's agent: its own first run, which counts like any other.", "type": "boolean" },
         "workState": { "description": "Only for work: the state agentWork.cancel expects.", "$ref": "#/$defs/agentWorkState" },
         "requestId": { "description": "Only for a request's turn, like the next two. The request may be forgotten.", "type": "string", "minLength": 1, "maxLength": 256 },
         "channelName": { "description": "Where the request was made. Untrusted.", "type": "string", "minLength": 1, "maxLength": 256 },
@@ -22431,7 +22432,7 @@
       "description": "How a step is best done, as later runs of its agent are told. It never changes what the step asks. Untrusted text.",
       "type": "object",
       "additionalProperties": false,
-      "required": ["commands", "needs", "knownFailures", "hints"],
+      "required": ["commands", "needs", "leftOut", "hints"],
       "properties": {
         "commands": {
           "description": "In order.",
@@ -22440,8 +22441,25 @@
           "items": { "$ref": "#/$defs/playbookStepWayCommandDto" }
         },
         "needs": { "description": "Tools and settings.", "type": "array", "maxItems": 6, "items": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 } },
-        "knownFailures": { "description": "What fails on the tracked branch already.", "type": "array", "maxItems": 6, "items": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 } },
+        "leftOut": { "description": "Tests every run leaves out and names. A person may only take entries away.", "type": "array", "maxItems": 6, "items": { "$ref": "#/$defs/playbookStepLeftOutDto" } },
+        "seenAtCommit": { "description": "The commit of the tracked branch the server saw all of it at. Ignored when sent.", "type": "string", "pattern": "^([0-9a-f]{40}|[0-9a-f]{64})$" },
         "hints": { "type": "array", "maxItems": 6, "items": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 } }
+      }
+    },
+    "playbookStepLeftOutDto": {
+      "x-codegen": true,
+      "x-codegen-name": "PlaybookStepLeftOutDto",
+      "description": "Tests that cannot be answered here, or fail without a change as well. The server saw shownBy fail on the tracked branch. Untrusted text.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tests", "count", "reason", "why", "filter", "shownBy"],
+      "properties": {
+        "tests": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 },
+        "count": { "type": "integer", "minimum": 1, "maximum": 100000, "x-rust-type": "u32" },
+        "reason": { "type": "string", "enum": ["cannotRunHere", "failsAlready"] },
+        "why": { "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 },
+        "filter": { "description": "The text in the commands that leaves them out.", "type": "string", "minLength": 1, "maxLength": 240, "x-utf8-max-bytes": 240 },
+        "shownBy": { "type": "string", "minLength": 1, "maxLength": 1000, "x-utf8-max-bytes": 1000 }
       }
     },
     "playbookStepWayCommandDto": {

@@ -4,14 +4,16 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use termloop_domain::PlaybookStepWayCommand;
+use termloop_domain::{PlaybookStepLeftOut, PlaybookStepWay, PlaybookStepWayCommand};
 
 use super::{
     ContainerRuntime, EvaluationWorkspace, EvaluationWorkspaceFailure, EvaluationWorkspacePlan,
     EvaluationWorkspaceProvider, EvaluationWorkspaceRequest, OwnDocker, PreparedEvaluation,
     ProjectRunEnvironment, RunCacheMount, RunContainerRequest,
 };
-use termloop_teams_containers::{CommandUser, PreparedRun, RunCommandRefusal, RunContainerFailure};
+use termloop_teams_containers::{
+    CommandUser, PreparedRun, RunCommandOutput, RunCommandRefusal, RunContainerFailure,
+};
 
 #[derive(Clone)]
 pub(crate) struct ProofRun {
@@ -76,14 +78,26 @@ impl EvaluationWorkspacePlan {
 }
 
 impl ProofRun {
-    /// Runs the commands in order, each of which has to end with 0. Blocking,
-    /// for as long as they take.
-    pub(crate) fn repeats(&self, commands: &[PlaybookStepWayCommand]) -> Result<(), Unproven> {
+    /// The commit all of it is about.
+    pub(crate) fn commit(&self) -> &str {
+        &self.workspace.commit
+    }
+
+    /// Runs the commands in order, each of which has to end with 0, and then
+    /// what is left out, which has to fail here as well. Blocking, for as long
+    /// as they take.
+    pub(crate) fn repeats(&self, way: &PlaybookStepWay) -> Result<(), Unproven> {
         let started = self.start().map_err(|_| Unproven::NotTried)?;
-        let result = commands
+        let result = way
+            .commands
             .iter()
             .enumerate()
-            .try_for_each(|(index, command)| Self::repeat(&started, index, command));
+            .try_for_each(|(index, command)| Self::repeat(&started, index, command))
+            .and_then(|()| {
+                way.left_out
+                    .iter()
+                    .try_for_each(|left_out| Self::fails_too(&started, left_out))
+            });
         started.container.remove();
         self.containers.take_measured(&self.request.run_id);
         result
@@ -115,18 +129,7 @@ impl ProofRun {
             CommandUser::OwnWithoutProxy
         };
         let number = index + 1;
-        let output = run
-            .container
-            .run_unseen(&command.command, None, user)
-            .map_err(|refusal| match refusal {
-                RunCommandRefusal::NoRoot
-                | RunCommandRefusal::DiskLimit
-                | RunCommandRefusal::TimeLimit => Unproven::Failed {
-                    reason: format!("Command {number} did not run in a clean container: {refusal}"),
-                    output: None,
-                },
-                _ => Unproven::NotTried,
-            })?;
+        let output = Self::run(run, &command.command, user, &format!("Command {number}"))?;
         let problem = match output.exit_code {
             Some(0) => return Ok(()),
             Some(code) => format!("ended with {code}"),
@@ -136,5 +139,45 @@ impl ProofRun {
             reason: format!("Command {number} {problem} in a clean container of the same commit."),
             output: Some(output.output),
         })
+    }
+
+    /// What works on the tracked branch is never left out: it would hide what
+    /// a change breaks.
+    fn fails_too(run: &PreparedRun, left_out: &PlaybookStepLeftOut) -> Result<(), Unproven> {
+        let what = format!("shownBy of \"{}\"", left_out.tests);
+        let output = Self::run(run, &left_out.shown_by, CommandUser::OwnWithoutProxy, &what)?;
+        let problem = match output.exit_code {
+            Some(0) => {
+                "works in a clean container of the same commit, so nothing of it may be left out"
+            }
+            Some(126 | 127) => "could not be started, which shows nothing about the tests",
+            Some(_) => return Ok(()),
+            None => {
+                "was stopped at its time limit, which shows nothing: give a hanging test a limit of its own"
+            }
+        };
+        Err(Unproven::Failed {
+            reason: format!("{what} {problem}."),
+            output: Some(output.output),
+        })
+    }
+
+    fn run(
+        run: &PreparedRun,
+        command: &str,
+        user: CommandUser,
+        what: &str,
+    ) -> Result<RunCommandOutput, Unproven> {
+        run.container
+            .run_unseen(command, None, user)
+            .map_err(|refusal| match refusal {
+                RunCommandRefusal::NoRoot
+                | RunCommandRefusal::DiskLimit
+                | RunCommandRefusal::TimeLimit => Unproven::Failed {
+                    reason: format!("{what} did not run in a clean container: {refusal}"),
+                    output: None,
+                },
+                _ => Unproven::NotTried,
+            })
     }
 }

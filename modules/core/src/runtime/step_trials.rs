@@ -22,6 +22,7 @@ use termloop_invocation::ToldStepWay;
 use crate::{CoreError, CoreRuntime, store_error};
 
 pub(crate) mod helper;
+mod left_out;
 
 #[cfg(test)]
 pub(crate) mod tests;
@@ -159,6 +160,34 @@ pub(crate) fn replace_ways(
                 return Err(refused("leave passwords, tokens, and e-mail addresses out"));
             }
         }
+        // Only a trial finds out what may be left out: here it stays or goes.
+        let known = trials
+            .iter()
+            .find(|trial| trial.action == action)
+            .and_then(|trial| trial.way.as_ref());
+        let is_known = |left_out| known.is_some_and(|known| known.left_out.contains(left_out));
+        let way = way.map(|way| PlaybookStepWay {
+            seen_at_commit: known.and_then(|known| known.seen_at_commit.clone()),
+            seen_at_epoch_ms: known.and_then(|known| known.seen_at_epoch_ms),
+            seen_in: known.and_then(|known| known.seen_in.clone()),
+            ..way
+        });
+        if way
+            .iter()
+            .flat_map(|way| &way.left_out)
+            .any(|left_out| !is_known(left_out))
+        {
+            return Err(refused(
+                "leftOut may only lose entries. A trial adds them once it saw them fail without a change",
+            ));
+        }
+        let silent = way
+            .as_ref()
+            .zip(known)
+            .and_then(|(way, known)| way.leaves_out_in_silence(known));
+        if let Some(problem) = silent {
+            return Err(refused(&problem));
+        }
         match trials.iter_mut().find(|trial| trial.action == action) {
             Some(known) if known.asked_for == asked_for => known.way = way,
             Some(known) => {
@@ -277,7 +306,7 @@ impl CoreRuntime {
             State::Off | State::Helping => trial,
             State::Open => self.with_its_first_run(project_id, step, trial),
             State::Running => self.with_its_runs_end(project_id, step, trial, now),
-            State::Done | State::Failed => self.after_later_runs(project_id, step, trial),
+            State::Done | State::Failed => self.after_later_runs(project_id, step, trial, now),
         }
     }
 
@@ -466,27 +495,50 @@ impl CoreRuntime {
     }
 
     /// A trial that is over is looked at again only when its step ends for
-    /// technical reasons again and again, or when one that failed works.
+    /// technical reasons again and again, when one that failed works, or when
+    /// what it leaves out has to be proved again.
     fn after_later_runs(
         &self,
         project_id: &str,
         step: &PlaybookMilestone,
         trial: PlaybookStepTrial,
+        now: u64,
     ) -> PlaybookStepTrial {
-        // An action is not helped twice; one that works lacks nothing any more.
+        let is_old =
+            trial.state == State::Done && self.is_to_be_seen_again(project_id, step, &trial, now);
+        let looked_at_again =
+            |trial: PlaybookStepTrial, run_id: &str, task_id: &str| PlaybookStepTrial {
+                state: State::Running,
+                runs: vec![run_id.to_owned()],
+                task_id: Some(task_id.to_owned()),
+                technical: false,
+                repeats: false,
+                begun: 0,
+                asked_for_setup: false,
+                missing: None,
+                proposal: None,
+                ..trial
+            };
+        // An action is not helped twice for its failures; one that works lacks
+        // nothing any more.
         if let Some(action) = trial.action {
-            let works = trial.state == State::Failed
-                && self.store.playbook_action_runs().iter().any(|run| {
-                    !run.trial
-                        && run.project_id == project_id
-                        && run.milestone_id == step.id
-                        && run.answer == action.answer
-                        && run.kind == action.kind
-                        && run.state == PlaybookActionState::Done
-                        && run.finished_at_epoch_ms > Some(trial.since_epoch_ms)
-                });
-            if !works {
+            if trial.state != State::Failed && !is_old {
                 return trial;
+            }
+            let works = self.store.playbook_action_runs().iter().rev().find(|run| {
+                !run.trial
+                    && run.project_id == project_id
+                    && run.milestone_id == step.id
+                    && run.answer == action.answer
+                    && run.kind == action.kind
+                    && run.state == PlaybookActionState::Done
+                    && run.finished_at_epoch_ms > Some(trial.since_epoch_ms)
+            });
+            let Some(works) = works else {
+                return trial;
+            };
+            if is_old {
+                return looked_at_again(trial, &works.id, &works.task_id);
             }
             return PlaybookStepTrial {
                 state: State::Done,
@@ -514,25 +566,14 @@ impl CoreRuntime {
             .take_while(|(_, run)| is_technical(run))
             .count();
         let is_wanted = match trial.state {
-            State::Done => in_a_row >= STEP_TECHNICAL_ENDS_MAX,
+            State::Done => in_a_row >= STEP_TECHNICAL_ENDS_MAX || (is_old && in_a_row == 0),
             // It works now, so there is something to learn from.
             _ => in_a_row == 0,
         };
         if !is_wanted {
             return trial;
         }
-        PlaybookStepTrial {
-            state: State::Running,
-            runs: vec![last.id.clone()],
-            task_id: Some(last.task_id.clone()),
-            technical: false,
-            repeats: false,
-            begun: 0,
-            asked_for_setup: false,
-            missing: None,
-            proposal: None,
-            ..trial
-        }
+        looked_at_again(trial, &last.id, &last.task_id)
     }
 
     /// `None` while it runs.
@@ -720,8 +761,9 @@ impl CoreRuntime {
             .find(|(wanted, _)| *wanted == action)?
             .1;
         (trial.asked_for == asked_for).then_some(())?;
+        let now = termloop_platform::current_epoch_ms();
         Some(ToldStepWay {
-            way: trial.way.clone()?,
+            way: self.way_that_holds(project_id, step, trial, now)?,
             usage: trial.usage,
         })
     }
@@ -852,9 +894,12 @@ impl CoreRuntime {
                     row["way"] = json!({
                         "commands": way.commands,
                         "needs": way.needs,
-                        "knownFailures": way.known_failures,
+                        "leftOut": way.left_out,
                         "hints": way.hints,
                     });
+                    if let Some(commit) = &way.seen_at_commit {
+                        row["way"]["seenAtCommit"] = json!(commit);
+                    }
                 }
                 if let Some(seconds) = trial.usage.seconds {
                     row["usualSeconds"] = json!(seconds);
