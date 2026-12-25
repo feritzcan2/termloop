@@ -149,11 +149,11 @@ describe("the words on it", () => {
       return row!.cards.flatMap((card) => [card.reach, ...card.actions.map((action) => action.reach), ...card.exits.flatMap((exit) => exit.fixer ? [exit.fixer.reach] : [])]);
     };
     const words = (place: ReachPlace) => reach(place).map((value) => value?.text ?? null);
-    const rest = [null, "Does not see the code", "Reads the code", "Changes code in Docker", "Changes code in Docker", null];
-    expect(words({ enabled: true, ownDocker: true })).toEqual(["Only reads", "Runs code in Docker", ...rest]);
+    const rest = [null, "Does not see the code", "Reads code, uses GitHub", "Changes code in Docker", "Changes code in Docker", null];
+    expect(words({ enabled: true, ownDocker: true })).toEqual(["Only reads code", "Runs code in Docker", ...rest]);
     // Without a prepared place it still answers, by reading.
-    expect(words({ enabled: false, ownDocker: false })).toEqual(["Only reads", "Only reads", ...rest]);
-    expect(words(null)).toEqual(["Only reads", "May run code in Docker", ...rest]);
+    expect(words({ enabled: false, ownDocker: false })).toEqual(["Only reads code", "Only reads code", ...rest]);
+    expect(words(null)).toEqual(["Only reads code", "May run code in Docker", ...rest]);
     expect(reach({ enabled: true, ownDocker: true })[1]!.detail).toContain("start containers of its own");
     expect(reach({ enabled: true, ownDocker: false })[1]!.detail).not.toContain("containers of its own");
   });
