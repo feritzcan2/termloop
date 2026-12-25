@@ -120,6 +120,40 @@ pub(super) fn real_runtime(folders: &Folders) -> Arc<ContainerRuntime> {
     Arc::new(runtime)
 }
 
+/// The same with all it made gone at the end, also when a test fails.
+/// Declared after its folders, which hold the server label.
+pub(super) struct RealEngine(pub(super) Arc<ContainerRuntime>);
+
+impl RealEngine {
+    pub(super) fn new(folders: &Folders) -> Self {
+        Self(real_runtime(folders))
+    }
+}
+
+impl std::ops::Deref for RealEngine {
+    type Target = Arc<ContainerRuntime>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl Drop for RealEngine {
+    fn drop(&mut self) {
+        // What it swept once it does not look for again.
+        *lock(&self.0.swept) = None;
+        let swept = self.0.sweep_orphans();
+        let volumes = self.0.kept_volumes().unwrap_or_default();
+        let left = volumes
+            .iter()
+            .filter(|volume| !self.0.remove_cache_volume(volume))
+            .collect::<Vec<_>>();
+        let is_clean = swept && left.is_empty();
+        println!("cleaned up: {is_clean}, left: {left:?}");
+        assert!(is_clean || std::thread::panicking());
+    }
+}
+
 /// An image that is there already, as nothing here pulls one.
 pub(super) fn real_image() -> String {
     std::env::var("TERMLOOP_TEST_RUN_IMAGE").unwrap_or_else(|_| "alpine".into())

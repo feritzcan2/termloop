@@ -288,7 +288,7 @@ impl ContainerRuntime {
         None
     }
 
-    fn warn_of(&self, what: &str, answer: Option<&ContainerAnswer>) {
+    pub(super) fn warn_of(&self, what: &str, answer: Option<&ContainerAnswer>) {
         (self.warn)(&format!("{what}: {}", engine_error(answer)));
     }
 }

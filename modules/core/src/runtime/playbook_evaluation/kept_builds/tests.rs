@@ -212,6 +212,22 @@ fn a_failed_build_leaves_nothing_and_waits_for_other_sources() {
 }
 
 #[test]
+fn a_build_that_gave_way_did_not_fail() {
+    let killed = |gave_way| BuiltTree {
+        failure: None,
+        commands: vec![termloop_invocation::PlaybookEvaluatorSetupCommand {
+            command: "make".into(),
+            outcome: Outcome::Exited(137),
+            output: String::new(),
+        }],
+        kept_mb: None,
+        gave_way,
+        leftover: None,
+    };
+    assert!(failed_itself(&killed(false)) && !failed_itself(&killed(true)));
+}
+
+#[test]
 fn without_room_on_the_disk_nothing_is_built() {
     let mut fixture = ready();
     fixture.free_gb.store(24, Ordering::Relaxed);

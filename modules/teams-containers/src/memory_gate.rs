@@ -429,7 +429,6 @@ impl MemoryGate {
     pub(super) fn weight_of(&self, container: &str) -> u32 {
         match self.state().running.get(container) {
             Some(running) if running.is_alone => 64,
-            Some(running) if running.is_background => 1,
             Some(_) => 4,
             None => 1,
         }
@@ -517,6 +516,10 @@ impl Pass<'_> {
             was_alone: running.is_some_and(|running| !running.had_company),
             was_kept_alone: running.is_some_and(|running| running.is_alone),
         };
+        // Killed to make room for a run, it says nothing about runs.
+        if was_killed && self.wanted.is_background {
+            return seen;
+        }
         let key = self.wanted.key();
         if !was_killed {
             state.alone.remove(&key);

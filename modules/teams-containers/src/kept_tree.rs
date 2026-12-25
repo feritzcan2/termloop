@@ -42,6 +42,23 @@ pub(super) const LAYER_SUFFIX: &str = "-tree-layer";
 pub(super) const PREPARE_TREE_LAYER: &str =
     " && mkdir -m 1777 /workspace/upper && mkdir /workspace/work";
 
+/// The .NET SDK writes the commit into the version text of every assembly, so
+/// each would be compiled again for each commit. Only that text goes without
+/// it, and only in a kept build and on one: MSBuild takes this for a property.
+const NO_COMMIT_IN_VERSIONS: &str = "IncludeSourceRevisionInInformationalVersion=false";
+
+/// Leaves out what makes the same sources of two commits differ.
+pub(super) fn builds_alike(arguments: &mut Vec<String>) {
+    let options = arguments
+        .iter()
+        .position(|argument| argument == "--")
+        .unwrap_or(arguments.len());
+    arguments.splice(
+        options..options,
+        ["--env".to_owned(), NO_COMMIT_IN_VERSIONS.to_owned()],
+    );
+}
+
 /// What a container finds at `/workspace` before its commit comes.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub enum KeptTree {
@@ -67,7 +84,9 @@ impl KeptTree {
 }
 
 /// Lists sources with their hashes, one `kind hash  path` line each. Names
-/// that do not fit on a line are refused.
+/// that do not fit on a line are refused. A file's own mode tells whether it
+/// can be executed: of a folder of the computer Docker Desktop answers `-x`
+/// with yes for every file.
 macro_rules! listing {
     () => {
         r#"export LC_ALL=C
@@ -77,21 +96,16 @@ paths() {
     [ -s "$2" ] && ! grep -q '[[:cntrl:]\\]' "$2" &&
     [ -z "$(cd "$1" && find . -path ./.git -prune -o -name "*$newline*" -print)" ]
 }
+sources() { find . -path ./.git -prune -o -type "$@" -print | sort | comm -12 - "$paths"; }
 hashes() {
   ( cd "$1" || exit 1
-    while IFS= read -r path; do
-      if [ -L "$path" ]; then
-        printf 'l %s  %s\n' "$(readlink "$path" | sha256sum | cut -b1-64)" "$path" >&3
-      elif [ -x "$path" ]; then printf '%s\n' "$path" >&4
-      else printf '%s\n' "$path" >&5
-      fi
-    done < "$2" 3> "$3.l" 4> "$3.x" 5> "$3.f"
-    { cat "$3.l"
-      for kind in x f; do
-        tr '\n' '\0' < "$3.$kind" | xargs -0 -r sha256sum | sed "s/^/$kind /"
+    paths=$2
+    { sources l | while IFS= read -r path; do
+        printf 'l %s  %s\n' "$(readlink "$path" | sha256sum | cut -b1-64)" "$path"
       done
+      sources f -perm -100 | tr '\n' '\0' | xargs -0 -r sha256sum | sed 's/^/x /'
+      sources f ! -perm -100 | tr '\n' '\0' | xargs -0 -r sha256sum | sed 's/^/f /'
     } | sort > "$3"
-    rm -f "$3.l" "$3.x" "$3.f"
     [ "$(wc -l < "$3")" -eq "$(wc -l < "$2")" ] )
 }
 nothing_else() {
@@ -143,9 +157,12 @@ hashes /workspace "$t/paths" "$t/brought" && cmp -s "$t/now" "$t/brought" && rm 
 pub(super) const KEEP: &str = concat!(
     listing!(),
     r#"kept=/workspace/.termloop-kept
-t=$(mktemp -d) && nothing_else && mkdir "$kept" && paths /source "$t/paths" &&
-  hashes /source "$t/paths" "$t/now" && hashes /workspace "$t/paths" "$t/built" &&
-  cmp -s "$t/now" "$t/built" && cp "$t/now" "$kept/listed" || exit 1
+no() { echo "$1" >&2; exit 1; }
+nothing_else || no 'the build made files that Git does not ignore'
+t=$(mktemp -d) && mkdir "$kept" && paths /source "$t/paths" && hashes /source "$t/paths" "$t/now" ||
+  no 'the sources cannot be listed'
+hashes /workspace "$t/paths" "$t/built" && cmp -s "$t/now" "$t/built" || no 'the build changed a source'
+cp "$t/now" "$kept/listed" || exit 1
 if command -v go > /dev/null && [ -f /workspace/go.mod ]; then
   go clean -testcache
   made=$(go env GOCACHE)
@@ -196,6 +213,9 @@ pub struct BuiltTree {
     pub commands: Vec<PlaybookEvaluatorSetupCommand>,
     /// What the volume holds. `None` when it is no tree to keep.
     pub kept_mb: Option<u32>,
+    /// It was killed while a run beside it needed the memory, which says
+    /// nothing about the sources.
+    pub gave_way: bool,
     /// The container, when it could not be removed. It may still write the
     /// volume, so that is no tree then.
     pub leftover: Option<Arc<RunContainer>>,
@@ -227,6 +247,7 @@ impl ContainerRuntime {
                     failure: Some(failure),
                     commands: vec![],
                     kept_mb: None,
+                    gave_way: false,
                     leftover: None,
                 };
             }
@@ -239,10 +260,23 @@ impl ContainerRuntime {
         let kept_mb = (succeeded && !container.is_closed())
             .then(|| self.keep_tree(&container.name))
             .flatten()
-            .filter(|mb| *mb <= KEPT_TREE_MAX_MB);
+            .filter(|mb| {
+                let fits = *mb <= KEPT_TREE_MAX_MB;
+                if !fits {
+                    (self.warn)(&format!("a build is not kept: it takes {mb} MB"));
+                }
+                fits
+            });
         let over_budget = container.is_over_disk_budget();
+        // One that was killed as a whole is closed, and the engine says only a
+        // little later why.
+        let gave_way = kept_mb.is_none()
+            && !over_budget
+            && container.allowed_mb() < request.environment.memory_mb
+            && (container.is_closed() || container.was_ever_killed() == Some(true));
         let removed = container.remove();
         BuiltTree {
+            gave_way,
             failure: match (over_budget, removed) {
                 (true, _) => Some(RunContainerFailure::DiskLimit),
                 (false, true) => None,
@@ -257,9 +291,15 @@ impl ContainerRuntime {
     fn keep_tree(&self, name: &str) -> Option<u32> {
         // It always ends with an error of its own shell, so only `KEEP` tells.
         self.call(&["exec", "--", name, "sh", "-c", KILL_ALL], KILL_TIMEOUT);
-        self.call(&["exec", "--", name, "sh", "-c", KEEP], KEEP_TIMEOUT)
-            .filter(ContainerAnswer::success)
-            .and_then(|answer| measured_mb(&answer))
+        let answer = self.call(&["exec", "--", name, "sh", "-c", KEEP], KEEP_TIMEOUT);
+        let kept_mb = answer
+            .as_ref()
+            .filter(|answer| answer.success())
+            .and_then(measured_mb);
+        if kept_mb.is_none() {
+            self.warn_of("a build is not kept", answer.as_ref());
+        }
+        kept_mb
     }
 
     pub(super) fn create_filled_tree(
@@ -383,5 +423,7 @@ impl RunContainer {
     }
 }
 
+#[cfg(test)]
+mod real_engine;
 #[cfg(test)]
 mod tests;

@@ -452,4 +452,8 @@ fn background_work_waits_for_all_and_keeps_nobody_waiting() {
     build.end(true);
     let again = try_now(&gate, background).unwrap();
     assert!(!again.end(false).was_kept_alone);
+    // Nor does that make a run's own command wait for the others.
+    try_now(&gate, background).unwrap().end(true);
+    let make = try_now(&gate, wanted(&environment, "run", "make tree")).unwrap();
+    assert!(!make.end(false).was_kept_alone);
 }

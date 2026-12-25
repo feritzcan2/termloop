@@ -158,6 +158,9 @@ impl KeptBuildPlan {
 /// Whether it would end like that again. A command that did not come to run
 /// says nothing about the sources.
 fn failed_itself(built: &BuiltTree) -> bool {
+    if built.gave_way {
+        return false;
+    }
     let ran_badly = |outcome: &Outcome| !matches!(outcome, Outcome::NotRun | Outcome::Exited(0));
     let mut outcomes = built.commands.iter().map(|command| &command.outcome);
     match built.failure {

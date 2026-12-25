@@ -671,6 +671,9 @@ impl ContainerRuntime {
             self.create_tree_layer(server_id, request, tree)?;
             tree.mount_in(&mut arguments);
         }
+        if tree.is_some() || request.tree.filled().is_some() {
+            kept_tree::builds_alike(&mut arguments);
+        }
         if !volumes.is_empty() {
             let prepare = prepare_arguments(server_id, name, request, &volumes, tree.is_some());
             self.created(&prepare)?;

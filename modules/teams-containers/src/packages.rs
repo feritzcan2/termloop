@@ -99,11 +99,12 @@ done
 const LOCKED: &str = r#"
 locked() { [ -n "$(find /workspace -maxdepth 4 -name node_modules -prune -o -type f -name "$1" -print | head -n 1)" ]; }"#;
 
+/// npm refuses one file as both of its configurations.
 const NPM: &str = r#"locked package-lock.json || locked npm-shrinkwrap.json || exit 0
 at=$(cd /cache && find . -maxdepth 4 -type d -name _cacache | head -n 1)
 [ -n "$at" ] && command -v npm > /dev/null || exit 0
 work=$(mktemp -d) && cd "$work" || exit 0
-get() { npm cache add "$@" --cache "/cache/${at%/_cacache}" --ignore-scripts --registry https://registry.npmjs.org/ --userconfig /dev/null --globalconfig /dev/null; }"#;
+get() { npm cache add "$@" --cache "/cache/${at%/_cacache}" --ignore-scripts --registry https://registry.npmjs.org/ --userconfig /dev/null --globalconfig "$work/none"; }"#;
 
 const PNPM: &str = r#"locked pnpm-lock.yaml || exit 0
 at=$(cd /cache && find . -maxdepth 6 -type d -path '*/v[0-9]*/index' | head -n 1)
@@ -373,6 +374,12 @@ mod tests {
         ] {
             assert_eq!(named(line), None, "{line}");
         }
+    }
+
+    #[test]
+    fn npm_gets_two_configurations_that_differ() {
+        let argument = |name: &str| NPM.split(name).nth(1)?.split([' ', ';']).nth(1);
+        assert_ne!(argument("--userconfig"), argument("--globalconfig"));
     }
 
     /// Runs what a container would, with folders of its own for each path.
