@@ -10,7 +10,7 @@ fn dev_server_improvers_deliver_visible_checkout_isolation_guidance() {
                     kind_label: "dev server",
                     name: "Dev server",
                 },
-                7,
+                8,
             ),
             (
                 ImproverTarget::RunConfiguration {
@@ -75,5 +75,39 @@ fn dev_server_improvers_deliver_visible_checkout_isolation_guidance() {
                 Some(format!("{delivered}\r").as_str())
             );
         }
+    }
+}
+
+#[test]
+fn dev_server_setup_asks_which_applications_before_saving_any() {
+    let launch = improver_agent(
+        "claude",
+        "/tmp/project",
+        "default",
+        "default",
+        "default",
+        ImproverTarget::NewRunConfiguration {
+            kind: "devServer",
+            kind_label: "dev server",
+            name: "Dev server",
+        },
+        AgentConversationLaunch::Fresh { resume_ref: None },
+        None,
+        None,
+    )
+    .unwrap();
+    let delivered = launch.delivered_prompt().unwrap();
+    let normalized = delivered.split_whitespace().collect::<Vec<_>>().join(" ");
+    for requirement in [
+        "When the exact kind is `devServer`, first find every runnable application",
+        "With exactly one, do not ask which application to set up",
+        "List the applications by name in the chat and ask which one or ones to set up",
+        "Until the user has answered, propose nothing and never call `configuration_version_write`",
+        "Set up only what the user picked",
+        "ask for one confirmation covering all of them",
+        "Give each a different name that identifies its application",
+        "save each application as its own configuration with its own `configuration_version_write` call",
+    ] {
+        assert!(normalized.contains(requirement), "missing {requirement}");
     }
 }

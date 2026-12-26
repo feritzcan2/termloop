@@ -78,7 +78,7 @@ const IMPROVER_RUN_CONFIGURATION_TEMPLATE: PromptTemplate = PromptTemplate {
 
 const IMPROVER_RUN_CONFIGURATION_NEW_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.improver.run-configuration-new",
-    version: 7,
+    version: 8,
     authored_body: include_str!(
         "../../../resources/prompts/builtin.improver.run-configuration-new.md"
     ),

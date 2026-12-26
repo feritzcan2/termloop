@@ -1492,6 +1492,94 @@ mod tests {
     }
 
     #[test]
+    fn one_setup_session_saves_several_dev_servers_as_separate_configurations() {
+        let (mut runtime, state_path, _) = runtime();
+        let project = runtime.store.projects()[0].clone();
+        let target = ImproverSessionTarget {
+            target_kind: ImproverSessionTargetKind::NewRunConfiguration,
+            target_id: Some("devServer".into()),
+        };
+        insert_improver_session(
+            &mut runtime,
+            "setup-session",
+            project.id.clone(),
+            &project.folder_path,
+            &target,
+            "builtin.improver.run-configuration-new",
+        );
+        let mut created = vec![];
+        for (at, name) in [(2, "Web"), (3, "API")] {
+            let read = runtime
+                .read_improver_configuration_version("setup-session", &target)
+                .unwrap();
+            assert!(read["activeVersionId"].is_null());
+            let content = json!({
+                "name": name, "kind": "devServer", "command": format!("run {name}"),
+                "workingDirectory": ".", "env": [], "setupCommand": null,
+                "setupPolicy": "never", "urlAutoDetect": true, "fallbackUrls": [],
+                "autoOpenFirstUrl": false,
+            });
+            let plan = runtime
+                .prepare_improver_configuration_write(
+                    "setup-session",
+                    &target,
+                    None,
+                    content.to_string(),
+                    format!("Set up {name}"),
+                )
+                .unwrap();
+            let result = runtime
+                .apply_owned_configuration_application(plan, AssistantAvailability::Proven, at)
+                .unwrap()
+                .result
+                .unwrap();
+            created.push(result["target"]["targetId"].as_str().unwrap().to_owned());
+        }
+        assert_ne!(created[0], created[1]);
+        let mut names = runtime
+            .store
+            .run_configurations()
+            .iter()
+            .map(|configuration| configuration.name.as_str())
+            .collect::<Vec<_>>();
+        names.sort_unstable();
+        // "Development" is the fixture's own dev server.
+        assert_eq!(names, ["API", "Development", "Web"]);
+        let _ = std::fs::remove_file(&state_path);
+        let _ = std::fs::remove_dir_all(state_path.with_extension("project"));
+    }
+
+    #[test]
+    fn only_dev_servers_can_be_set_up_again_beside_an_existing_one() {
+        let (mut runtime, state_path, _) = runtime();
+        let project_id = runtime.store.projects()[0].id.clone();
+        let revision = runtime.state_revision();
+        runtime
+            .handle(
+                "runConfiguration.create",
+                json!({
+                    "projectId": project_id, "name": "Build", "kind": "build",
+                    "command": "npm run build", "workingDirectory": ".", "env": [],
+                    "setupCommand": null, "setupPolicy": "never", "urlAutoDetect": false,
+                    "fallbackUrls": [], "autoOpenFirstUrl": false,
+                    "expectedRevision": revision
+                }),
+            )
+            .unwrap();
+        assert!(
+            runtime
+                .run_configuration_improver_bindings(&project_id, &json!({"newKind": "devServer"}))
+                .is_ok()
+        );
+        assert!(matches!(
+            runtime.run_configuration_improver_bindings(&project_id, &json!({"newKind": "build"})),
+            Err(CoreError::InvalidParams(field)) if field == "newKind"
+        ));
+        let _ = std::fs::remove_file(&state_path);
+        let _ = std::fs::remove_dir_all(state_path.with_extension("project"));
+    }
+
+    #[test]
     fn legacy_routine_snapshot_is_read_as_the_canonical_provider_neutral_shape() {
         let snapshot = parse_routine_snapshot(
             r#"{

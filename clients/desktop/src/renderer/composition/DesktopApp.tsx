@@ -49,9 +49,10 @@ import { AgentLaunchInspector } from "../ui/AgentLaunchInspector.js";
 import { createPromptSettingsActions } from "./prompt-settings-actions.js";
 import { taskRowRenders } from "../ui/TaskRail.js";
 import { agentForkErrorMessage, agentForkRequiresProviderHistoryRepair, controlErrorIsServiceBusy, controlErrorMessage, projectDeleteErrorMessage, sessionDismissErrorMessage, sessionRequiresProviderHistoryRepair } from "../control-error.js";
-import { automaticGitHostTaskIds, isLiveSession, sessionDismissCommand, sessionLabel, taskArchiveBlockedMessage, type Session, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview } from "../model.js";
+import { automaticGitHostTaskIds, isLiveSession, sessionDismissCommand, sessionLabel, taskArchiveBlockedMessage, type RunConfiguration, type Session, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview } from "../model.js";
 import { orchestrateTaskDelete } from "./task-delete-orchestration.js";
 import { taskCloseParams } from "./task-close.js";
+import { startRunBatch } from "./run-start-batch.js";
 import { dismissSessionDescriptor } from "./session-dismiss.js";
 import { createSessionRename } from "./session-rename.js";
 import { createQuickActionImageRestore } from "./quick-action-image-restore.js";
@@ -1562,6 +1563,25 @@ export function DesktopApp() {
       return message;
     }
   }, [admitRunSession]);
+  /// One click for several dev servers in one checkout. They share a single
+  /// activation, so only the first one to settle takes the terminal stage and a
+  /// later one cannot pull the user away again.
+  const launchDevServers = useCallback(async (
+    checkout: { projectId: string } | { taskId: string },
+    configurations: readonly RunConfiguration[],
+  ): Promise<string | undefined> => {
+    const activation = captureSessionActivation();
+    const message = await startRunBatch(configurations, async ({ id: configurationId }) => {
+      const outcome = "taskId" in checkout
+        ? await sourceApiForTask(checkout.taskId).taskStartRun({ taskId: checkout.taskId, configurationId, forceSetup: false })
+        : await sourceApiForProject(checkout.projectId).projectStartRun({ projectId: checkout.projectId, configurationId, forceSetup: false });
+      if (!outcome.ok) return taskLaunchFailureMessage(outcome);
+      void admitRunSession(activation, outcome, configurationId);
+      return undefined;
+    });
+    if (message) projectionStore.setMessage(message);
+    return message;
+  }, [admitRunSession]);
   const launchTaskAgent = useCallback(async (
     taskId: string,
     agentId: string,
@@ -2760,6 +2780,7 @@ export function DesktopApp() {
       closeWorkflowAgents={closeWorkflowAgents}
       launchTaskRun={launchTaskRun}
       launchProjectRun={launchProjectRun}
+      launchDevServers={launchDevServers}
       inspectTaskWorktreeRepair={inspectTaskWorktreeRepair}
       repairTaskWorktree={repairTaskWorktree}
       dismissTaskWorktreeRepair={async (taskId, operationId) => {
