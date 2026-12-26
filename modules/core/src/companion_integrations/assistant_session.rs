@@ -74,6 +74,7 @@ impl PersistentAssistantLaunchPlan {
         };
         self.provider_runtime
             .prepare(ProviderRuntimePreparation {
+                fork_source_session_id: None,
                 agent_id: &self.target.agent_id,
                 session_id: &self.session_id,
                 runtime_epoch: self.runtime_epoch,

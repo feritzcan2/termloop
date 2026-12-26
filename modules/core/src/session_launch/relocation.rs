@@ -620,6 +620,7 @@ impl CoreRuntime {
             .flatten();
         let account = self.session_agent_account(&session)?;
         Ok(AgentResumePlanOutcome::Prepare(Box::new(AgentResumePlan {
+            fork_source_session_id: session.fork_source_session_id,
             account,
             session_id,
             project_id: session.project_id,

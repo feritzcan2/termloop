@@ -388,6 +388,7 @@ impl AgentLaunchPlan {
         }
         let managed_worktree = self.has_observed_managed_worktree();
         let result = self.provider_runtime.prepare(ProviderRuntimePreparation {
+            fork_source_session_id: self.fork_source_session_id.as_deref(),
             agent_id: &self.agent_id,
             session_id: &self.session_id,
             runtime_epoch: self.runtime_epoch,
@@ -2182,11 +2183,12 @@ impl CoreRuntime {
             }
         };
         if let Some(token) = plan.mcp_token.as_ref() {
-            self.mcp_authorizer.register(
+            self.mcp_authorizer.register_session(
                 session.id.clone(),
                 self.runtime_epoch,
                 plan.mcp_role.clone(),
                 token.clone(),
+                plan.fork_source_session_id.as_deref(),
             );
         }
         if plan.fork_source_session_id.is_some() {

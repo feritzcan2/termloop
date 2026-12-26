@@ -486,6 +486,7 @@ fn fresh_codex_launch_stages_transport_only_mcp_and_revokes_when_abandoned() {
         plan.runtime_epoch,
         &token,
         &plan.mcp_role,
+        plan.fork_source_session_id.as_deref(),
     );
 
     let principal = runtime
@@ -5758,6 +5759,7 @@ fn prepared_resume_target_is_revalidated_before_final_commit() {
     let cwd_identity =
         termloop_platform::existing_directory_comparison_input(std::path::Path::new(&cwd)).unwrap();
     let plan = crate::AgentResumePlan {
+        fork_source_session_id: None,
         account: None,
         session_id: "agent-revalidate".into(),
         project_id: "project-a".into(),

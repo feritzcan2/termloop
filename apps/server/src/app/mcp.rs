@@ -103,7 +103,12 @@ pub(super) async fn mcp_post(
     let id = id.unwrap_or(Value::Null);
 
     match method {
-        "initialize" => initialize(id, params, principal.role()),
+        "initialize" => initialize(
+            id,
+            params,
+            principal.role(),
+            principal.fork_source_session_id(),
+        ),
         // Claude 2.1.228 probes this newer method before initialize. Refusing
         // only the method keeps the same HTTP connection usable for fallback.
         "server/discover" => json_rpc_error(id, -32601, "method not found"),
@@ -114,7 +119,7 @@ pub(super) async fn mcp_post(
         "tools/list" => json_rpc_result(
             id,
             json!({
-                "tools": tools_for_role(principal.role(), &state.mcp_tool_descriptions)
+                "tools": session_tools(principal.role(), &state.mcp_tool_descriptions, principal.fork_source_session_id())
             }),
         ),
         "tools/call" => {
@@ -134,10 +139,40 @@ pub(super) async fn mcp_post(
     }
 }
 
+fn fork_guidance(
+    role: &termloop_core::session_launch::AgentMcpRole,
+    source: Option<&str>,
+) -> Option<String> {
+    use termloop_core::session_launch::AgentMcpRole;
+    let source = source?;
+    matches!(role, AgentMcpRole::Interactive | AgentMcpRole::Helper { .. } | AgentMcpRole::Improver { .. }).then(|| format!(
+        "This Session's direct fork source (parent) has TermLoop Session ID {source}. When the user explicitly asks to contact the parent, use send_to_agent with this exact sessionId, even if copied history mentions older fork sources. Do not contact it automatically."
+    ))
+}
+
+fn session_tools(
+    role: &termloop_core::session_launch::AgentMcpRole,
+    descriptions: &termloop_core::McpToolDescriptions,
+    source: Option<&str>,
+) -> Vec<Value> {
+    let mut tools = tools_for_role(role, descriptions);
+    if let Some(guidance) = fork_guidance(role, source)
+        && let Some(tool) = tools
+            .iter_mut()
+            .find(|tool| tool["name"] == "send_to_agent")
+        && let Value::String(description) = &mut tool["description"]
+    {
+        description.push(' ');
+        description.push_str(&guidance);
+    }
+    tools
+}
+
 fn initialize(
     id: Value,
     params: Value,
     role: &termloop_core::session_launch::AgentMcpRole,
+    source: Option<&str>,
 ) -> Response {
     let Some(requested) = params.get("protocolVersion").and_then(Value::as_str) else {
         return json_rpc_error(id, -32602, "missing MCP protocol version");
@@ -154,7 +189,10 @@ fn initialize(
                 "name": "termloop-next",
                 "version": env!("CARGO_PKG_VERSION")
             },
-            "instructions": role_instructions(role)
+            "instructions": match fork_guidance(role, source) {
+                Some(guidance) => format!("{}\n\n{guidance}", role_instructions(role)),
+                None => role_instructions(role).to_owned(),
+            }
         }),
     )
 }
@@ -732,6 +770,12 @@ async fn tool_call_inner(
             id,
             "invalidResult",
             "TermLoop MCP produced an invalid result",
+            None,
+        ),
+        Err(termloop_core::CoreError::NotFound) if name == "send_to_agent" => tool_error(
+            id,
+            "operationFailed",
+            "The target Session is unavailable or cannot receive messages. No message was sent. Do not guess another Session ID.",
             None,
         ),
         Err(error) if name == "steward_complete_assignment" => assignment_report_error(id, &error),
@@ -3076,6 +3120,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn fork_parent_is_advertised_only_to_the_current_session() {
+        let role = termloop_core::session_launch::AgentMcpRole::Interactive;
+        let parent = "123e4567-e89b-42d3-a456-426614174001";
+        let response = response_json(initialize(
+            json!(1),
+            json!({"protocolVersion": MCP_PROTOCOLS[0]}),
+            &role,
+            Some(parent),
+        ))
+        .await;
+        assert!(
+            response["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains(parent)
+        );
+        let descriptions = termloop_core::McpToolDescriptions::default();
+        for tool in session_tools(&role, &descriptions, Some(parent)) {
+            assert_eq!(
+                tool.to_string().contains(parent),
+                tool["name"] == "send_to_agent"
+            );
+        }
+        assert_eq!(
+            session_tools(&role, &descriptions, None),
+            tools_for_role(&role, &descriptions)
+        );
+        assert!(
+            fork_guidance(
+                &termloop_core::session_launch::AgentMcpRole::PlaybookEvaluator {
+                    check_id: "check".into()
+                },
+                Some(parent)
+            )
+            .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn initialization_negotiates_only_the_measured_revision_set() {
         let role = termloop_core::session_launch::AgentMcpRole::Interactive;
         for version in MCP_PROTOCOLS {
@@ -3083,6 +3166,7 @@ mod tests {
                 json!(1),
                 json!({ "protocolVersion": version }),
                 &role,
+                None,
             ))
             .await;
             assert_eq!(response["result"]["protocolVersion"], *version);
@@ -3096,10 +3180,11 @@ mod tests {
             json!(2),
             json!({ "protocolVersion": "2026-07-28" }),
             &role,
+            None,
         ))
         .await;
         assert_eq!(unsupported["error"]["code"], -32602);
-        let missing = response_json(initialize(json!(3), json!({}), &role)).await;
+        let missing = response_json(initialize(json!(3), json!({}), &role, None)).await;
         assert_eq!(missing["error"]["code"], -32602);
     }
 

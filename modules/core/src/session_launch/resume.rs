@@ -14,6 +14,7 @@ use termloop_terminal::TerminalService;
 use uuid::Uuid;
 
 pub struct AgentResumePlan {
+    pub(super) fork_source_session_id: Option<String>,
     pub(super) session_id: String,
     pub(super) project_id: String,
     pub(super) cwd: String,
@@ -433,6 +434,7 @@ impl AgentResumePlan {
         };
         self.provider_runtime
             .prepare(ProviderRuntimePreparation {
+                fork_source_session_id: self.fork_source_session_id.as_deref(),
                 agent_id: &self.agent_id,
                 session_id: &self.session_id,
                 runtime_epoch: self.runtime_epoch,
@@ -1177,6 +1179,7 @@ impl CoreRuntime {
         let account = self.session_agent_account(&session)?;
         Ok(crate::AgentResumePlanOutcome::Prepare(Box::new(
             crate::AgentResumePlan {
+                fork_source_session_id: session.fork_source_session_id,
                 session_id,
                 project_id: session.project_id,
                 cwd: session.process.cwd,
@@ -1393,11 +1396,12 @@ impl CoreRuntime {
         self.resume_ready.remove(&plan.session_id);
         self.pending_agent_resume_refs.remove(&plan.session_id);
         if let (Some(token), Some(role)) = (plan.mcp_token.as_ref(), plan.mcp_role.as_ref()) {
-            self.mcp_authorizer.register(
+            self.mcp_authorizer.register_session(
                 plan.session_id.clone(),
                 plan.runtime_epoch,
                 role.clone(),
                 token.clone(),
+                plan.fork_source_session_id.as_deref(),
             );
         }
         self.refresh_ask_to_runtime_epoch(&plan.session_id, plan.runtime_epoch);

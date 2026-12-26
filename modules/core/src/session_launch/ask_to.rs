@@ -97,12 +97,17 @@ struct AgentMcpCapability {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct McpPrincipal {
+    fork_source_session_id: Option<String>,
     session_id: String,
     runtime_epoch: u64,
     role: AgentMcpRole,
 }
 
 impl McpPrincipal {
+    pub fn fork_source_session_id(&self) -> Option<&str> {
+        self.fork_source_session_id.as_deref()
+    }
+
     pub fn session_id(&self) -> &str {
         &self.session_id
     }
@@ -151,7 +156,25 @@ impl McpAuthorizer {
         role: AgentMcpRole,
         token: String,
     ) {
-        self.register_with_command_authority(session_id, runtime_epoch, role, token, true);
+        self.register_session(session_id, runtime_epoch, role, token, None);
+    }
+
+    pub(crate) fn register_session(
+        &self,
+        session_id: String,
+        runtime_epoch: u64,
+        role: AgentMcpRole,
+        token: String,
+        fork_source_session_id: Option<&str>,
+    ) {
+        self.register_with_command_authority(
+            session_id,
+            runtime_epoch,
+            role,
+            token,
+            fork_source_session_id,
+            true,
+        );
     }
 
     pub(crate) fn register_provisional(
@@ -160,8 +183,16 @@ impl McpAuthorizer {
         runtime_epoch: u64,
         role: AgentMcpRole,
         token: String,
+        fork_source_session_id: Option<&str>,
     ) {
-        self.register_with_command_authority(session_id, runtime_epoch, role, token, false);
+        self.register_with_command_authority(
+            session_id,
+            runtime_epoch,
+            role,
+            token,
+            fork_source_session_id,
+            false,
+        );
     }
 
     fn register_with_command_authority(
@@ -170,6 +201,7 @@ impl McpAuthorizer {
         runtime_epoch: u64,
         role: AgentMcpRole,
         token: String,
+        fork_source_session_id: Option<&str>,
         command_authorized: bool,
     ) {
         if let Ok(mut entries) = self.entries.write() {
@@ -179,6 +211,9 @@ impl McpAuthorizer {
                     token,
                     command_authorized,
                     principal: McpPrincipal {
+                        fork_source_session_id: fork_source_session_id
+                            .filter(|id| uuid::Uuid::parse_str(id).is_ok() && *id != session_id)
+                            .map(str::to_owned),
                         session_id,
                         runtime_epoch,
                         role,
@@ -1380,6 +1415,41 @@ mod tests {
     }
 
     #[test]
+    fn nested_forks_advertise_the_immediate_parent_after_restart() {
+        let auth = McpAuthorizer::default();
+        let ancestor = uuid::Uuid::new_v4().to_string();
+        let parent = uuid::Uuid::new_v4().to_string();
+        let child = uuid::Uuid::new_v4().to_string();
+        auth.register_session(
+            parent.clone(),
+            1,
+            AgentMcpRole::Interactive,
+            "parent".into(),
+            Some(&ancestor),
+        );
+        for (epoch, token) in [(1, "child"), (2, "resumed")] {
+            auth.register_session(
+                child.clone(),
+                epoch,
+                AgentMcpRole::Interactive,
+                token.into(),
+                Some(&parent),
+            );
+            assert_eq!(
+                auth.authenticate(token).unwrap().fork_source_session_id(),
+                Some(parent.as_str())
+            );
+        }
+        assert!(auth.authenticate("child").is_err());
+        assert_eq!(
+            auth.authenticate("parent")
+                .unwrap()
+                .fork_source_session_id(),
+            Some(ancestor.as_str())
+        );
+    }
+
+    #[test]
     fn authorizer_is_independent_role_scoped_and_revocable() {
         let authorizer = McpAuthorizer::default();
         authorizer.register(
@@ -1396,6 +1466,7 @@ mod tests {
             5,
             AgentMcpRole::Interactive,
             "secret-b".into(),
+            None,
         );
         assert_eq!(
             authorizer

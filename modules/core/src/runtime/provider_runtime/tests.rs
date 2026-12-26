@@ -8,6 +8,7 @@ fn staged(authorizer: &McpAuthorizer, epoch: u64, token: &str) -> PreparedProvid
         epoch,
         token,
         &AgentMcpRole::Interactive,
+        None,
     );
     runtime
 }
@@ -72,6 +73,7 @@ fn failed_required_bridge_preparation_never_leaves_a_credential_after_disposal()
         transport: None,
         mode: ProviderRuntimeMode::Resume,
         authorizer: &authorizer,
+        fork_source_session_id: None,
         mcp: Some(("token", &AgentMcpRole::Interactive)),
         signals: &mut signals,
         launch: None,
@@ -90,6 +92,7 @@ fn failed_required_bridge_preparation_never_leaves_a_credential_after_disposal()
 
 #[test]
 fn direct_tui_preparation_allows_transport_but_never_commands_before_commit() {
+    let parent = "123e4567-e89b-42d3-a456-426614174001";
     for agent_id in ["claude", "codex"] {
         let authorizer = McpAuthorizer::default();
         let mut prepared = PreparedProviderRuntime::default();
@@ -105,13 +108,20 @@ fn direct_tui_preparation_allows_transport_but_never_commands_before_commit() {
                 transport: None,
                 mode: ProviderRuntimeMode::OptionalObservation,
                 authorizer: &authorizer,
+                fork_source_session_id: Some(parent),
                 mcp: Some(("token", &AgentMcpRole::Interactive)),
                 signals: &mut signals,
                 launch: None,
                 history: None,
             })
             .unwrap();
-        assert!(authorizer.authenticate_transport("token").is_ok());
+        assert_eq!(
+            authorizer
+                .authenticate_transport("token")
+                .unwrap()
+                .fork_source_session_id(),
+            Some(parent)
+        );
         assert!(authorizer.authenticate("token").is_err());
         drop(prepared);
         assert!(authorizer.authenticate_transport("token").is_err());

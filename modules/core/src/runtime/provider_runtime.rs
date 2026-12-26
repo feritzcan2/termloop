@@ -22,6 +22,7 @@ pub(crate) struct ProviderRuntimePreparation<'a> {
     pub transport: Option<&'a AgentObservationTransport>,
     pub mode: ProviderRuntimeMode,
     pub authorizer: &'a McpAuthorizer,
+    pub fork_source_session_id: Option<&'a str>,
     pub mcp: Option<(&'a str, &'a AgentMcpRole)>,
     pub signals: &'a mut Option<Sender<AgentRuntimeSignal>>,
     pub launch: Option<&'a mut termloop_invocation::LaunchPayload>,
@@ -70,6 +71,7 @@ impl PreparedProviderRuntime {
         runtime_epoch: u64,
         token: &str,
         role: &AgentMcpRole,
+        fork_source_session_id: Option<&str>,
     ) {
         self.provisional.take();
         authorizer.register_provisional(
@@ -77,6 +79,7 @@ impl PreparedProviderRuntime {
             runtime_epoch,
             role.clone(),
             token.to_owned(),
+            fork_source_session_id,
         );
         self.provisional = Some(ProvisionalMcpAdmission {
             authorizer: authorizer.clone(),
@@ -107,6 +110,7 @@ impl PreparedProviderRuntime {
                 request.runtime_epoch,
                 token,
                 role,
+                request.fork_source_session_id,
             );
         }
         if request.agent_id != "codex" {
