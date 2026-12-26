@@ -764,16 +764,11 @@ fn sessions_are_invalid(state: &CurrentState) -> bool {
                                 .as_ref()
                                 .is_some_and(|candidate| {
                                     candidate.conversation_id == continuation.conversation_id
+                                        || continuation.current_request_id.is_some()
+                                            && candidate.current_request_id
+                                                == continuation.current_request_id
                                 })
                         })
-                        || continuation.current_request_id.is_some()
-                            && state.sessions[index + 1..].iter().any(|candidate| {
-                                candidate.ask_to_source_session_id
-                                    == session.ask_to_source_session_id
-                                    && candidate.ask_to_continuation.as_ref().is_some_and(
-                                        |candidate| candidate.current_request_id.is_some(),
-                                    )
-                            })
                 });
         // The source may later move Projects, be deleted, or be archived, so
         // only the child's own descriptor is validated here; the projection

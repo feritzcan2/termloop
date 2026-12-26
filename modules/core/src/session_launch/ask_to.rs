@@ -45,6 +45,20 @@ pub(crate) struct AskToRequest {
     reply_delivered: bool,
 }
 
+impl AskToRequest {
+    fn in_flight(&self) -> bool {
+        self.status == AskToStatus::Pending
+            || matches!(self.status, AskToStatus::Completed(_)) && !self.reply_delivered
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AskToMode {
+    Independent,
+    WorkflowStep,
+    WorkflowReview,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AskToGeneratedInputCompletion {
     FollowUp { request_id: String },
@@ -315,11 +329,7 @@ impl CoreRuntime {
             .into_iter()
             .flatten()
             .filter_map(|request_id| self.ask_to_requests.get(request_id))
-            .any(|request| {
-                request.status == AskToStatus::Pending
-                    || matches!(request.status, AskToStatus::Completed(_))
-                        && !request.reply_delivered
-            })
+            .any(AskToRequest::in_flight)
     }
 
     pub fn mcp_authorizer(&self) -> McpAuthorizer {
@@ -331,7 +341,15 @@ impl CoreRuntime {
         token: &str,
         params: AskToInput,
     ) -> Result<AskToPlanOutcome, CoreError> {
-        self.plan_ask_to_internal(token, params, false)
+        self.plan_ask_to_internal(token, params, AskToMode::Independent)
+    }
+
+    pub(super) fn plan_serial_ask_to(
+        &mut self,
+        token: &str,
+        params: AskToInput,
+    ) -> Result<AskToPlanOutcome, CoreError> {
+        self.plan_ask_to_internal(token, params, AskToMode::WorkflowStep)
     }
 
     pub(crate) fn plan_parallel_ask_to(
@@ -339,14 +357,14 @@ impl CoreRuntime {
         token: &str,
         params: AskToInput,
     ) -> Result<AskToPlanOutcome, CoreError> {
-        self.plan_ask_to_internal(token, params, true)
+        self.plan_ask_to_internal(token, params, AskToMode::WorkflowReview)
     }
 
     fn plan_ask_to_internal(
         &mut self,
         token: &str,
         params: AskToInput,
-        allow_parallel: bool,
+        mode: AskToMode,
     ) -> Result<AskToPlanOutcome, CoreError> {
         let principal = self.mcp_authorizer.authenticate(token)?;
         if !matches!(
@@ -396,12 +414,12 @@ impl CoreRuntime {
         )
         .map_err(super::invocation_error)?;
         let source_session_id = principal.session_id;
-        let current_ids = self
+        for current_id in self
             .ask_to_by_source
             .get(&source_session_id)
-            .cloned()
-            .unwrap_or_default();
-        for current_id in &current_ids {
+            .into_iter()
+            .flatten()
+        {
             let current = self
                 .ask_to_requests
                 .get(current_id)
@@ -410,21 +428,34 @@ impl CoreRuntime {
             {
                 return Ok(AskToPlanOutcome::Existing(request_value(current)));
             }
-            if !allow_parallel
-                && (current.status == AskToStatus::Pending
-                    || matches!(current.status, AskToStatus::Completed(_))
-                        && !current.reply_delivered)
-            {
+            if !current.in_flight() {
+                continue;
+            }
+            if mode == AskToMode::WorkflowStep {
                 return Err(CoreError::AskToInProgress {
                     request_id: current.request_id.clone(),
                     status: current.status.name().into(),
                 });
             }
+            if mode == AskToMode::Independent
+                && params.conversation_id.as_ref() == Some(&current.conversation_id)
+            {
+                return Err(CoreError::ConversationBusy);
+            }
         }
-        if !allow_parallel {
-            self.ask_to_by_source.remove(&source_session_id);
-            for request_id in current_ids {
-                self.ask_to_requests.remove(&request_id);
+        // Keep sibling requests routable until their answers reach the source.
+        if mode != AskToMode::WorkflowReview
+            && let Some(ids) = self.ask_to_by_source.get_mut(&source_session_id)
+        {
+            ids.retain(|id| {
+                if self.ask_to_requests[id].in_flight() {
+                    return true;
+                }
+                self.ask_to_requests.remove(id);
+                false
+            });
+            if ids.is_empty() {
+                self.ask_to_by_source.remove(&source_session_id);
             }
         }
 
@@ -446,7 +477,6 @@ impl CoreRuntime {
                 principal.runtime_epoch,
                 &conversation_id,
                 params,
-                allow_parallel,
             );
         }
         let (daemon_helper_count, project_helper_count) =
@@ -595,7 +625,6 @@ impl CoreRuntime {
         source_runtime_epoch: u64,
         conversation_id: &str,
         params: AskToInput,
-        allow_parallel: bool,
     ) -> Result<AskToPlanOutcome, CoreError> {
         let conversation = self
             .ask_to_conversations
@@ -653,7 +682,6 @@ impl CoreRuntime {
         let prompt = termloop_invocation::ask_to_follow_up_prompt(&request_id, &params.message)
             .map_err(|_| CoreError::InvalidParams("message".into()))?;
         self.submit_generated_terminal_input(&helper.id, prompt.terminal_submission())?;
-        debug_assert!(allow_parallel || !self.ask_to_by_source.contains_key(&source.id));
         self.ask_to_by_source
             .entry(source.id.clone())
             .or_default()
@@ -1277,7 +1305,7 @@ mod tests {
     }
 
     #[test]
-    fn workflow_can_plan_multiple_helpers_while_ordinary_ask_to_stays_single_flight() {
+    fn workflow_reviews_can_overlap_while_other_workflow_steps_stay_serial() {
         let (mut runtime, token, root) = runtime_with_asker();
         for message in ["Review correctness", "Review test coverage"] {
             let mut request = input(None);
@@ -1291,7 +1319,7 @@ mod tests {
         assert_eq!(runtime.ask_to_by_source["asker"].len(), 2);
         assert_eq!(runtime.ask_to_requests.len(), 2);
         assert!(matches!(
-            runtime.plan_ask_to(&token, input(None)),
+            runtime.plan_serial_ask_to(&token, input(None)),
             Err(CoreError::AskToInProgress { .. })
         ));
         let _ = std::fs::remove_dir_all(root);
@@ -1650,7 +1678,7 @@ mod tests {
         assert_eq!(value["requestId"], request_id);
         assert!(matches!(
             runtime.plan_ask_to(&token, input(Some("other"))),
-            Err(CoreError::AskToInProgress { .. })
+            Ok(AskToPlanOutcome::Launch(_))
         ));
 
         runtime.mcp_authorizer.register(
@@ -1681,9 +1709,15 @@ mod tests {
             runtime.ask_to_requests[&request_id].status,
             AskToStatus::Completed("Looks good".into())
         );
+        let mut same = input(None);
+        same.conversation_id = Some(runtime.ask_to_requests[&request_id].conversation_id.clone());
+        assert!(matches!(
+            runtime.plan_ask_to(&token, same),
+            Err(CoreError::ConversationBusy)
+        ));
         assert!(matches!(
             runtime.plan_ask_to(&token, input(Some("before-delivery"))),
-            Err(CoreError::AskToInProgress { status, .. }) if status == "completed"
+            Ok(AskToPlanOutcome::Launch(_))
         ));
         runtime
             .ask_to_requests
@@ -2089,32 +2123,6 @@ mod tests {
             },
             "second-helper-token".into(),
         );
-        runtime
-            .reply_to_request(
-                "second-helper-token",
-                &second_helper_request_id,
-                "other answer".into(),
-            )
-            .unwrap();
-        // Reply delivery clears the helper's current request with the flag,
-        // as the first helper's did above.
-        let second_conversation_id = runtime.ask_to_requests[&second_helper_request_id]
-            .conversation_id
-            .clone();
-        runtime
-            .store
-            .set_ask_to_current_request(
-                &runtime.write_authority,
-                &second_helper_id,
-                &second_conversation_id,
-                None,
-            )
-            .unwrap();
-        runtime
-            .ask_to_requests
-            .get_mut(&second_helper_request_id)
-            .unwrap()
-            .reply_delivered = true;
         let session_count = runtime.store.sessions().len();
         let generated_input_events = runtime.take_generated_input_runtime_events().unwrap();
 
@@ -2149,6 +2157,17 @@ mod tests {
             panic!("follow-up must reuse the live helper")
         };
         let second_request_id = value["requestId"].as_str().unwrap().to_owned();
+        assert_eq!(
+            runtime.ask_to_requests[&second_helper_request_id].status,
+            AskToStatus::Pending
+        );
+        runtime
+            .reply_to_request(
+                "second-helper-token",
+                &second_helper_request_id,
+                "other answer".into(),
+            )
+            .unwrap();
         assert_ne!(second_request_id, first_request_id);
         assert_eq!(value["conversationId"], conversation_id);
         assert_eq!(value["status"], "pending");
@@ -2437,9 +2456,11 @@ mod tests {
             request_value(&runtime.ask_to_requests[&request_id])["status"],
             "pending"
         );
+        let mut same = input(None);
+        same.conversation_id = Some(runtime.ask_to_requests[&request_id].conversation_id.clone());
         assert!(matches!(
-            runtime.plan_ask_to(&token, input(None)),
-            Err(CoreError::AskToInProgress { .. })
+            runtime.plan_ask_to(&token, same),
+            Err(CoreError::ConversationBusy)
         ));
 
         let (mut gone_runtime, gone_token, gone_root) = runtime_with_asker();

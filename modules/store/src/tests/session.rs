@@ -957,9 +957,28 @@ fn ask_to_current_request_survives_source_exit_until_descriptor_delete() {
             agent("helper", "builtin.agent.ask-to-helper", Some("source")),
         )
         .unwrap();
+    let mut sibling = agent("sibling", "builtin.agent.ask-to-helper", Some("source"));
+    sibling.resume_ref = None;
+    sibling.ask_to_continuation = Some(AskToContinuation {
+        conversation_id: "conversation-2".into(),
+        current_request_id: Some("sibling-request".into()),
+    });
+    store.insert_session(&authority, sibling).unwrap();
+    assert!(
+        store
+            .set_ask_to_current_request(&authority, "sibling", "conversation-2", Some("request-1"))
+            .is_err()
+    );
     drop(store);
 
     let mut reopened = Store::open(&path).unwrap();
+    assert_eq!(
+        reopened.sessions()[2]
+            .ask_to_continuation
+            .as_ref()
+            .and_then(|value| value.current_request_id.as_deref()),
+        Some("sibling-request")
+    );
     assert_eq!(
         reopened.sessions()[1]
             .ask_to_continuation

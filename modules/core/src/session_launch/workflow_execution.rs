@@ -180,7 +180,7 @@ impl CoreRuntime {
         let outcome = if step.kind == WorkflowStepKind::Review {
             self.plan_parallel_ask_to(token, input)?
         } else {
-            self.plan_ask_to(token, input)?
+            self.plan_serial_ask_to(token, input)?
         };
         let request_id = match &outcome {
             AskToPlanOutcome::Existing(value) | AskToPlanOutcome::FollowUp(value) => value
