@@ -5,6 +5,8 @@ export type TerminalPresentation = {
   input?: "sending" | "confirmed" | "uncertain" | undefined;
   reading?: string | undefined;
   unread?: boolean | undefined;
+  /** The attached program has not printed anything visible since it started. */
+  blank?: boolean | undefined;
 };
 export type TerminalPresentationPort = {
   subscribe(listener: () => void): () => void;

@@ -943,4 +943,18 @@ describe("TerminalPool stream presentation", () => {
     expect(pool.presentationPort.snapshot("notice")).toMatchObject({ phase: "connecting", input: undefined, notice: undefined });
     pool.dispose();
   });
+  it("reports a blank terminal until the program prints something visible, and again after a restart", async () => {
+    const attachment = new FakeAttachment();
+    const pool = new TerminalPool(() => new FakeSurface(), async () => attachment);
+    const value = agentSession("blank");
+    const output = (text: string) => attachment.emit({ type: "frame", kind: KIND_OUTPUT, data: new TextEncoder().encode(text).buffer });
+    pool.reconcile([value]); await pool.mount("blank", {} as HTMLElement);
+    output("\x1b[?2004h\x1b[");
+    expect(pool.presentationPort.snapshot("blank")).toMatchObject({ phase: "live", blank: true });
+    output("?25lWelcome");
+    expect(pool.presentationPort.snapshot("blank")?.blank).toBeUndefined();
+    pool.reconcile([{ ...value, runtime_epoch: 2 }]);
+    expect(pool.presentationPort.snapshot("blank")?.blank).toBe(true);
+    pool.dispose();
+  });
 });

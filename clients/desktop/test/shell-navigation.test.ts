@@ -154,6 +154,7 @@ describe("Shell Session recovery", () => {
     kind: "Agent",
     lifecycle_state: "resumeFailed",
     resume_failure_reason: "startupTimedOut",
+    process: { agent_id: "claude" },
   } as Session;
 
   it("shows the projected resume failure over the preserved Agent terminal", () => {

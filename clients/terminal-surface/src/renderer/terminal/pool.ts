@@ -1,6 +1,7 @@
 import type { TerminalPresentation, TerminalPresentationPort } from "./presentation.js";
 import { TerminalWriteBatcher } from "./output-batcher.js";
 import { TerminalOutputTail, continueReplay } from "./replay-continuity.js";
+import { hasVisibleOutput } from "./visible-output.js";
 import { TerminalReplayBuffer, type TerminalGrid } from "./replay-buffer.js";
 import {
   KIND_ACK,
@@ -155,7 +156,7 @@ export class TerminalPool<S extends TerminalSession> {
           // Session descriptor itself is explicitly closed.
           this.#detachAttachment(entry);
         }
-        if (runtimeChanged) { entry.tail.clear(); this.#present(entry, { phase: "connecting", notice: undefined, input: undefined, reading: undefined }); }
+        if (runtimeChanged) { entry.tail.clear(); this.#present(entry, { phase: "connecting", blank: true, notice: undefined, input: undefined, reading: undefined }); }
         if (runtimeChanged && entry.mounted) {
           entry.surfaceReady = false;
           entry.mountToken = undefined;
@@ -174,7 +175,7 @@ export class TerminalPool<S extends TerminalSession> {
       if (!this.#entries.has(session.id)) {
         this.#entries.set(session.id, {
           session,
-          presentation: { phase: this.policy.canAttach(session) ? "connecting" : "exited" },
+          presentation: { phase: this.policy.canAttach(session) ? "connecting" : "exited", blank: true },
           tail: new TerminalOutputTail(),
           readRevision: 0,
           rendererFailed: false,
@@ -536,6 +537,7 @@ export class TerminalPool<S extends TerminalSession> {
 
   #write(entry: Entry<S>, bytes: Uint8Array, done: () => void): void {
     entry.tail.append(bytes);
+    if (entry.presentation.blank && hasVisibleOutput(entry.tail.snapshot())) this.#present(entry, { blank: undefined });
     if (entry.presentation.reading !== undefined) this.#present(entry, { unread: true });
     entry.batcher?.push(bytes, () => {
       done();

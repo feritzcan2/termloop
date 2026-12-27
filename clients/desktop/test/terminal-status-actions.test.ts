@@ -46,3 +46,28 @@ it("keeps a reconnect error visible beside a usable retry button", async () => {
   expect(reconnect).toHaveBeenCalledTimes(2);
   expect(host.textContent).not.toContain("Could not reconnect");
 });
+
+it("explains a blank Agent terminal only after a slow start, until output appears", async () => {
+  vi.useFakeTimers();
+  try {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    host = document.createElement("div"); document.body.append(host); root = createRoot(host);
+    let state: TerminalPresentation = { phase: "live", blank: true };
+    let notify = () => {};
+    const port: TerminalPresentationPort = {
+      subscribe: (listener) => { notify = listener; return () => {}; },
+      snapshot: () => state, read: vi.fn(), recover: vi.fn(),
+    };
+    const show = (agent?: string) => act(async () => root!.render(createElement(TerminalStatus, { sessionId: "s", port, agent })));
+    await show();
+    await act(async () => { vi.advanceTimersByTime(60_000); });
+    expect(host.textContent).toBe("");
+    await show("Claude");
+    await act(async () => { vi.advanceTimersByTime(4_999); });
+    expect(host.textContent).toBe("");
+    await act(async () => { vi.advanceTimersByTime(1); });
+    expect(host.textContent).toContain("Claude is still starting");
+    await act(async () => { state = { phase: "live" }; notify(); });
+    expect(host.textContent).toBe("");
+  } finally { vi.useRealTimers(); }
+});
