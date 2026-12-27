@@ -279,6 +279,7 @@ fn deleting_a_run_configuration_clears_session_markers() {
                 resume_ref: None,
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -328,6 +329,7 @@ fn daemon_restart_retires_run_sessions_but_keeps_an_ordinary_terminal() {
         resume_ref: None,
         resume_launch_guard: None,
         resume_failure: None,
+        naming: Default::default(),
         hidden_in_archive: false,
     };
     store

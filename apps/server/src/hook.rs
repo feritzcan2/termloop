@@ -25,6 +25,11 @@ impl HookProtocol for TermLoopHookProtocol {
     ) -> Result<(), Box<dyn std::error::Error>> {
         accept_hook_response(id, serde_json::from_value(response)?)
     }
+    fn prompt_context(&self, response: &serde_json::Value) -> Option<String> {
+        response["result"]["promptContext"]
+            .as_str()
+            .map(str::to_owned)
+    }
 }
 
 pub(crate) async fn run_hook_client() -> Result<(), Box<dyn std::error::Error>> {
@@ -63,6 +68,12 @@ pub(crate) fn claude_turn_outcome(
         return termloop_core::ClaudeTurnOutcome::Interrupted;
     }
     outcome
+}
+
+/// Reads the title Claude generated for one planned check. Blocking, and
+/// beside the interrupt check for the same reason.
+pub(crate) fn claude_title(check: &termloop_core::ClaudeTitleCheck) -> Option<String> {
+    hook_forwarder::claude_live_title(&check.transcript_path, &check.native_session_id)
 }
 
 fn accept_hook_response(

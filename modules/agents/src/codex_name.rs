@@ -42,11 +42,7 @@ pub(crate) fn normalize_codex_thread_name(message: &Value) -> Option<CodexThread
             if name.chars().any(char::is_control) {
                 return None;
             }
-            (!name.is_empty()).then(|| {
-                let mut bounded: String = name.chars().take(80).collect();
-                bounded.truncate(bounded.trim_end().len());
-                bounded
-            })
+            bounded_provider_name(name)
         }
         _ => return None,
     };
@@ -54,6 +50,18 @@ pub(crate) fn normalize_codex_thread_name(message: &Value) -> Option<CodexThread
         native_thread_id: native_thread_id.to_owned(),
         name,
     })
+}
+
+/// A provider's own conversation name cut to the length a Session name may
+/// have, or `None` when nothing readable remains.
+pub(crate) fn bounded_provider_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_control) {
+        return None;
+    }
+    let mut bounded: String = name.chars().take(80).collect();
+    bounded.truncate(bounded.trim_end().len());
+    Some(bounded)
 }
 
 #[cfg(test)]

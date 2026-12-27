@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use termloop_agents::{
     AgentHistoryPreviewRole, AgentHistoryScan, AgentHistoryScanIssue, DiscoveredAgentConversation,
 };
+use termloop_domain::SessionNaming;
 
 mod steward_transcript;
 
@@ -655,16 +656,21 @@ impl CoreRuntime {
             return Err(CoreError::InvalidParams("historyHandle".into()));
         }
         // A moved Agent keeps the name the person gave it in its old Project.
-        let history_name = moved_session_id
+        let (history_name, history_naming) = moved_session_id
             .as_deref()
             .and_then(|session_id| {
                 self.store
                     .sessions()
                     .iter()
                     .find(|session| session.id == session_id)
-                    .and_then(|session| session.name.clone())
+                    .and_then(|session| Some((session.name.clone()?, session.naming)))
             })
-            .unwrap_or_else(|| observed.plan.conversation.title.clone());
+            .unwrap_or_else(|| {
+                (
+                    observed.plan.conversation.title.clone(),
+                    SessionNaming::Automatic,
+                )
+            });
         let mut launch_params = json!({
             "projectId": observed.plan.project_id,
             "cwd": observed.cwd,
@@ -681,6 +687,7 @@ impl CoreRuntime {
         launch.history_source_handle = Some(observed.plan.history_handle);
         launch.history_source_ref = Some(observed.plan.conversation.resume_ref.clone());
         launch.history_name = Some(history_name);
+        launch.history_naming = history_naming;
         launch.history_moved_session_id = moved_session_id;
         launch.history_source = Some(observed.plan.conversation);
         self.cache_agent_launch_preview(launch)
@@ -1205,6 +1212,7 @@ mod tests {
                     resume_ref: Some(conversation.resume_ref.clone()),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -1239,6 +1247,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -1272,6 +1281,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -1381,6 +1391,7 @@ mod tests {
             resume_ref,
             resume_launch_guard: None,
             resume_failure: None,
+            naming: Default::default(),
             hidden_in_archive: false,
         }
     }
@@ -1663,6 +1674,7 @@ mod tests {
                     resume_ref: Some(conversation.resume_ref.clone()),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -1774,6 +1786,7 @@ mod tests {
             resume_ref: Some(conversation.resume_ref.clone()),
             resume_launch_guard: None,
             resume_failure: None,
+            naming: Default::default(),
             hidden_in_archive: false,
         }
     }

@@ -1283,6 +1283,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -1363,6 +1364,7 @@ mod tests {
             super::super::launch_session_name(&plan).as_deref(),
             Some("Edge Case Hunter")
         );
+        assert!(super::super::launch_session_naming(&plan).is_fixed());
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -1419,6 +1421,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )

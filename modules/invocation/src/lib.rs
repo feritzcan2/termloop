@@ -7,6 +7,7 @@ mod jira_task;
 mod personal_agent;
 mod playbook_evaluation;
 mod profiles;
+mod session_title;
 pub use playbook_evaluation::{
     playbook_evaluator_for_conversation, playbook_evaluator_retry_prompt,
 };
@@ -24,6 +25,7 @@ pub use personal_agent::personal_agent_for_conversation;
 pub use project_workflow::{
     project_agent_with_workflow_for_conversation, project_workflow_step_prompt,
 };
+pub use session_title::session_title_check_context;
 
 pub use profiles::{AgentProfile, agent_profile, agent_profiles};
 use std::path::Path;
@@ -303,6 +305,7 @@ pub fn prompt_templates() -> &'static [PromptTemplate] {
         jira_task::JIRA_TASK_INTAKE_TEMPLATE,
         jira_task::JIRA_TASK_PROPOSAL_REVISE_TEMPLATE,
         jira_task::JIRA_TASK_PROPOSAL_CREATED_TEMPLATE,
+        session_title::SESSION_TITLE_CHECK_TEMPLATE,
         AGENT_MENU_ASK_TO_TEMPLATE,
         AGENT_MENU_HANDOVER_TO_TEMPLATE,
         STEWARD_TASK_ASSIGNMENT_TEMPLATE,

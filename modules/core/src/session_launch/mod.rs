@@ -63,13 +63,13 @@ use std::path::Path;
 use std::sync::mpsc::Sender;
 use termloop_domain::{
     AgentLaunchSelection, ImproverSessionTarget, ImproverSessionTargetKind, IssueLinkProvider,
-    ProcessDescriptor, ResumeProvider, ResumeRef, SessionKind, SessionRecord,
+    ProcessDescriptor, ResumeProvider, ResumeRef, SessionKind, SessionNaming, SessionRecord,
 };
 use termloop_gitio::{GitError, GitFailureKind, GitRunner, RegisteredPathState};
 use termloop_terminal::PtySpawnSpec;
 use uuid::Uuid;
 
-const SESSION_NAME_MAX_CHARS: usize = 80;
+pub(crate) const SESSION_NAME_MAX_CHARS: usize = 80;
 
 pub struct AgentLaunchCommit {
     pub session: Value,
@@ -100,12 +100,15 @@ pub struct AgentLaunchPlan {
     history_source: Option<termloop_agents::DiscoveredAgentConversation>,
     history_source_validated: bool,
     history_name: Option<String>,
+    /// Who may replace `history_name`: a moved Agent keeps its own answer.
+    history_naming: SessionNaming,
     /// Inactive Agent in another Project whose conversation this history
     /// import moves; its descriptor is removed in the admitting commit.
     history_moved_session_id: Option<String>,
     fork_source_session_id: Option<String>,
     fork_source_ref: Option<termloop_domain::ResumeRef>,
     fork_name: Option<String>,
+    fork_naming: SessionNaming,
     fork_worktree_plan: Option<TaskWorktreeLaunchPlan>,
     /// The source's working directory when a fork starts in another Task's
     /// worktree; otherwise the fork shares the source's directory.
@@ -553,6 +556,7 @@ impl CoreRuntime {
             resume_ref: None,
             resume_launch_guard: None,
             resume_failure: None,
+            naming: Default::default(),
             hidden_in_archive: false,
         };
         if let Err(error) = self.terminal.spawn_shell(
@@ -672,10 +676,12 @@ impl CoreRuntime {
             history_source: None,
             history_source_validated: false,
             history_name: None,
+            history_naming: SessionNaming::Automatic,
             history_moved_session_id: None,
             fork_source_session_id: None,
             fork_source_ref: None,
             fork_name: None,
+            fork_naming: SessionNaming::Fixed,
             fork_worktree_plan: None,
             fork_source_cwd: None,
             fork_worktree_observed: false,
@@ -795,6 +801,13 @@ impl CoreRuntime {
         plan.fork_name = target_worktree
             .is_none()
             .then(|| fork_session_name(&source, &agent_id));
+        // The provider titles a fork like its source, which would drop the
+        // "fork-1" that tells the two apart. Only the fork itself may retitle.
+        plan.fork_naming = if source.name_is_fixed() {
+            SessionNaming::Fixed
+        } else {
+            SessionNaming::AgentManaged
+        };
         plan.fork_system_prompt = self.store.agent_fork_preference().system_prompt_enabled;
         plan.fork_source_active = self.agent_session_may_still_act(&source);
         let worktree_plan = if let Some(worktree_plan) = target_worktree {
@@ -2081,6 +2094,7 @@ impl CoreRuntime {
                 }
             }),
             resume_failure: None,
+            naming: launch_session_naming(plan),
             hidden_in_archive: plan.hide_in_archive,
         };
         if generated_input_observable {
@@ -2344,6 +2358,41 @@ fn launch_session_name(plan: &AgentLaunchPlan) -> Option<String> {
         .or_else(|| plan.fork_name.clone())
 }
 
+/// Who may replace the name [`launch_session_name`] chose, read in the same
+/// order. A role's name says what the Session is, so it stays.
+fn launch_session_naming(plan: &AgentLaunchPlan) -> SessionNaming {
+    if plan.steward_agent_name.is_some() || plan.workflow_launch.is_some() {
+        return SessionNaming::Fixed;
+    }
+    if let Some(quick_action) = plan
+        .quick_action
+        .as_ref()
+        .filter(|quick_action| quick_action_launch_session_name(quick_action).is_some())
+    {
+        // "Reviewer · Check the login" keeps its Agent name; a provider title
+        // would replace the whole of it.
+        return if quick_action_agent_name(quick_action).is_some() {
+            SessionNaming::AgentManaged
+        } else {
+            SessionNaming::Automatic
+        };
+    }
+    if plan.helper_agent_profile.is_some()
+        || plan.improver_session_name.is_some()
+        || plan.ask_to_source_session_id.is_some()
+        || plan.mcp_role != AgentMcpRole::Interactive
+    {
+        return SessionNaming::Fixed;
+    }
+    if plan.history_name.is_some() {
+        return plan.history_naming;
+    }
+    if plan.fork_name.is_some() {
+        return plan.fork_naming;
+    }
+    SessionNaming::Automatic
+}
+
 fn jira_task_intake_requested(params: &Value) -> Result<bool, CoreError> {
     match params.get("jiraTaskIntake") {
         None | Some(Value::Null) => Ok(false),
@@ -2484,7 +2533,15 @@ fn improver_session_target(plan: &AgentLaunchPlan) -> Option<ImproverSessionTarg
 
 fn quick_action_launch_session_name(quick_action: &QuickActionLaunch) -> Option<String> {
     let first_line = quick_action.prompt.trim().lines().next()?.trim();
-    let raw_name = quick_action
+    let raw_name = quick_action_agent_name(quick_action)
+        .map(|name| format!("{name} · {first_line}"))
+        .unwrap_or_else(|| first_line.to_owned());
+    quick_action_session_name(&raw_name)
+}
+
+/// The Agent profile a Quick Action started, if any.
+fn quick_action_agent_name(quick_action: &QuickActionLaunch) -> Option<&str> {
+    quick_action
         .personal_agent
         .as_ref()
         .map(|profile| profile.name.as_str())
@@ -2492,9 +2549,6 @@ fn quick_action_launch_session_name(quick_action: &QuickActionLaunch) -> Option<
             termloop_invocation::agent_profile(&quick_action.template_ref)
                 .map(|profile| profile.name)
         })
-        .map(|name| format!("{name} · {first_line}"))
-        .unwrap_or_else(|| first_line.to_owned());
-    quick_action_session_name(&raw_name)
 }
 
 fn quick_action_session_name(prompt: &str) -> Option<String> {

@@ -40,8 +40,8 @@ pub use catalog::{
     supports_generated_input_coordination, supports_tracked_helpers,
 };
 pub use claude_live_status::{
-    CLAUDE_TURN_WITHDRAWAL_SETTLE_MS, ClaudeLiveStatus, claude_turn_withdrawn,
-    parse_claude_live_status,
+    CLAUDE_TURN_WITHDRAWAL_SETTLE_MS, ClaudeLiveStatus, ClaudeLiveTitle, claude_turn_withdrawn,
+    parse_claude_live_status, parse_claude_live_title,
 };
 pub use claude_transcript::{
     ClaudeObservedModel, ClaudeTurnOutcome, claude_observed_model, claude_observed_permission,
@@ -64,7 +64,8 @@ pub use codex_settings::{
 use futures_util::{SinkExt, StreamExt};
 pub use provider_hooks::{
     CLAUDE_SESSION_START_CONTEXT_VARIABLE, ProviderHookSettings, ProviderHookSettingsDelivery,
-    claude_session_start_hook_output, provider_hook_settings, supports_provider_hook_observation,
+    claude_prompt_context_hook_output, claude_session_start_hook_output, provider_hook_settings,
+    supports_provider_hook_observation,
 };
 pub use provider_observation::{
     NormalizedProviderObservation, ProviderHookObservationInput, ProviderObservationIngress,

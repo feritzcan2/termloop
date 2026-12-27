@@ -218,10 +218,12 @@ pub enum McpToolName {
     PlaybookStepReport,
     #[serde(rename = "propose_jira_task")]
     ProposeJiraTask,
+    #[serde(rename = "set_session_title")]
+    SetSessionTitle,
 }
 
 impl McpToolName {
-    pub const ALL: [Self; 43] = [
+    pub const ALL: [Self; 44] = [
         Self::AskTo,
         Self::SendToAgent,
         Self::ReplyToRequest,
@@ -265,6 +267,7 @@ impl McpToolName {
         Self::PlaybookStepRead,
         Self::PlaybookStepReport,
         Self::ProposeJiraTask,
+        Self::SetSessionTitle,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -312,6 +315,7 @@ impl McpToolName {
             Self::PlaybookStepRead => "playbook_step_read",
             Self::PlaybookStepReport => "playbook_step_report",
             Self::ProposeJiraTask => "propose_jira_task",
+            Self::SetSessionTitle => "set_session_title",
         }
     }
 }
@@ -366,6 +370,7 @@ impl std::str::FromStr for McpToolName {
             "playbook_step_read" => Ok(Self::PlaybookStepRead),
             "playbook_step_report" => Ok(Self::PlaybookStepReport),
             "propose_jira_task" => Ok(Self::ProposeJiraTask),
+            "set_session_title" => Ok(Self::SetSessionTitle),
             _ => Err(()),
         }
     }
@@ -1396,12 +1401,35 @@ pub fn agent_id_is_well_formed(value: &str) -> bool {
         && !bytes.windows(2).any(|pair| pair == b"--")
 }
 
+/// Who may replace a Session's current name without the user.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum SessionNaming {
+    /// Given by the user, or by TermLoop for a role. Older state has no value
+    /// and reads as this, because nothing recorded where its name came from.
+    #[default]
+    Fixed,
+    /// The Agent may retitle its Session; a provider title may not.
+    AgentManaged,
+    /// Derived from the first prompt. The provider's title and the Agent may
+    /// both replace it.
+    Automatic,
+}
+
+impl SessionNaming {
+    pub fn is_fixed(&self) -> bool {
+        *self == Self::Fixed
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SessionRecord {
     pub id: String,
     pub project_id: String,
     #[serde(default)]
     pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "SessionNaming::is_fixed")]
+    pub naming: SessionNaming,
     pub kind: SessionKind,
     pub process: ProcessDescriptor,
     #[serde(default)]
@@ -1438,6 +1466,14 @@ pub struct SessionRecord {
     /// state has no value and stays visible.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub hidden_in_archive: bool,
+}
+
+impl SessionRecord {
+    /// Whether only the user may change the current name. A nameless Session
+    /// has no name to protect, whatever its older state says about one.
+    pub fn name_is_fixed(&self) -> bool {
+        self.name.is_some() && self.naming.is_fixed()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1631,6 +1667,7 @@ mod tests {
                 "playbook_step_read",
                 "playbook_step_report",
                 "propose_jira_task",
+                "set_session_title",
             ]
         );
         assert!("unknown".parse::<McpToolName>().is_err());

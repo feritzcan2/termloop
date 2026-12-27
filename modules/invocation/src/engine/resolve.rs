@@ -216,6 +216,10 @@ fn resolve_launch_manifest_with_environment(
     auto_compaction: Option<termloop_domain::AutoCompactionSettings>,
 ) -> Result<ResolvedLaunchManifest, InvocationError> {
     let delivered = compose_quick_action_delivery(agent_id, prompt.unwrap_or_default(), attachments);
+    let approved_tools = mcp
+        .as_ref()
+        .filter(|_| matches!(agent_id, "claude" | "codex"))
+        .map_or(&[][..], |mcp| mcp.profile.approved_tools());
     termloop_launch::resolve(termloop_launch::LaunchRequest {
         agent_id, cwd, template, model, permission, reasoning,
         prompt: prompt.map(|_| delivered.as_str()), conversation, observation,
@@ -225,7 +229,7 @@ fn resolve_launch_manifest_with_environment(
             .then_some(&TASK_WORKTREE_AGENT_TEMPLATE),
         attachments, codex_project_trust, executable_directory,
         explicit_configuration: template.id == QUICK_ACTION_FREE_PROMPT_TEMPLATE_REF,
-        execution: None, workspace_network: None, approved_tools: &[], approved_external_tools: &[],
+        execution: None, workspace_network: None, approved_tools, approved_external_tools: &[],
         read_only_workspace: false, auto_compaction,
     })
 }

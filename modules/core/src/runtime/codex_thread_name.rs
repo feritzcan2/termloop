@@ -1,6 +1,6 @@
 use crate::{CoreError, CoreRuntime, store_error};
 use termloop_agents::CodexThreadNameObservation;
-use termloop_domain::{ResumeProvider, SessionKind};
+use termloop_domain::{ResumeProvider, SessionKind, SessionNaming};
 
 impl CoreRuntime {
     pub fn record_codex_thread_name(
@@ -34,11 +34,20 @@ impl CoreRuntime {
         }) {
             return Err(CoreError::InvalidParams("name".into()));
         }
-        if session.name == observation.name {
+        // Codex reports the title it generates and its own `/rename` through
+        // the same notification, so neither may replace a name the user or the
+        // Agent gave here. A nameless Session has none to protect.
+        let name_given_here = session.name.is_some() && session.naming != SessionNaming::Automatic;
+        if name_given_here || session.name == observation.name {
             return Ok(false);
         }
         self.store
-            .rename_session(&self.write_authority, session_id, observation.name)
+            .rename_session(
+                &self.write_authority,
+                session_id,
+                observation.name,
+                SessionNaming::Automatic,
+            )
             .map_err(store_error)?;
         Ok(true)
     }

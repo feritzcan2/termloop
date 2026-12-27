@@ -1392,6 +1392,9 @@ impl CoreRuntime {
         // A rejected commit still owns its prepared runtime and reservation.
         // The failure coordinator must reap it before making Retry admissible.
         commit_result.map_err(store_error)?;
+        if plan.relocation.is_some() {
+            self.yield_session_title_to_task(&plan.session_id);
+        }
         self.resume_reservations.remove(&plan.session_id);
         self.resume_ready.remove(&plan.session_id);
         self.pending_agent_resume_refs.remove(&plan.session_id);

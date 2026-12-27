@@ -1477,6 +1477,7 @@ mod tests {
             resume_launch_guard: None,
             resume_failure: None,
             launch_selection,
+            naming: Default::default(),
             hidden_in_archive: false,
         }
     }
@@ -1731,6 +1732,7 @@ mod tests {
                     resume_launch_guard: None,
                     resume_failure: None,
                     launch_selection: Default::default(),
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
                 &first,
@@ -1957,6 +1959,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -2112,6 +2115,7 @@ mod tests {
                         resume_launch_guard: None,
                         resume_failure: None,
                         launch_selection: Default::default(),
+                        naming: Default::default(),
                         hidden_in_archive: false,
                     },
                 )

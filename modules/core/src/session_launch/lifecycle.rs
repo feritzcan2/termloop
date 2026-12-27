@@ -1,7 +1,9 @@
 use super::CodexRuntime;
 use crate::{CoreError, CoreRuntime, required_string, store_error, terminal_error};
 use serde_json::{Value, json};
-use termloop_domain::{ResumeFailureReason, ResumeProvider, SessionKind, SessionRecord};
+use termloop_domain::{
+    ResumeFailureReason, ResumeProvider, SessionKind, SessionNaming, SessionRecord,
+};
 
 /// Windows grants console processes a few seconds after session end; every
 /// provider exit caused by it lands well inside this window.
@@ -321,9 +323,15 @@ impl CoreRuntime {
             }
             _ => return Err(CoreError::InvalidParams("name".into())),
         };
+        // Clearing the name hands the title back to the Agent and its provider.
+        let naming = if name.is_some() {
+            SessionNaming::Fixed
+        } else {
+            SessionNaming::Automatic
+        };
         let session = self
             .store
-            .rename_session(&self.write_authority, &session_id, name)
+            .rename_session(&self.write_authority, &session_id, name, naming)
             .map_err(store_error)?;
         Ok(self.project_session(&session))
     }

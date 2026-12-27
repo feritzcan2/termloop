@@ -146,6 +146,7 @@ fn archive_keeps_multiple_project_sessions_as_sidecars_not_task_children() {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -264,6 +265,7 @@ fn archived_task_reuses_cleanup_then_deletes_only_its_exact_suspension_cohort() 
                 resume_ref: None,
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -304,6 +306,7 @@ fn archived_task_reuses_cleanup_then_deletes_only_its_exact_suspension_cohort() 
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -426,6 +429,7 @@ fn archive_with_worktree_removed(fixture: &mut Fixture) -> (String, &'static str
                     permission: "acceptEdits".into(),
                     reasoning: "high".into(),
                 },
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -973,6 +977,7 @@ fn startup_releases_a_failed_archive_of_a_closed_task_so_its_agent_can_close() {
                 resume_ref: None,
                 resume_launch_guard: None,
                 resume_failure: Some(termloop_domain::ResumeFailureReason::LaunchReserved),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1063,6 +1068,7 @@ fn stopped_agent(fixture: &Fixture, id: &str, cwd: &Path) -> termloop_domain::Se
         resume_ref: None,
         resume_launch_guard: None,
         resume_failure: None,
+        naming: Default::default(),
         hidden_in_archive: false,
     }
 }

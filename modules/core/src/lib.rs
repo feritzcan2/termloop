@@ -54,7 +54,9 @@ pub use runtime::generated_input_delivery::{
 };
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
-pub use runtime::{AgentAccountSwitchPlan, AgentActivityBackfillPlan, ObservedAgentActivity};
+pub use runtime::{
+    AgentAccountSwitchPlan, AgentActivityBackfillPlan, ClaudeTitleCheck, ObservedAgentActivity,
+};
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
     AgentLaunchCommit, AgentLaunchPlan, AgentResumeCandidate, AgentResumeCompletion,
@@ -291,6 +293,7 @@ pub struct CoreRuntime {
     /// was cut off. Runtime-only: a restarted daemon re-learns them from the
     /// next prompt.
     pub(crate) claude_turn_watches: HashMap<String, ClaudeTurnWatch>,
+    pub(crate) session_titles: runtime::session_title::SessionTitles,
 }
 
 /// Core's own bound on the hook-only prompt identity. The wire bound is
@@ -359,12 +362,14 @@ pub struct AgentRuntimeCapabilities {
     pub mcp_http_supported: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RecordedProviderHookObservation {
     pub status_changed: bool,
     pub session_changed: bool,
     pub provider_session_replaced: bool,
     pub session_started: bool,
+    /// Context the provider adds beside the prompt this hook reported.
+    pub prompt_context: Option<String>,
 }
 
 impl AgentRuntimeCapabilities {
@@ -789,6 +794,7 @@ impl CoreRuntime {
             jira_task_proposals: HashMap::new(),
             run_runtimes: HashMap::new(),
             claude_turn_watches: HashMap::new(),
+            session_titles: Default::default(),
         };
         runtime.reconcile_expired_deleted_sessions();
         runtime.reconcile_session_archive_operations();
@@ -1027,6 +1033,7 @@ impl CoreRuntime {
 
         let mut session_changed = false;
         let mut provider_session_replaced = false;
+        let mut prompt_context = None;
         if self
             .observation_transport
             .as_ref()
@@ -1061,6 +1068,9 @@ impl CoreRuntime {
                     observed_at_epoch_ms,
                 );
             }
+            if signal == termloop_agents::AgentSignal::PromptSubmitted {
+                prompt_context = self.session_title_check_for_prompt(session_id);
+            }
             if let Some(provider_model_id) = normalized.provider_model_id.as_deref() {
                 session_changed |= self
                     .record_claude_model_selection(token, session_id, provider_model_id)
@@ -1082,6 +1092,7 @@ impl CoreRuntime {
             session_changed,
             provider_session_replaced,
             session_started,
+            prompt_context,
         })
     }
 
@@ -2257,6 +2268,7 @@ impl CoreRuntime {
         if prompt_id.is_empty() || prompt_id.len() > MAX_CLAUDE_PROMPT_ID_BYTES {
             return Err(CoreError::InvalidParams("promptId".into()));
         }
+        self.watch_claude_title(session_id, runtime_epoch, path.clone(), started_at_epoch_ms);
         self.claude_turn_watches.insert(
             session_id.to_owned(),
             ClaudeTurnWatch {
@@ -3093,6 +3105,7 @@ mod tests {
                         resume_ref: None,
                         resume_launch_guard: None,
                         resume_failure: None,
+                        naming: Default::default(),
                         hidden_in_archive: false,
                     },
                 )
@@ -3155,6 +3168,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -3544,6 +3558,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -3802,6 +3817,7 @@ mod tests {
                         resume_ref: None,
                         resume_launch_guard: None,
                         resume_failure: None,
+                        naming: Default::default(),
                         hidden_in_archive: false,
                     },
                 )
@@ -3986,6 +4002,7 @@ mod tests {
                         resume_ref: None,
                         resume_launch_guard: None,
                         resume_failure: None,
+                        naming: Default::default(),
                         hidden_in_archive: false,
                     },
                 )
@@ -4192,6 +4209,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -4332,6 +4350,7 @@ mod tests {
                         resume_ref: None,
                         resume_launch_guard: None,
                         resume_failure: None,
+                        naming: Default::default(),
                         hidden_in_archive: false,
                     },
                 )
@@ -4769,6 +4788,7 @@ mod tests {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -4920,6 +4940,7 @@ mod tests {
                     resume_ref: Some(original),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -5159,6 +5180,7 @@ mod tests {
                     ),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )

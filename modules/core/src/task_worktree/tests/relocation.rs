@@ -124,6 +124,7 @@ fn prepare_relocation_fixture_for(agent_id: &str) -> (Fixture, String, String, P
                     }
                     .into(),
                 },
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -698,6 +699,7 @@ fn relocation_is_blocked_while_ask_to_delivery_is_current() {
                 resume_launch_guard: None,
                 resume_failure: None,
                 launch_selection: Default::default(),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -914,6 +916,7 @@ fn ask_to_helper_can_relocate_to_project_without_gaining_interactive_mcp() {
                     permission: "acceptEdits".into(),
                     reasoning: "high".into(),
                 },
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -972,4 +975,67 @@ fn ask_to_helper_can_relocate_to_project_without_gaining_interactive_mcp() {
         )
         .unwrap();
     let _ = std::fs::remove_dir_all(target);
+}
+
+#[test]
+fn a_moved_agent_yields_its_derived_title_to_the_task_and_keeps_a_given_name() {
+    use termloop_domain::SessionNaming;
+
+    let (mut fixture, _task_id, session_id, target) = prepare_relocation_fixture_for("claude");
+    let loose = fixture
+        .runtime
+        .store
+        .sessions()
+        .iter()
+        .find(|session| session.id == session_id)
+        .unwrap()
+        .clone();
+    for (id, cwd, naming, expected) in [
+        ("derived", &target, SessionNaming::Automatic, None),
+        ("retitled", &target, SessionNaming::AgentManaged, None),
+        ("given", &target, SessionNaming::Fixed, Some("Name")),
+        (
+            "outside",
+            &PathBuf::from(&loose.process.cwd),
+            SessionNaming::Automatic,
+            Some("Name"),
+        ),
+    ] {
+        let mut session = loose.clone();
+        session.id = id.into();
+        session.name = Some("Name".into());
+        session.naming = naming;
+        session.process.cwd = cwd.display().to_string();
+        session.resume_ref =
+            ResumeRef::for_provider(ResumeProvider::Claude, Uuid::new_v4().to_string());
+        fixture
+            .runtime
+            .store
+            .insert_session(&fixture.runtime.write_authority, session)
+            .unwrap();
+        fixture.runtime.yield_session_title_to_task(id);
+        let moved = fixture
+            .runtime
+            .store
+            .sessions()
+            .iter()
+            .find(|session| session.id == id)
+            .unwrap()
+            .clone();
+        assert_eq!(moved.name.as_deref(), expected, "{id}");
+    }
+
+    // Nameless inside a Task, it shows the Task's title, which the Agent may
+    // not outrank with one of its own.
+    let token = "0123456789abcdef0123456789abcdef";
+    fixture.runtime.mcp_authorizer.register(
+        "derived".into(),
+        1,
+        crate::session_launch::AgentMcpRole::Interactive,
+        token.into(),
+    );
+    assert_eq!(
+        fixture.runtime.set_session_title(token, "Mine").unwrap(),
+        json!({ "status": "kept", "title": null })
+    );
 }

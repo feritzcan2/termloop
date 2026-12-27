@@ -390,6 +390,7 @@ fn steward_session_attach_is_one_atomic_generation_checked_write() {
         ),
         resume_launch_guard: None,
         resume_failure: None,
+        naming: Default::default(),
         hidden_in_archive: false,
     };
     let before_attach = store.revision();
@@ -534,6 +535,7 @@ fn assistant_session(id: &str, project_id: &str, template_ref: &str, name: &str)
         resume_ref: None,
         resume_launch_guard: None,
         resume_failure: None,
+        naming: Default::default(),
         hidden_in_archive: false,
     }
 }

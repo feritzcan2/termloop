@@ -42,6 +42,48 @@ pub fn parse_claude_live_status(record: &str, native_session_id: &str) -> Option
     })
 }
 
+/// Claude's own title for one conversation and when it took effect.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct ClaudeLiveTitle {
+    since_epoch_ms: u64,
+    title: String,
+}
+
+impl ClaudeLiveTitle {
+    pub fn into_title(self) -> String {
+        self.title
+    }
+}
+
+#[derive(Deserialize)]
+struct LiveTitleRecord {
+    #[serde(default, rename = "sessionId")]
+    session_id: Option<String>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default, rename = "nameSource")]
+    name_source: Option<String>,
+    #[serde(default, rename = "nameSince")]
+    name_since: Option<u64>,
+}
+
+/// Reads the title Claude generated for the exact observed conversation from
+/// the same live record. Claude marks it `auto`; before that title exists the
+/// record carries a placeholder derived from the folder, which is no title.
+pub fn parse_claude_live_title(record: &str, native_session_id: &str) -> Option<ClaudeLiveTitle> {
+    let record = serde_json::from_str::<LiveTitleRecord>(record).ok()?;
+    if native_session_id.is_empty()
+        || record.session_id.as_deref() != Some(native_session_id)
+        || record.name_source.as_deref() != Some("auto")
+    {
+        return None;
+    }
+    Some(ClaudeLiveTitle {
+        since_epoch_ms: record.name_since.unwrap_or_default(),
+        title: crate::codex_name::bounded_provider_name(record.name.as_deref()?)?,
+    })
+}
+
 /// Whether the watched turn ended without any hook. `Esc` pressed before the
 /// first response token cancels the request and returns the prompt to the
 /// composer: Claude then fires no `Stop` and writes no interruption record, so

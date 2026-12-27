@@ -123,6 +123,48 @@ fn subagent_observations_carry_an_opaque_key_instead_of_the_provider_id() {
 }
 
 #[test]
+fn the_newest_generated_title_of_one_conversation_is_read() {
+    let root = std::env::temp_dir().join(format!(
+        "termloop-claude-live-title-{}-{}",
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
+    let transcript = root.join("projects/-work/conversation.jsonl");
+    let sessions = root.join("sessions");
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&sessions).unwrap();
+    let write = |pid: u32, conversation: &str, name: &str, source: &str, since: u64| {
+        std::fs::write(
+            sessions.join(format!("{pid}.json")),
+            serde_json::json!({
+                "pid": pid, "sessionId": conversation, "name": name,
+                "nameSource": source, "nameSince": since,
+            })
+            .to_string(),
+        )
+        .unwrap();
+    };
+    // Until Claude has a title, the record names the folder.
+    write(1, "conversation", "termloop-99", "derived", 5);
+    assert_eq!(claude_live_title(&transcript, "conversation"), None);
+    write(2, "conversation", "Older title", "auto", 10);
+    write(3, "conversation", " Sidebar başlıkları ", "auto", 20);
+    write(4, "other", "Another conversation", "auto", 30);
+    assert_eq!(
+        claude_live_title(&transcript, "conversation").as_deref(),
+        Some("Sidebar başlıkları")
+    );
+    write(3, "conversation", &"x".repeat(200), "auto", 20);
+    assert_eq!(
+        claude_live_title(&transcript, "conversation")
+            .unwrap()
+            .len(),
+        80
+    );
+    let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
 fn live_statuses_are_read_beside_the_named_transcript_for_one_conversation() {
     let root = std::env::temp_dir().join(format!(
         "termloop-claude-live-status-{}-{}",

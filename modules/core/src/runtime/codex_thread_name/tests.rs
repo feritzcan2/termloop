@@ -49,6 +49,7 @@ impl Fixture {
             ),
             resume_launch_guard: None,
             resume_failure: None,
+            naming: SessionNaming::Automatic,
             hidden_in_archive: false,
         };
         modify(&mut session);
@@ -101,8 +102,8 @@ fn rename_is_persisted_projected_and_duplicate_events_do_not_write() {
     assert_eq!(std::fs::read(&fixture.path).unwrap(), stored_bytes);
     assert!(fixture.core.agent_observations.is_empty());
 
-    // Either rename surface remains usable; the next provider rename updates
-    // the same current name, without introducing a second name or history.
+    // A name given in the sidebar outranks every later provider name, because
+    // Codex reports the title it generates exactly like its own `/rename`.
     fixture
         .core
         .handle(
@@ -110,6 +111,21 @@ fn rename_is_persisted_projected_and_duplicate_events_do_not_write() {
             json!({
                 "sessionId": "codex-live", "name": "Sidebar name"
             }),
+        )
+        .unwrap();
+    assert!(!fixture.observe(Some("Next Codex name")).unwrap());
+    assert!(!fixture.observe(None).unwrap());
+    assert_eq!(
+        fixture.core.store.sessions()[0].name.as_deref(),
+        Some("Sidebar name")
+    );
+
+    // Clearing it hands the name back to the provider.
+    fixture
+        .core
+        .handle(
+            "session.rename",
+            json!({ "sessionId": "codex-live", "name": null }),
         )
         .unwrap();
     assert!(fixture.observe(Some("Next Codex name")).unwrap());
@@ -198,4 +214,25 @@ fn invalid_adapter_names_cannot_bypass_the_session_name_invariant() {
         ));
     }
     assert_eq!(fixture.core.state_revision(), revision);
+}
+
+#[test]
+fn a_provider_name_fills_a_nameless_session_but_replaces_no_given_name() {
+    // Older state recorded no origin, so a nameless Session reads as fixed.
+    let mut nameless = Fixture::new(|session| {
+        session.name = None;
+        session.naming = SessionNaming::Fixed;
+    });
+    assert!(nameless.observe(Some("Codex title")).unwrap());
+    assert!(nameless.observe(Some("Later Codex title")).unwrap());
+
+    for naming in [SessionNaming::Fixed, SessionNaming::AgentManaged] {
+        let mut named = Fixture::new(|session| session.naming = naming);
+        assert!(!named.observe(Some("Codex title")).unwrap());
+        assert!(!named.observe(None).unwrap());
+        assert_eq!(
+            named.core.store.sessions()[0].name.as_deref(),
+            Some("Previous name")
+        );
+    }
 }

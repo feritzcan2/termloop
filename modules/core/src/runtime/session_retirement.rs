@@ -31,6 +31,7 @@ impl CoreRuntime {
         self.pending_agent_resume_refs.remove(session_id);
         self.agent_conversation_activity.remove(session_id);
         self.claude_turn_watches.remove(session_id);
+        self.session_titles.forget_session(session_id);
         self.forget_ask_to_session(session_id);
         self.codex_runtimes.remove(session_id)
     }

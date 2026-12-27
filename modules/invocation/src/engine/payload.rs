@@ -19,6 +19,16 @@ impl AgentMcpProfile {
     fn includes_interactive_instructions(self) -> bool {
         matches!(self, Self::Interactive | Self::Improver)
     }
+
+    /// Tools that run without asking the user. Retitling only changes how the
+    /// Agent's own Session is labelled, and a permission dialog for it would
+    /// stop the turn. Every tool that reaches further keeps asking.
+    fn approved_tools(self) -> &'static [&'static str] {
+        match self {
+            Self::Interactive => &["set_session_title"],
+            _ => &[],
+        }
+    }
 }
 
 impl<'a> AgentMcpLaunch<'a> {

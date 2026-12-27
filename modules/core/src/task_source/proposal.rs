@@ -439,7 +439,10 @@ impl CoreRuntime {
 
     /// The Task whose worktree contains the Session's working directory, the
     /// same attachment that stops relocating the Session into another Task.
-    fn task_holding_session_cwd(&self, session: &termloop_domain::SessionRecord) -> Option<String> {
+    pub(crate) fn task_holding_session_cwd(
+        &self,
+        session: &termloop_domain::SessionRecord,
+    ) -> Option<String> {
         let cwd = crate::task_worktree::comparison_key(std::path::Path::new(&session.process.cwd))
             .ok()?;
         self.store
@@ -639,6 +642,7 @@ mod tests {
                     resume_launch_guard: None,
                     resume_failure: None,
                     launch_selection: Default::default(),
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )

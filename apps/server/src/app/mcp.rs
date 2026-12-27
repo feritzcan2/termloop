@@ -501,6 +501,22 @@ async fn tool_call_inner(
             }
             result
         }
+        (termloop_core::session_launch::AgentMcpRole::Interactive, "set_session_title") => {
+            let params: protocol::SetSessionTitleParams = serde_json::from_value(arguments)
+                .expect("generated MCP validation precedes decoding");
+            let result = state
+                .core
+                .lock()
+                .await
+                .set_session_title(token, params.title.as_str());
+            if result
+                .as_ref()
+                .is_ok_and(|value| value["status"] == "updated")
+            {
+                super::invalidation::publish_session_invalidation(state).await;
+            }
+            result
+        }
         (
             termloop_core::session_launch::AgentMcpRole::Helper { request_id },
             "reply_to_request",
@@ -2505,7 +2521,8 @@ mod tests {
                 "workflow_step_complete",
                 "playbook_step_read",
                 "playbook_step_report",
-                "propose_jira_task"
+                "propose_jira_task",
+                "set_session_title"
             ]
         );
         let creator_role = termloop_core::session_launch::AgentMcpRole::Improver {

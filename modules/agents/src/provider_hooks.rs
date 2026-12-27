@@ -60,6 +60,23 @@ pub fn claude_session_start_hook_output(event_name: &str, context: &str) -> Opti
         })
 }
 
+const MAX_PROMPT_CONTEXT_BYTES: usize = 4 * 1024;
+
+/// The exact stdout a Claude `UserPromptSubmit` hook prints to add `context`
+/// beside the prompt the user just sent.
+pub fn claude_prompt_context_hook_output(event_name: &str, context: &str) -> Option<String> {
+    (event_name == "UserPromptSubmit"
+        && !context.trim().is_empty()
+        && context.len() <= MAX_PROMPT_CONTEXT_BYTES)
+        .then(|| {
+            json!({ "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": context,
+            } })
+            .to_string()
+        })
+}
+
 pub fn supports_provider_hook_observation(agent_id: &str) -> bool {
     agent_descriptor(agent_id).is_some_and(|descriptor| {
         matches!(
@@ -184,6 +201,21 @@ fn opencode_hook_settings(executable: &Path) -> Result<ProviderHookSettings, ser
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn claude_prompt_context_is_added_only_beside_a_submitted_prompt() {
+        let output = claude_prompt_context_hook_output("UserPromptSubmit", "Check.").unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&output).unwrap(),
+            json!({ "hookSpecificOutput": {
+                "hookEventName": "UserPromptSubmit",
+                "additionalContext": "Check.",
+            } })
+        );
+        assert!(claude_prompt_context_hook_output("Stop", "Check.").is_none());
+        assert!(claude_prompt_context_hook_output("UserPromptSubmit", " ").is_none());
+        assert!(claude_prompt_context_hook_output("UserPromptSubmit", &"x".repeat(4097)).is_none());
+    }
 
     #[test]
     fn claude_session_start_context_is_added_only_at_session_start() {

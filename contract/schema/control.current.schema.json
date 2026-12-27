@@ -2929,7 +2929,8 @@
         "playbook_evaluation_complete",
         "playbook_step_read",
         "playbook_step_report",
-        "propose_jira_task"
+        "propose_jira_task",
+        "set_session_title"
       ]
     },
     "mcpToolRole": {
@@ -3012,7 +3013,7 @@
             "$ref": "#/$defs/mcpToolSettingsDto"
           },
           "minItems": 41,
-          "maxItems": 43,
+          "maxItems": 44,
           "uniqueItems": true
         }
       }
@@ -10255,6 +10256,13 @@
       "properties": {
         "accepted": {
           "const": true
+        },
+        "promptContext": {
+          "description": "Context the provider adds beside the prompt that a UserPromptSubmit hook reported.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096,
+          "x-utf8-max-bytes": 4096
         }
       }
     },

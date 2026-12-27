@@ -23,6 +23,7 @@ test("MCP role definitions are generated and excluded from control methods", () 
     "playbook_step_read",
     "playbook_step_report",
     "propose_jira_task",
+    "set_session_title",
   ]);
   assert.deepEqual(MCP_HELPER_TOOLS, ["ask_to", "send_to_agent", "reply_to_request"]);
   assert.deepEqual(MCP_IMPROVER_TOOLS, [

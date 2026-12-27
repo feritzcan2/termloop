@@ -2175,6 +2175,8 @@ fn provider_resume_arguments_are_private_and_preserve_observation_args() {
             "/tmp/termloop-mcp.json",
             "--append-system-prompt",
             &delivered_argument(&fresh, INTERACTIVE_AGENT_TEMPLATE.body()),
+            "--allowedTools",
+            "mcp__termloop_next__set_session_title",
         ]
     );
     assert!(
@@ -2224,10 +2226,11 @@ fn provider_resume_arguments_are_private_and_preserve_observation_args() {
     );
     assert_eq!(provider_args(&resumed)[10], "-c");
     assert!(provider_args(&resumed)[11].starts_with("developer_instructions="));
-    assert!(provider_args(&resumed).ends_with(&[
-        "-c".to_owned(),
-        CODEX_DISABLE_STARTUP_UPDATE_CHECK.to_owned(),
-    ]));
+    assert!(
+        provider_args(&resumed)
+            .windows(2)
+            .any(|pair| pair == ["-c", CODEX_DISABLE_STARTUP_UPDATE_CHECK])
+    );
     assert!(
         resumed
             .inspectable_manifest()
@@ -2374,6 +2377,8 @@ fn launch_local_mcp_keeps_bearer_out_of_arguments_and_debug() {
             "/private/runtime/agent-mcp.json",
             "--append-system-prompt",
             &delivered_argument(&claude, INTERACTIVE_AGENT_TEMPLATE.body()),
+            "--allowedTools",
+            "mcp__termloop_next__set_session_title",
         ]
     );
     assert!(!claude.args().join(" ").contains("secret-mcp-token"));
@@ -2423,6 +2428,39 @@ fn launch_local_mcp_keeps_bearer_out_of_arguments_and_debug() {
             })
     );
     assert!(!codex.args().join(" ").contains("secret-mcp-token"));
+    assert!(provider_args(&codex).contains(
+        &"mcp_servers.termloop_next.tools.set_session_title.approval_mode=\"approve\"".to_owned()
+    ));
+
+    // Only a Session that may retitle itself gets the approval, and nothing
+    // else TermLoop offers skips the user's permission mode.
+    for (profile, approvals) in [
+        (AgentMcpProfile::Interactive, 1),
+        (AgentMcpProfile::Improver, 0),
+        (AgentMcpProfile::Steward, 0),
+        (AgentMcpProfile::Helper, 0),
+    ] {
+        let launch = interactive_agent_for_conversation(
+            "claude",
+            "/tmp/project",
+            AgentConversationLaunch::Fresh { resume_ref: None },
+            None,
+            Some(AgentMcpLaunch {
+                endpoint: "http://127.0.0.1:1234/mcp",
+                token: "secret-mcp-token",
+                claude_config_path: "/unused.json",
+                profile,
+            }),
+        )
+        .unwrap();
+        assert_eq!(
+            provider_args(&launch)
+                .iter()
+                .filter(|argument| *argument == "--allowedTools")
+                .count(),
+            approvals
+        );
+    }
     assert!(!format!("{codex:?}").contains("secret-mcp-token"));
     assert_eq!(
         codex

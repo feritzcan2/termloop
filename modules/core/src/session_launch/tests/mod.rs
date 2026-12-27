@@ -236,6 +236,7 @@ fn running_persistent_assistant_restart_preserves_closed_mcp_role() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
             &project_id,
@@ -342,6 +343,7 @@ fn running_persistent_assistant_restart_preserves_closed_mcp_role() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::StartupTimedOut),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -387,6 +389,7 @@ fn running_persistent_assistant_restart_preserves_closed_mcp_role() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -440,6 +443,7 @@ fn running_persistent_assistant_restart_preserves_closed_mcp_role() {
                     ),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -721,6 +725,7 @@ async fn late_terminal_exit_preserves_the_visible_resume_failure() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::StartupTimedOut),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -886,6 +891,7 @@ fn intentional_resume_failure_reap_keeps_the_exact_typed_reason() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1008,6 +1014,7 @@ fn daemon_restart_restores_stopped_agent_as_an_interactive_terminal() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1073,6 +1080,7 @@ fn archive_retirement_does_not_recreate_an_exited_agent_terminal() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1191,6 +1199,7 @@ fn task_archive_retirement_does_not_recreate_an_exited_agent_terminal() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1279,6 +1288,7 @@ fn close_moves_an_agent_to_deleted_and_restore_recreates_its_terminal_hold() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::ResumeRejected),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1363,6 +1373,7 @@ fn deleted_agent_restore_stays_blocked_after_its_source_directory_is_removed() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1490,6 +1501,7 @@ fn deleted_agent_with_removed_task_worktree_restores_in_project_root() {
                     path: worktree.display().to_string(),
                 }),
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1606,6 +1618,7 @@ fn quick_action_permission_modal_blocks_before_terminal_submission() {
                 resume_ref: None,
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -1829,6 +1842,7 @@ fn only_an_assistant_wake_follows_a_failed_claude_turn() {
                     resume_ref: None,
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -1975,6 +1989,7 @@ async fn steward_activation_waits_for_post_hook_and_confirms_once() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
             &project_id,
@@ -2200,6 +2215,7 @@ async fn assert_quick_action_initial_input_delivery(
                 resume_ref: None,
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -2871,6 +2887,7 @@ fn steward_launch_ticket_refuses_an_agent_that_appeared_in_the_task_worktree() {
                     "bypassPermissions",
                     "high",
                 ),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -3131,6 +3148,7 @@ fn workflow_launch_uses_saved_steps_and_rejects_a_stale_preview() {
         launch_session_name(&plan).as_deref(),
         Some("Discuss, build, review")
     );
+    assert_eq!(launch_session_naming(&plan), SessionNaming::Fixed);
     let launch = resolve_interactive_agent_launch(&plan).unwrap();
     assert_eq!(
         launch.provenance().template_ref,
@@ -3355,6 +3373,7 @@ fn runtime_with_session() -> (CoreRuntime, std::path::PathBuf) {
                 resume_ref: None,
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -3406,6 +3425,7 @@ fn startup_ownership_uncertainty_holds_every_resuming_agent_including_stopped_on
                     ),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -3452,10 +3472,12 @@ fn rename_trims_and_blank_clears_current_session_name() {
         .rename_session(json!({ "sessionId": "session-1", "name": "  Build API  " }))
         .unwrap();
     assert_eq!(renamed["name"], "Build API");
+    assert_eq!(runtime.store.sessions()[0].naming, SessionNaming::Fixed);
     let cleared = runtime
         .rename_session(json!({ "sessionId": "session-1", "name": "   " }))
         .unwrap();
     assert!(cleared["name"].is_null());
+    assert_eq!(runtime.store.sessions()[0].naming, SessionNaming::Automatic);
     let _ = std::fs::remove_file(path);
 }
 
@@ -3563,6 +3585,7 @@ fn quick_action_preview_is_project_scoped_and_matches_versioned_delivery() {
         super::launch_session_name(&plan).as_deref(),
         Some("Review this diff")
     );
+    assert_eq!(launch_session_naming(&plan), SessionNaming::Automatic);
     assert_eq!(
         effective_launch_selection(&plan),
         termloop_domain::AgentLaunchSelection {
@@ -3786,6 +3809,7 @@ fn agent_profile_preview_is_catalog_backed_read_only_and_ticket_bound() {
         super::launch_session_name(&plan).as_deref(),
         Some("Scattered Orchestration Finder · Inspect session launch ownership")
     );
+    assert_eq!(launch_session_naming(&plan), SessionNaming::AgentManaged);
 
     let mut write_permission = params;
     write_permission["permission"] = Value::String("acceptEdits".into());
@@ -3863,6 +3887,7 @@ fn agent_profile_resume_preview_reapplies_profile_without_a_first_message() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -4234,6 +4259,7 @@ fn agent_environment_never_enters_the_durable_session_descriptor() {
         resume_ref: ResumeRef::for_provider(ResumeProvider::Claude, private_id.into()),
         resume_launch_guard: None,
         resume_failure: None,
+        naming: Default::default(),
         hidden_in_archive: false,
     };
     let durable_json = serde_json::to_string(&session).unwrap();
@@ -4317,6 +4343,7 @@ fn agent_fork_plan_derives_private_source_context_without_persisting_a_parent() 
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -4352,6 +4379,7 @@ fn agent_fork_plan_derives_private_source_context_without_persisting_a_parent() 
     );
     assert!(plan.resume_ref.is_none());
     assert_eq!(plan.fork_name.as_deref(), Some("Source fork-1"));
+    assert_eq!(launch_session_naming(&plan), SessionNaming::Fixed);
     // A fork into another Task names both the Task and its first message,
     // and the Task must have a launchable managed worktree.
     for params in [
@@ -4500,6 +4528,7 @@ fn agent_fork_source_survives_restart_and_is_projected_only_while_the_source_exi
         resume_ref: None,
         resume_launch_guard: None,
         resume_failure: None,
+        naming: Default::default(),
         hidden_in_archive: false,
     };
     for session in [agent("source", None), agent("child", Some("source"))] {
@@ -4592,6 +4621,7 @@ fn provider_history_repair_reserves_the_exact_stopped_codex_session_and_clears_d
                 resume_ref: ResumeRef::for_provider(ResumeProvider::Codex, "native-thread".into()),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::ProviderHistoryDamaged),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -4703,6 +4733,7 @@ fn provider_history_damage_is_not_presented_as_a_blind_retry() {
         resume_ref: ResumeRef::for_provider(ResumeProvider::Codex, "thread".into()),
         resume_launch_guard: None,
         resume_failure: Some(ResumeFailureReason::ProviderHistoryDamaged),
+        naming: Default::default(),
         hidden_in_archive: false,
     };
     assert!(!super::lifecycle::manual_agent_resume_available(&session));
@@ -4750,6 +4781,7 @@ fn failed_agent_fork_is_visible_and_retained_until_explicit_release_and_delete()
                 resume_ref: None,
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -4870,6 +4902,7 @@ fn terminate_cancels_resume_preparation_and_late_failure_cannot_revive_it() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::ResumeRejected),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -4958,6 +4991,7 @@ fn retryable_ownership_failure_can_be_reserved_then_terminated_after_recovery() 
                 ),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::RuntimeOwnershipUncertain),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5040,6 +5074,7 @@ fn valid_resume_ref_attempts_even_when_startup_capability_probe_was_inconclusive
                 ),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::ResumeCapabilityUnavailable),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5113,6 +5148,7 @@ fn ticketed_manual_resume_reopens_exited_and_retries_a_prior_terminal_failure() 
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5152,6 +5188,7 @@ fn ticketed_manual_resume_reopens_exited_and_retries_a_prior_terminal_failure() 
                 ),
                 resume_launch_guard: None,
                 resume_failure: Some(ResumeFailureReason::ProviderSessionUnavailable),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5288,6 +5325,7 @@ fn guarded_resume_trusts_launch_provenance_over_current_task_state() {
                     path: cwd.clone(),
                 }),
                 resume_failure: Some(ResumeFailureReason::CwdUnavailable),
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5480,6 +5518,7 @@ fn resume_enables_codex_trust_for_a_current_managed_worktree_proof() {
                     path: cwd,
                 }),
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5559,6 +5598,7 @@ fn cwd_unavailable_retry_revalidates_the_exact_path_before_preparing() {
                     ),
                     resume_launch_guard: None,
                     resume_failure: Some(ResumeFailureReason::CwdUnavailable),
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -5647,6 +5687,7 @@ fn startup_resume_admission_is_bounded_fair_and_batches_overflow() {
                         ),
                         resume_launch_guard: None,
                         resume_failure: None,
+                        naming: Default::default(),
                         hidden_in_archive: false,
                     },
                 )
@@ -5740,6 +5781,7 @@ fn prepared_resume_target_is_revalidated_before_final_commit() {
                 resume_ref: Some(resume_ref.clone()),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5878,6 +5920,7 @@ fn client_launch_restart_reserves_then_reaps_the_exact_live_runtime() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -5995,6 +6038,7 @@ fn client_launch_restart_marks_only_a_working_codex_interrupted() {
                     ),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -6122,6 +6166,7 @@ fn daemon_restart_handoff_interrupts_working_claude_and_codex() {
                     ),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -6348,6 +6393,7 @@ fn client_launch_restart_snapshot_is_exact_fair_and_larger_than_one_wave() {
                     ),
                     resume_launch_guard: None,
                     resume_failure: None,
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
             )
@@ -6401,6 +6447,7 @@ fn client_launch_restart_snapshot_is_exact_fair_and_larger_than_one_wave() {
                 ),
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )
@@ -6580,6 +6627,7 @@ fn hidden_in_archive_agents_stay_out_of_archived_and_deleted_lists() {
         resume_ref: None,
         resume_launch_guard: None,
         resume_failure: None,
+        naming: Default::default(),
         hidden_in_archive: hidden,
     };
     for (id, archived, hidden) in [

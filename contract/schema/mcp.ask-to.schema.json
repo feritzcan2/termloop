@@ -745,6 +745,23 @@
         "idempotentHint": false,
         "openWorldHint": false
       }
+    },
+    "set_session_title": {
+      "description": "Set the short title the user's TermLoop sidebar shows for this Session. Call it only when a TermLoop title check asks whether the title still fits and it does not, when the user asks to rename this Session, or when the user has clearly moved this conversation to different work than before. Never call it for a new step, detail, or follow-up of the same work, and do not mention it to the user. A result status of kept means the user or a Task owns the title: leave it.",
+      "role": "interactive",
+      "params": {
+        "$ref": "#/$defs/setSessionTitleParams"
+      },
+      "result": {
+        "$ref": "#/$defs/setSessionTitleResult"
+      },
+      "annotations": {
+        "title": "Set this Session's title",
+        "readOnlyHint": false,
+        "destructiveHint": false,
+        "idempotentHint": true,
+        "openWorldHint": false
+      }
     }
   },
   "$defs": {
@@ -2860,6 +2877,45 @@
         },
         "status": {
           "const": "awaitingUser"
+        }
+      }
+    },
+    "setSessionTitleParams": {
+      "x-codegen": true,
+      "x-codegen-name": "SetSessionTitleParams",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "title"
+      ],
+      "properties": {
+        "title": {
+          "description": "The current work in a few words, on one line, in the user's language.",
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80,
+          "pattern": "\\S"
+        }
+      }
+    },
+    "setSessionTitleResult": {
+      "x-codegen": true,
+      "x-codegen-name": "SetSessionTitleResult",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "status",
+        "title"
+      ],
+      "properties": {
+        "status": {
+          "type": "string",
+          "enum": ["updated", "unchanged", "kept"]
+        },
+        "title": {
+          "description": "The title shown now, or null when the Session has none of its own.",
+          "type": ["string", "null"],
+          "maxLength": 80
         }
       }
     },

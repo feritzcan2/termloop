@@ -57,6 +57,7 @@ fn insert_live_session_from(
                 },
                 resume_launch_guard: None,
                 resume_failure: None,
+                naming: Default::default(),
                 hidden_in_archive: false,
             },
         )

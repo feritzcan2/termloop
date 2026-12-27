@@ -1255,7 +1255,11 @@ async fn dispatch_inner(
                                             },
                                         );
                                     }
-                                    Ok(json!({ "accepted": true }))
+                                    let mut accepted = json!({ "accepted": true });
+                                    if let Some(context) = outcome.prompt_context {
+                                        accepted["promptContext"] = json!(context);
+                                    }
+                                    Ok(accepted)
                                 }
                             }
                         }

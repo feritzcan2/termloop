@@ -556,6 +556,7 @@ impl CoreRuntime {
             resume_ref: resume_ref.clone(),
             resume_launch_guard: None,
             resume_failure: None,
+            naming: Default::default(),
             hidden_in_archive: false,
         };
         let configuration = match match &target.identity {
@@ -841,6 +842,7 @@ mod tests {
             resume_launch_guard: None,
             resume_failure: None,
             launch_selection: Default::default(),
+            naming: Default::default(),
             hidden_in_archive: false,
         }
     }
@@ -1026,6 +1028,7 @@ mod tests {
                     resume_launch_guard: None,
                     resume_failure: None,
                     launch_selection: Default::default(),
+                    naming: Default::default(),
                     hidden_in_archive: false,
                 },
                 &project_id,

@@ -114,11 +114,7 @@ where
             .ok()
             .and_then(|context| termloop_agents::claude_session_start_hook_output(signal, &context))
     {
-        use std::io::Write;
-        let mut stdout = std::io::stdout().lock();
-        let _ = stdout
-            .write_all(output.as_bytes())
-            .and_then(|()| stdout.flush());
+        print_hook_output(&output);
     }
     let plan = is_claude
         .then(|| termloop_agents::normalize_claude_plan_update(&payload))
@@ -223,7 +219,25 @@ where
     let request_id = Uuid::new_v4().to_string();
     let request = protocol.encode(&request_id, &config.token, params)?;
     let response = post_hook_observation(config.address, &request).await?;
-    protocol.accept(&request_id, response)
+    let prompt_context = is_claude
+        .then(|| protocol.prompt_context(&response))
+        .flatten()
+        .and_then(|context| termloop_agents::claude_prompt_context_hook_output(signal, &context));
+    protocol.accept(&request_id, response)?;
+    if let Some(output) = prompt_context {
+        print_hook_output(&output);
+    }
+    Ok(())
+}
+
+/// The provider reads a hook's stdout as its answer. A failed write only loses
+/// that optional context, so it never turns into a hook failure.
+fn print_hook_output(output: &str) {
+    use std::io::Write;
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout
+        .write_all(output.as_bytes())
+        .and_then(|()| stdout.flush());
 }
 
 fn subagent_observation_json(update: termloop_agents::AgentSubagentUpdate) -> serde_json::Value {
@@ -403,6 +417,29 @@ pub fn claude_live_statuses(
     transcript_path: &std::path::Path,
     native_session_id: &str,
 ) -> Vec<termloop_agents::ClaudeLiveStatus> {
+    read_claude_live_records(transcript_path, |record| {
+        termloop_agents::parse_claude_live_status(record, native_session_id)
+    })
+}
+
+/// Claude's own title for one conversation. A crashed process can leave an
+/// older record behind, so the title that took effect last is the current one.
+pub fn claude_live_title(
+    transcript_path: &std::path::Path,
+    native_session_id: &str,
+) -> Option<String> {
+    read_claude_live_records(transcript_path, |record| {
+        termloop_agents::parse_claude_live_title(record, native_session_id)
+    })
+    .into_iter()
+    .max()
+    .map(termloop_agents::ClaudeLiveTitle::into_title)
+}
+
+fn read_claude_live_records<T>(
+    transcript_path: &std::path::Path,
+    parse: impl Fn(&str) -> Option<T>,
+) -> Vec<T> {
     let Some(directory) = transcript_path
         .parent()
         .and_then(std::path::Path::parent)
@@ -431,10 +468,7 @@ pub fn claude_live_statuses(
             )
             .ok()
             .flatten()?;
-            termloop_agents::parse_claude_live_status(
-                std::str::from_utf8(&bytes).ok()?,
-                native_session_id,
-            )
+            parse(std::str::from_utf8(&bytes).ok()?)
         })
         .collect()
 }
@@ -482,6 +516,10 @@ pub trait HookProtocol {
         id: &str,
         response: serde_json::Value,
     ) -> Result<(), Box<dyn std::error::Error>>;
+    /// Context the daemon wants beside the prompt it just observed.
+    fn prompt_context(&self, _response: &serde_json::Value) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Serialize, Deserialize)]

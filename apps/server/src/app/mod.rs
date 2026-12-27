@@ -583,6 +583,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let terminal_exit_reconciler = tokio::spawn(reconcile_terminal_exits(state.clone()));
     tokio::spawn(reconcile_terminal_activity(state.clone()));
     tokio::spawn(reconcile_claude_interrupts(state.clone()));
+    tokio::spawn(reconcile_claude_titles(state.clone()));
     tokio::spawn(keep_awake::supervise(state.clone()));
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
     tokio::spawn(playbook_watch::run(state.clone()));
@@ -1084,6 +1085,53 @@ async fn reconcile_claude_interrupts(state: AppState) {
                     observation_sequence,
                 });
             }
+        }
+    }
+}
+
+/// Claude announces its generated title through no hook. It writes the title a
+/// few seconds after the first prompt, so a short cadence replaces the raw
+/// prompt in the sidebar quickly; only recently prompted or working Sessions
+/// whose name may still change are read at all.
+const CLAUDE_TITLE_POLL_INTERVAL: Duration = Duration::from_secs(3);
+
+async fn reconcile_claude_titles(state: AppState) {
+    let mut ticker = tokio::time::interval(CLAUDE_TITLE_POLL_INTERVAL);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        ticker.tick().await;
+        let checks = state
+            .core
+            .lock()
+            .await
+            .plan_claude_title_checks(current_epoch_ms());
+        if checks.is_empty() {
+            continue;
+        }
+        let Ok(titles) = tokio::task::spawn_blocking(move || {
+            checks
+                .into_iter()
+                .filter_map(|check| crate::hook::claude_title(&check).map(|title| (check, title)))
+                .collect::<Vec<_>>()
+        })
+        .await
+        else {
+            continue;
+        };
+        let mut changed = false;
+        if !titles.is_empty() {
+            let mut core = state.core.lock().await;
+            for (check, title) in titles {
+                match core.apply_claude_title(&check, &title) {
+                    Ok(applied) => changed |= applied,
+                    // The Session moved on while its record was read.
+                    Err(CoreError::CapabilityDenied) => {}
+                    Err(error) => tracing::warn!(%error, "failed to apply a Claude title"),
+                }
+            }
+        }
+        if changed {
+            invalidation::publish_session_invalidation(&state).await;
         }
     }
 }

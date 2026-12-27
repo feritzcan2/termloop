@@ -13,6 +13,8 @@ pub(crate) mod preview_tickets;
 pub(crate) mod provider_observation_ingress;
 pub(crate) mod provider_runtime;
 mod session_retirement;
+pub(crate) mod session_title;
+pub use session_title::ClaudeTitleCheck;
 pub(crate) mod steward_change;
 
 use crate::{CoreError, CoreRuntime};

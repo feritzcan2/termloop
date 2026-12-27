@@ -1,6 +1,6 @@
 use termloop_domain::{
     AgentAccountProvider, AgentConversationReadiness, ResumeFailureReason, ResumeRef, SessionKind,
-    SessionRecord,
+    SessionNaming, SessionRecord,
 };
 
 use crate::migration::provider_matches_agent;
@@ -797,6 +797,7 @@ impl Store {
         _authority: &CoreWriteAuthority,
         session_id: &str,
         name: Option<String>,
+        naming: SessionNaming,
     ) -> Result<SessionRecord, StoreError> {
         let previous = self.state.clone();
         let session = self
@@ -806,6 +807,7 @@ impl Store {
             .find(|value| value.id == session_id)
             .ok_or(StoreError::NotFound)?;
         session.name = name;
+        session.naming = naming;
         let updated = session.clone();
         self.commit_or_restore(previous)?;
         Ok(updated)
