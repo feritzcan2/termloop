@@ -108,7 +108,7 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
             <button
               type="button"
               className="setup-dev-server"
-              title="Describe this Project's dev server once, then start it here or in any Task"
+              title="Let an agent set up this Project's dev server once, then start it here or in any Task"
               disabled={disabled}
               onClick={setupDevServer}
             ><Icon name="play" />Set up dev server</button>

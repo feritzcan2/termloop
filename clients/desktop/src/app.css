@@ -2281,14 +2281,13 @@ button.folder-crumb:hover { background: light-dark(rgba(15,23,42,.07), rgba(255,
 .run-improve { display: inline-flex; flex: none; align-items: center; margin-left: auto; }
 .run-improve svg { width: 12px; height: 12px; }
 .run-improve-buttons { display: inline-flex; align-items: center; }
-/* First setup leads with the agent, so this sits above the fields and reads as
-   the offer rather than as one more control in the form. */
-.run-improve-offer { margin: 0 0 18px; padding: 15px 14px 16px; border: 1px solid rgba(102,179,255,.45); border-radius: 8px; background: linear-gradient(180deg,rgba(102,179,255,.17),rgba(102,179,255,.05)); text-align: center; }
+/* First setup belongs to the agent, so this offer is the whole dialog body; the
+   manual fields appear only once the run exists. */
+.run-improve-offer { margin: 0; padding: 15px 14px 16px; border: 1px solid rgba(102,179,255,.45); border-radius: 8px; background: linear-gradient(180deg,rgba(102,179,255,.17),rgba(102,179,255,.05)); text-align: center; }
 .run-improve-offer h3 { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; color: var(--accent-strong); font: 750 12.5px/1.2 var(--font-ui); }
 .run-improve-offer h3 svg { width: 14px; height: 14px; }
 .run-improve-offer p { margin: 7px auto 13px; max-width: 46ch; color: var(--text-muted); font-size: 11px; line-height: 1.5; }
 .run-improve-offer .run-improve-buttons { justify-content: center; }
-.run-improve-or { display: block; margin-top: 12px; color: #636d71; font-size: 9px; font-weight: 750; letter-spacing: .13em; text-transform: uppercase; }
 
 /* Starting an improver is the strongest thing this dialog can do — the agent
    reads the checkout and actually runs the command, which the form cannot — so

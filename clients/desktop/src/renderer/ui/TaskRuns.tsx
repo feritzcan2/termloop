@@ -199,8 +199,8 @@ function displayUrl(url: string): string {
   return url.replace(/^https?:\/\//, "").replace(/\/$/, "");
 }
 
-/// The dev server offer arrives already describing a dev server, so the first
-/// run a Project ever configures asks only for its command.
+/// The dev server offer arrives already describing a dev server, so an agent
+/// knows what to look for the first time a Project configures one.
 export const DEV_SERVER_SEED: RunConfigurationSeed = { name: "Dev server", kind: "devServer" };
 
 export type RunConfigurationSeed = { name: string; kind: RunConfigurationKind };
@@ -243,13 +243,9 @@ export function RunEditorDialog(props: {
   const [busy, setBusy] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const nameRef = useRef<HTMLInputElement>(null);
-  const commandRef = useRef<HTMLTextAreaElement>(null);
-  /// A seeded run is already named, so the only thing left to answer is the
-  /// command — put the caret there instead of on a field that is done.
-  const seeded = !props.configuration && Boolean(props.seed);
   useEffect(() => {
-    requestAnimationFrame(() => (seeded ? commandRef.current : nameRef.current)?.focus());
-  }, [seeded]);
+    requestAnimationFrame(() => nameRef.current?.focus());
+  }, []);
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => {
     setDraft((current) => ({ ...current, [key]: value }));
     setConfirmingDelete(false);
@@ -263,7 +259,6 @@ export function RunEditorDialog(props: {
   const target: RunConfigurationImproverTarget | undefined = configuration
     ? { configurationId: configuration.id, newKind: null }
     : seed ? { configurationId: null, newKind: seed.kind } : undefined;
-  const creating = Boolean(target && !configuration);
   const startImprover = async () => {
     if (!improvement || !target) return;
     setBusy(true); setError(undefined);
@@ -323,6 +318,44 @@ export function RunEditorDialog(props: {
     } finally { setBusy(false); }
   };
 
+  /// First setup belongs to the agent: it reads the repo, tries the command,
+  /// and creates the run once the user says "apply". The manual fields appear
+  /// only when editing the configuration it produced.
+  if (seed && !configuration && improvement) {
+    return <div className="dialog-layer" onKeyDown={(event) => event.key === "Escape" && props.close()}>
+      <button className="dialog-backdrop" aria-label="Close run configuration" onClick={props.close} />
+      <section className="dialog-card run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-dialog-title">
+        <header className="dialog-header">
+          <div className="run-dialog-heading">
+            <span className="dialog-eyebrow">New run</span>
+            <h2 id="run-dialog-title">Set up the {seed.name.toLowerCase()}</h2>
+          </div>
+          <button className="icon-button quiet" aria-label="Close dialog" onClick={props.close}><Icon name="close" /></button>
+        </header>
+        <div className="dialog-body">
+          <section className="run-improve-offer">
+            <h3><Icon name="sparkles" />Let an agent set this up</h3>
+            <p>It reads this project and tests the command it finds. Saying “apply” creates the run; after that you can edit it here yourself.</p>
+            <div className="run-improve-buttons agent-action-split">
+              <button
+                type="button"
+                className="primary-button agent-action-main"
+                autoFocus
+                disabled={busy}
+                onClick={() => void startImprover()}
+              ><Icon name="sparkles" />Improve with agent</button>
+              <button type="button" className="primary-button agent-action-setup" disabled={busy} onClick={setupImprover}>Setup <span aria-hidden="true">▾</span></button>
+            </div>
+          </section>
+          {error ? <p className="form-error" role="alert">{error}</p> : null}
+        </div>
+        <footer className="dialog-actions">
+          <button className="secondary-button" onClick={props.close}>Cancel</button>
+        </footer>
+      </section>
+    </div>;
+  }
+
   return <div className="dialog-layer" onKeyDown={(event) => event.key === "Escape" && props.close()}>
     <button className="dialog-backdrop" aria-label="Close run configuration" onClick={props.close} />
     <section className="dialog-card run-dialog" role="dialog" aria-modal="true" aria-labelledby="run-dialog-title">
@@ -370,24 +403,6 @@ export function RunEditorDialog(props: {
             >Setup <span aria-hidden="true">▾</span></button>
           </span>
         </section> : null}
-        {/* First setup leads with the agent: at this point the user usually
-            knows what they want running but not the exact command, and the
-            agent can read the repo and try it. The manual fields stay right
-            below for anyone who already knows. */}
-        {creating && improvement ? <section className="run-improve-offer">
-          <h3><Icon name="sparkles" />Let an agent set this up</h3>
-          <p>It reads this project and tests the command it finds. Saying “apply” creates the run as the latest immutable version.</p>
-          <div className="run-improve-buttons agent-action-split">
-            <button
-              type="button"
-              className="primary-button agent-action-main"
-              disabled={busy}
-              onClick={() => void startImprover()}
-            ><Icon name="sparkles" />Improve with agent</button>
-            <button type="button" className="primary-button agent-action-setup" disabled={busy} onClick={setupImprover}>Setup <span aria-hidden="true">▾</span></button>
-          </div>
-          <span className="run-improve-or">or describe it yourself</span>
-        </section> : null}
         <label htmlFor="run-name">Name</label>
         <input
           ref={nameRef}
@@ -399,7 +414,6 @@ export function RunEditorDialog(props: {
         />
         <label htmlFor="run-command">Command</label>
         <textarea
-          ref={commandRef}
           id="run-command"
           className="run-command"
           value={draft.command}
