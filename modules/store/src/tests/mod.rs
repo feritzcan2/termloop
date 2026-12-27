@@ -171,6 +171,7 @@ mod repair;
 mod run_configuration;
 mod session;
 mod session_admission;
+mod session_naming;
 mod task_branch;
 mod task_source;
 mod workflow;

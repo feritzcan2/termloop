@@ -758,8 +758,8 @@ fn session_rename_is_current_state_and_survives_reopen() {
         termloop_domain::SessionNaming::Automatic
     );
 
-    // A user-given name writes no marker, so it reads exactly like the state
-    // written before the marker existed.
+    // A user-given name is recorded as such, so the next start cannot take it
+    // for state from before the origin was recorded.
     reopened
         .rename_session(
             &authority,
@@ -770,7 +770,7 @@ fn session_rename_is_current_state_and_survives_reopen() {
         .unwrap();
     let persisted: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    assert!(persisted["sessions"][0].get("naming").is_none());
+    assert_eq!(persisted["sessions"][0]["naming"], "fixed");
     drop(reopened);
     assert!(Store::open(&path).unwrap().sessions()[0].naming.is_fixed());
     let _ = std::fs::remove_file(path);

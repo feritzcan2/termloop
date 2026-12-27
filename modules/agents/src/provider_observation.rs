@@ -41,6 +41,8 @@ pub struct NormalizedProviderObservation {
     pub permission_mode: Option<String>,
     pub reasoning_level: Option<String>,
     pub turn_watch: Option<ProviderTurnWatch>,
+    /// Where a conversation that just started or resumed is written.
+    pub started_transcript_path: Option<String>,
     pub plan: Option<AgentPlanUpdate>,
     pub pending_wakes: Option<AgentPendingWakes>,
     pub subagent: Option<AgentSubagentUpdate>,
@@ -70,6 +72,9 @@ fn normalize_claude_hook(
         .native_session_id
         .as_deref()
         .and_then(|value| ResumeRef::for_provider(ResumeProvider::Claude, canonical_uuid(value)?));
+    let started_transcript_path = (signal == AgentSignal::SessionStarted)
+        .then(|| input.transcript_path.clone())
+        .flatten();
     let turn_watch = (input.event_name == "UserPromptSubmit")
         .then(|| {
             Some(ProviderTurnWatch {
@@ -87,6 +92,7 @@ fn normalize_claude_hook(
         permission_mode: input.permission_mode,
         reasoning_level: input.reasoning_level,
         turn_watch,
+        started_transcript_path,
         plan: input.plan,
         pending_wakes: input.pending_wakes,
         subagent: input.subagent,
@@ -123,6 +129,7 @@ fn normalize_gemini_hook(
         permission_mode: None,
         reasoning_level: None,
         turn_watch: None,
+        started_transcript_path: None,
         plan: None,
         pending_wakes: None,
         subagent: None,
@@ -153,6 +160,7 @@ fn normalize_opencode_hook(
         permission_mode: None,
         reasoning_level: None,
         turn_watch: None,
+        started_transcript_path: None,
         plan: None,
         pending_wakes: None,
         subagent: None,
@@ -207,6 +215,25 @@ mod tests {
             pending_wakes: None,
             subagent: None,
         }
+    }
+
+    #[test]
+    fn a_started_claude_conversation_reports_where_it_is_written() {
+        let observed = |event_name: &str| {
+            let mut input = input(event_name);
+            input.transcript_path = Some("/c/one.jsonl".into());
+            input.prompt_id = Some("prompt".into());
+            normalize_provider_hook_observation("claude", input).unwrap()
+        };
+        let started = observed("SessionStart");
+        assert_eq!(
+            started.started_transcript_path.as_deref(),
+            Some("/c/one.jsonl")
+        );
+        assert!(started.turn_watch.is_none());
+        let prompted = observed("UserPromptSubmit");
+        assert!(prompted.started_transcript_path.is_none());
+        assert!(prompted.turn_watch.is_some());
     }
 
     #[test]

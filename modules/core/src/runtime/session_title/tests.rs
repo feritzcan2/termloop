@@ -145,7 +145,7 @@ fn claude_title_replaces_the_prompt_and_follows_a_later_change() {
 fn a_title_is_read_during_the_turn_and_shortly_after_a_short_one() {
     let mut fixture = Fixture::automatic(Some("prompt"));
     fixture.submit_prompt(1_000);
-    let later = 1_000 + TITLE_WINDOW_AFTER_PROMPT_MS + 1;
+    let later = 1_000 + TITLE_WINDOW_MS + 1;
     assert_eq!(fixture.core.plan_claude_title_checks(later).len(), 1);
     fixture.core.claude_turn_watches.remove(SESSION_ID);
     assert_eq!(fixture.core.plan_claude_title_checks(2_000).len(), 1);
@@ -270,4 +270,64 @@ fn an_older_nameless_session_may_still_be_titled_by_its_agent() {
         json!({ "status": "updated", "title": "New work" })
     );
     assert_eq!(fixture.naming(), SessionNaming::AgentManaged);
+}
+
+#[test]
+fn a_resumed_conversation_is_titled_without_a_new_prompt() {
+    let start = |fixture: &mut Fixture, transcript: String| {
+        fixture.core.observation_transport =
+            Some(crate::test_agent_observation_transport(std::env::temp_dir()));
+        fixture
+            .core
+            .record_provider_hook_observation(
+                "observation-token",
+                SESSION_ID,
+                crate::ProviderHookObservationInput {
+                    event_name: "SessionStart".into(),
+                    notification_type: None,
+                    native_session_id: Some(NATIVE_ID.into()),
+                    provider_model_id: None,
+                    permission_mode: None,
+                    reasoning_level: None,
+                    transcript_path: Some(transcript),
+                    prompt_id: None,
+                    plan: None,
+                    pending_wakes: None,
+                    subagent: None,
+                },
+                1,
+                1_000,
+            )
+            .unwrap();
+    };
+    let transcript = std::env::temp_dir().join("c.jsonl").display().to_string();
+
+    let mut fixture = Fixture::automatic(Some("the raw first prompt"));
+    start(&mut fixture, transcript.clone());
+    let check = fixture.core.plan_claude_title_checks(1_000).remove(0);
+    assert!(
+        fixture
+            .core
+            .apply_claude_title(&check, "Login fix")
+            .unwrap()
+    );
+    assert_eq!(fixture.name(), Some("Login fix"));
+    assert!(
+        fixture
+            .core
+            .plan_claude_title_checks(1_000 + TITLE_WINDOW_MS + 1)
+            .is_empty()
+    );
+
+    let mut named = Fixture::new(
+        Some("Mine"),
+        SessionNaming::Fixed,
+        AgentMcpRole::Interactive,
+    );
+    start(&mut named, transcript);
+    assert!(named.core.plan_claude_title_checks(1_000).is_empty());
+
+    let mut relative = Fixture::automatic(Some("prompt"));
+    start(&mut relative, "c.jsonl".into());
+    assert!(relative.core.plan_claude_title_checks(1_000).is_empty());
 }

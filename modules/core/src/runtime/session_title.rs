@@ -12,8 +12,8 @@ use termloop_domain::{SessionKind, SessionNaming, SessionRecord};
 const PROMPTS_PER_TITLE_CHECK: u32 = 10;
 
 /// Claude writes its title a few seconds after the first prompt, which can be
-/// after a short turn already ended.
-const TITLE_WINDOW_AFTER_PROMPT_MS: u64 = 30_000;
+/// after a short turn already ended, and again once it resumed a conversation.
+const TITLE_WINDOW_MS: u64 = 30_000;
 
 #[derive(Debug, Default)]
 pub(crate) struct SessionTitles {
@@ -32,7 +32,7 @@ impl SessionTitles {
 struct ClaudeConversation {
     runtime_epoch: u64,
     transcript_path: std::path::PathBuf,
-    prompted_at_epoch_ms: u64,
+    seen_at_epoch_ms: u64,
 }
 
 /// One bounded question to Claude's live record, planned under the core lock
@@ -46,21 +46,21 @@ pub struct ClaudeTitleCheck {
 }
 
 impl CoreRuntime {
-    /// Remembers where the conversation of a submitted Claude prompt lives, so
-    /// its generated title can be read while the turn runs.
+    /// Remembers where a Claude conversation that just started, resumed, or got
+    /// a prompt lives, so its generated title can be read.
     pub(crate) fn watch_claude_title(
         &mut self,
         session_id: &str,
         runtime_epoch: u64,
         transcript_path: std::path::PathBuf,
-        prompted_at_epoch_ms: u64,
+        seen_at_epoch_ms: u64,
     ) {
         self.session_titles.claude_conversations.insert(
             session_id.to_owned(),
             ClaudeConversation {
                 runtime_epoch,
                 transcript_path,
-                prompted_at_epoch_ms,
+                seen_at_epoch_ms,
             },
         );
     }
@@ -79,8 +79,7 @@ impl CoreRuntime {
             .iter()
             .filter(|(session_id, conversation)| {
                 self.claude_turn_watches.contains_key(*session_id)
-                    || now_epoch_ms.saturating_sub(conversation.prompted_at_epoch_ms)
-                        <= TITLE_WINDOW_AFTER_PROMPT_MS
+                    || now_epoch_ms.saturating_sub(conversation.seen_at_epoch_ms) <= TITLE_WINDOW_MS
             })
             .filter_map(|(session_id, conversation)| {
                 let session = self.running_claude_agent_session(session_id)?;

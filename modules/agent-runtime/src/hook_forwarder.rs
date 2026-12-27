@@ -148,19 +148,16 @@ where
                 .and_then(|native_session_id| observed_model(signal, &payload, native_session_id))
         })
         .flatten();
-    // Claude reports the user's `Esc` through no hook at all, so a starting turn
-    // hands the daemon the exact transcript and prompt identity it will need to
-    // ask that question later.
-    let (transcript_path, prompt_id) = if is_claude && signal == "UserPromptSubmit" {
-        (
-            transcript_path(&payload).map(|path| path.display().to_string()),
-            field_str(&payload, "prompt_id", "promptId")
-                .filter(|value| !value.is_empty() && value.chars().count() <= 128)
-                .map(str::to_owned),
-        )
-    } else {
-        (None, None)
-    };
+    // Claude reports neither the user's `Esc` nor its own title through a hook,
+    // so a starting conversation or turn hands the daemon the exact transcript,
+    // and a turn its prompt identity, to answer those questions later.
+    let transcript_path = (is_claude && matches!(signal, "SessionStart" | "UserPromptSubmit"))
+        .then(|| transcript_path(&payload).map(|path| path.display().to_string()))
+        .flatten();
+    let prompt_id = (is_claude && signal == "UserPromptSubmit")
+        .then(|| field_str(&payload, "prompt_id", "promptId"))
+        .flatten()
+        .filter(|value| !value.is_empty() && value.chars().count() <= 128);
     let mut params = json!({
         "sessionId": config.session_id,
         "observationProtocolVersion": 1,

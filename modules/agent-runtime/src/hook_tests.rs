@@ -7,6 +7,11 @@ async fn standalone_hook_round_trip_has_no_product_contract_dependency() {
         "http://{}/agent-observation",
         listener.local_addr().unwrap()
     );
+    let transcript = std::env::temp_dir()
+        .join("conversation.jsonl")
+        .display()
+        .to_string();
+    let expected_transcript = transcript.clone();
     let server = tokio::spawn(async move {
         let (mut socket, _) = listener.accept().await.unwrap();
         let mut bytes = Vec::new();
@@ -37,6 +42,8 @@ async fn standalone_hook_round_trip_has_no_product_contract_dependency() {
         );
         assert_eq!(request.observation["eventName"], "SessionStart");
         assert_eq!(request.observation["transport"], "launchScopedHook");
+        assert_eq!(request.observation["transcriptPath"], expected_transcript);
+        assert!(request.observation["promptId"].is_null());
         let body = serde_json::to_vec(&HookObservationReceipt {
             id: request.id,
             protocol_version: 1,
@@ -58,8 +65,15 @@ async fn standalone_hook_round_trip_has_no_product_contract_dependency() {
         "claude".into(),
     )
     .unwrap();
-    forward_hook(br#"{"hook_event_name":"SessionStart","session_id":"11111111-1111-4111-8111-111111111111"}"#.as_slice(),
-        config, &EngineHookProtocol).await.unwrap();
+    let payload = serde_json::json!({
+        "hook_event_name": "SessionStart",
+        "session_id": "11111111-1111-4111-8111-111111111111",
+        "transcript_path": transcript,
+        "prompt_id": "only a turn has one",
+    });
+    forward_hook(payload.to_string().as_bytes(), config, &EngineHookProtocol)
+        .await
+        .unwrap();
     server.await.unwrap();
 }
 

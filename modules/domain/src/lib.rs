@@ -1405,8 +1405,7 @@ pub fn agent_id_is_well_formed(value: &str) -> bool {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SessionNaming {
-    /// Given by the user, or by TermLoop for a role. Older state has no value
-    /// and reads as this, because nothing recorded where its name came from.
+    /// Given by the user, or by TermLoop for a role.
     #[default]
     Fixed,
     /// The Agent may retitle its Session; a provider title may not.
@@ -1428,7 +1427,9 @@ pub struct SessionRecord {
     pub project_id: String,
     #[serde(default)]
     pub name: Option<String>,
-    #[serde(default, skip_serializing_if = "SessionNaming::is_fixed")]
+    /// Always written: the store reads a missing value as state from before
+    /// this was recorded.
+    #[serde(default)]
     pub naming: SessionNaming,
     pub kind: SessionKind,
     pub process: ProcessDescriptor,
@@ -1469,8 +1470,8 @@ pub struct SessionRecord {
 }
 
 impl SessionRecord {
-    /// Whether only the user may change the current name. A nameless Session
-    /// has no name to protect, whatever its older state says about one.
+    /// Whether only the user may change the current name. A nameless Session,
+    /// such as an Ask-To helper, has none to protect.
     pub fn name_is_fixed(&self) -> bool {
         self.name.is_some() && self.naming.is_fixed()
     }

@@ -1059,6 +1059,18 @@ impl CoreRuntime {
             }
         }
         if !provider_session_replaced {
+            if let Some(path) = normalized
+                .started_transcript_path
+                .as_deref()
+                .and_then(claude_transcript_path)
+            {
+                self.watch_claude_title(
+                    session_id,
+                    capability_runtime_epoch,
+                    path,
+                    observed_at_epoch_ms,
+                );
+            }
             if let Some(turn_watch) = normalized.turn_watch {
                 let _ = self.record_claude_turn_watch(
                     token,
@@ -2261,10 +2273,8 @@ impl CoreRuntime {
         let runtime_epoch = self
             .authorized_agent_observation(session_id, token)?
             .runtime_epoch;
-        let path = std::path::PathBuf::from(transcript_path);
-        if !path.is_absolute() || path.extension().is_none_or(|value| value != "jsonl") {
-            return Err(CoreError::InvalidParams("transcriptPath".into()));
-        }
+        let path = claude_transcript_path(transcript_path)
+            .ok_or_else(|| CoreError::InvalidParams("transcriptPath".into()))?;
         if prompt_id.is_empty() || prompt_id.len() > MAX_CLAUDE_PROMPT_ID_BYTES {
             return Err(CoreError::InvalidParams("promptId".into()));
         }
@@ -2875,6 +2885,11 @@ fn agent_source_name(value: AgentSignalSource) -> &'static str {
         AgentSignalSource::Process => "process",
         AgentSignalSource::None => "none",
     }
+}
+
+fn claude_transcript_path(path: &str) -> Option<std::path::PathBuf> {
+    let path = std::path::PathBuf::from(path);
+    (path.is_absolute() && path.extension().is_some_and(|value| value == "jsonl")).then_some(path)
 }
 
 fn bounded_hook_label(value: &str) -> String {

@@ -3,6 +3,7 @@ use termloop_domain::{
     ResumeProvider, SessionKind, SessionRelocationTarget, TaskStatus,
 };
 
+use super::session_naming::derive_missing_session_naming;
 use super::validation::validate_current_state;
 use super::{CURRENT_SCHEMA_VERSION, CurrentState, StoreError};
 
@@ -10,6 +11,7 @@ pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bo
     let mut value: serde_json::Value =
         serde_json::from_slice(bytes).map_err(|error| StoreError::Io(error.to_string()))?;
     let removed_retired_session_topics = remove_retired_session_topics(&mut value)?;
+    let derived_session_naming = derive_missing_session_naming(&mut value)?;
     let schema_version = value
         .get("schema_version")
         .and_then(serde_json::Value::as_u64)
@@ -586,7 +588,8 @@ pub(super) fn decode_and_migrate_state(bytes: &[u8]) -> Result<(CurrentState, bo
                 | released_targets
                 | released_receipts
                 | closed_archived
-                | removed_inactive_configuration_versions;
+                | removed_inactive_configuration_versions
+                | derived_session_naming;
             validate_current_state(&state)?;
             Ok((state, sanitized))
         }

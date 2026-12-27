@@ -4,6 +4,7 @@ mod journal;
 mod migration;
 mod provider_cache;
 mod records;
+mod session_naming;
 
 pub use records::{PlaybookApply, ProjectAssistantReset, TaskSourceRemoteUpdate};
 mod validation;
