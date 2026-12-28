@@ -1108,3 +1108,22 @@ fn template_body_drops_only_the_leading_provenance_header() {
     // Text without an identifying header is delivered unchanged.
     assert_eq!(body("# Heading\n\nBody\n"), "# Heading\n\nBody\n");
 }
+
+#[test]
+fn claude_hook_settings_name_the_session_they_were_launched_for() {
+    let content = format!(
+        "{{\"hooks\":\"hook {}\"}}",
+        termloop_agents::HOOK_SESSION_ID_PLACEHOLDER
+    );
+    let observation = claude_observation(
+        "session-1",
+        "http://127.0.0.1:123/agent-observation",
+        "token",
+        &content,
+        "{}",
+    );
+    assert_eq!(
+        observation_args("claude", &observation),
+        ["--settings", "{\"hooks\":\"hook session-1\"}"]
+    );
+}

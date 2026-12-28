@@ -6,6 +6,7 @@ mod agent_attention;
 pub use agent_accounts::AgentAccountSwitchPlan;
 pub use agent_activity::{AgentActivityBackfillPlan, ObservedAgentActivity};
 mod codex_thread_name;
+pub(crate) mod foreign_conversation;
 pub(crate) mod generated_input_delivery;
 pub(crate) mod playbook_evaluation;
 mod playbook_evaluation_history;

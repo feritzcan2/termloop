@@ -32,8 +32,10 @@ impl HookProtocol for TermLoopHookProtocol {
     }
 }
 
-pub(crate) async fn run_hook_client() -> Result<(), Box<dyn std::error::Error>> {
-    hook_forwarder::run_hook_client(TermLoopHookProtocol).await
+pub(crate) async fn run_hook_client(
+    owner_session_id: Option<&str>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    hook_forwarder::run_hook_client(owner_session_id, TermLoopHookProtocol).await
 }
 
 /// Answers one planned interrupt check. This lives beside the hook client

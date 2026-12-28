@@ -44,6 +44,7 @@ async fn standalone_hook_round_trip_has_no_product_contract_dependency() {
         assert_eq!(request.observation["transport"], "launchScopedHook");
         assert_eq!(request.observation["transcriptPath"], expected_transcript);
         assert!(request.observation["promptId"].is_null());
+        assert_eq!(request.observation["startSource"], "startup");
         let body = serde_json::to_vec(&HookObservationReceipt {
             id: request.id,
             protocol_version: 1,
@@ -70,6 +71,7 @@ async fn standalone_hook_round_trip_has_no_product_contract_dependency() {
         "session_id": "11111111-1111-4111-8111-111111111111",
         "transcript_path": transcript,
         "prompt_id": "only a turn has one",
+        "source": "startup",
     });
     forward_hook(payload.to_string().as_bytes(), config, &EngineHookProtocol)
         .await
@@ -215,4 +217,21 @@ fn live_statuses_are_read_beside_the_named_transcript_for_one_conversation() {
     // A transcript outside `<config>/projects/<project>/` names no record.
     assert!(claude_live_statuses(&root.join("conversation.jsonl"), "conversation").is_empty());
     let _ = std::fs::remove_dir_all(root);
+}
+
+#[test]
+fn a_hook_only_reports_for_the_session_its_command_was_written_for() {
+    let own = "80a68d16-5029-4a05-850c-e10ee1a683be";
+    let config = HookClientConfig::new(
+        "http://127.0.0.1:43123/agent-observation".into(),
+        "a".repeat(64),
+        own.into(),
+        "claude".into(),
+    )
+    .unwrap();
+    assert!(config.belongs_to(Some(own)));
+    // Sessions launched before the command named its Session.
+    assert!(config.belongs_to(None));
+    assert!(!config.belongs_to(Some("4a31c107-f799-4ed2-9a38-8812da9209de")));
+    assert!(!config.belongs_to(Some("__TERMLOOP_SESSION_ID__")));
 }

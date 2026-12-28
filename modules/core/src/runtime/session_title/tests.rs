@@ -336,6 +336,7 @@ fn a_resumed_conversation_is_titled_without_a_new_prompt() {
                     event_name: "SessionStart".into(),
                     notification_type: None,
                     native_session_id: Some(NATIVE_ID.into()),
+                    start_source: None,
                     provider_model_id: None,
                     permission_mode: None,
                     reasoning_level: None,

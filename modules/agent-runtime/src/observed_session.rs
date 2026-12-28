@@ -336,6 +336,7 @@ mod tests {
         ProviderHookObservationInput {
             event_name: "SessionStart".into(),
             native_session_id: Some(identity.into()),
+            start_source: None,
             notification_type: None,
             provider_model_id: None,
             permission_mode: None,

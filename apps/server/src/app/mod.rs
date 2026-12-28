@@ -303,7 +303,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let daemon_log = daemon_log::DaemonLog::default();
     daemon_log.install_subscriber(tracing_filter);
     if std::env::args().nth(1).as_deref() == Some("hook") {
-        return crate::hook::run_hook_client().await;
+        return crate::hook::run_hook_client(std::env::args().nth(2).as_deref()).await;
     }
     let runtime_directory = termloop_platform::runtime_directory()?;
     let _daemon_instance_lease =

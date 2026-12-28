@@ -6276,6 +6276,7 @@ fn daemon_restart_handoff_interrupts_working_claude_and_codex() {
                 event_name: "SessionStart".into(),
                 notification_type: None,
                 native_session_id: Some(claude_native_session_id.clone()),
+                start_source: None,
                 provider_model_id: None,
                 permission_mode: None,
                 reasoning_level: None,

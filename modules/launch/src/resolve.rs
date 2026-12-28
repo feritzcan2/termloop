@@ -530,7 +530,7 @@ pub fn resolve(request: LaunchRequest<'_>) -> Result<ResolvedLaunchManifest, Inv
                     "inline settings argument",
                     "inline; no filesystem artifact",
                     inspectable_content,
-                    content,
+                    &session_settings(content, observation.session_id),
                 )]),
                 AgentObservationLaunchTransport::EnvironmentSettingsPath {
                     content,

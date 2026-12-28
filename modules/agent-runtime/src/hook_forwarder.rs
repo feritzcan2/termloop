@@ -62,17 +62,33 @@ impl HookClientConfig {
             agent_id,
         })
     }
+
+    /// Claude runs background conversations of every Session on one account in
+    /// a service that keeps the environment of the Session that started it. The
+    /// hook command travels with the conversation, so a different owner there
+    /// means this environment would report it as someone else's.
+    pub fn belongs_to(&self, owner_session_id: Option<&str>) -> bool {
+        owner_session_id.is_none_or(|owner| {
+            Uuid::parse_str(owner).is_ok_and(|owner| owner.to_string() == self.session_id)
+        })
+    }
 }
 
 /// Provider hook failures must never delay or change the provider's own turn.
 /// The runner is therefore fail-open and silent except for launch-scoped
 /// SessionStart context; the daemon remains the only authority that decides
 /// whether a successfully received observation counts.
+///
+/// `owner_session_id` is the Session whose launch wrote the hook command.
 pub async fn run_hook_client<P: HookProtocol>(
+    owner_session_id: Option<&str>,
     protocol: P,
 ) -> Result<(), Box<dyn std::error::Error>> {
     run_hook_best_effort(HOOK_TOTAL_TIMEOUT, async {
         let config = HookClientConfig::from_environment()?;
+        if !config.belongs_to(owner_session_id) {
+            return Ok(());
+        }
         forward_hook(tokio::io::stdin(), config, &protocol).await
     })
     .await;
@@ -171,6 +187,15 @@ where
         "transcriptPath": transcript_path,
         "promptId": prompt_id,
     });
+    // A conversation that began empty in another process is not one the Session
+    // moved to; only the start source tells the two apart.
+    if let Some(source) = (is_claude && signal == "SessionStart")
+        .then(|| field_str(&payload, "source", "source"))
+        .flatten()
+        .filter(|value| !value.is_empty() && value.chars().count() <= 64)
+    {
+        params["startSource"] = json!(source);
+    }
     if let Some(pending_wakes) = pending_wakes {
         params["pendingWakes"] = json!({
             "backgroundTasks": pending_wakes.background_tasks,

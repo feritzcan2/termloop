@@ -54,10 +54,16 @@ fn conversation_args(
     }
 }
 
+/// Inline hook settings name the Session they were launched for, so a hook can
+/// tell when it runs in another Session's environment.
+fn session_settings(content: &str, session_id: &str) -> String {
+    content.replace(termloop_agents::HOOK_SESSION_ID_PLACEHOLDER, session_id)
+}
+
 fn observation_args(agent_id: &str, observation: &AgentObservationLaunch<'_>) -> Vec<String> {
     match (agent_id, observation.transport) {
         ("claude", AgentObservationLaunchTransport::InlineSettings { content, .. }) => {
-            vec!["--settings".into(), content.into()]
+            vec!["--settings".into(), session_settings(content, observation.session_id)]
         }
         ("codex", AgentObservationLaunchTransport::DaemonOwnedBridge { endpoint }) => {
             vec!["--remote".into(), endpoint.into()]

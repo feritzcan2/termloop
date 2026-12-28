@@ -15,6 +15,8 @@ pub struct ProviderHookObservationInput {
     pub event_name: String,
     pub notification_type: Option<String>,
     pub native_session_id: Option<String>,
+    /// Why a conversation started: `startup`, `resume`, `clear`, `compact`, ...
+    pub start_source: Option<String>,
     pub provider_model_id: Option<String>,
     pub permission_mode: Option<String>,
     pub reasoning_level: Option<String>,
@@ -37,6 +39,9 @@ pub struct NormalizedProviderObservation {
     pub signal: AgentSignal,
     pub source: AgentSignalSource,
     pub resume_ref: Option<ResumeRef>,
+    /// The conversation began empty at a process start instead of continuing,
+    /// clearing, or forking one that already existed.
+    pub started_fresh_process: bool,
     pub provider_model_id: Option<String>,
     pub permission_mode: Option<String>,
     pub reasoning_level: Option<String>,
@@ -72,6 +77,8 @@ fn normalize_claude_hook(
         .native_session_id
         .as_deref()
         .and_then(|value| ResumeRef::for_provider(ResumeProvider::Claude, canonical_uuid(value)?));
+    let started_fresh_process =
+        signal == AgentSignal::SessionStarted && input.start_source.as_deref() == Some("startup");
     let started_transcript_path = (signal == AgentSignal::SessionStarted)
         .then(|| input.transcript_path.clone())
         .flatten();
@@ -88,6 +95,7 @@ fn normalize_claude_hook(
         signal,
         source: AgentSignalSource::Hook,
         resume_ref,
+        started_fresh_process,
         provider_model_id: input.provider_model_id,
         permission_mode: input.permission_mode,
         reasoning_level: input.reasoning_level,
@@ -125,6 +133,7 @@ fn normalize_gemini_hook(
         signal,
         source: AgentSignalSource::Hook,
         resume_ref,
+        started_fresh_process: false,
         provider_model_id: input.provider_model_id,
         permission_mode: None,
         reasoning_level: None,
@@ -156,6 +165,7 @@ fn normalize_opencode_hook(
         signal,
         source: AgentSignalSource::Hook,
         resume_ref,
+        started_fresh_process: false,
         provider_model_id: None,
         permission_mode: None,
         reasoning_level: None,
@@ -206,6 +216,7 @@ mod tests {
             event_name: event_name.into(),
             notification_type: None,
             native_session_id: None,
+            start_source: None,
             provider_model_id: None,
             permission_mode: None,
             reasoning_level: None,

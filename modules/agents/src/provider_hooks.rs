@@ -16,6 +16,10 @@ pub struct ProviderHookSettings {
     pub companion_script: Option<String>,
 }
 
+/// Stands for the Session ID inside inline hook settings. The settings are
+/// built once per daemon; each launch writes its own Session in.
+pub const HOOK_SESSION_ID_PLACEHOLDER: &str = "__TERMLOOP_SESSION_ID__";
+
 pub fn provider_hook_settings(
     agent_id: &str,
     executable: &Path,
@@ -25,7 +29,10 @@ pub fn provider_hook_settings(
     };
     match descriptor.adapter {
         BuiltinAgentAdapter::Claude => {
-            let command = termloop_platform::posix_hook_command(executable, &["hook"]);
+            let command = termloop_platform::posix_hook_command(
+                executable,
+                &["hook", HOOK_SESSION_ID_PLACEHOLDER],
+            );
             claude_hook_settings(&command).map(Some)
         }
         BuiltinAgentAdapter::Gemini => {
@@ -248,7 +255,7 @@ mod tests {
         );
         assert_eq!(
             claude_json["hooks"]["SessionStart"][0]["hooks"][0]["command"],
-            "'/private/termloop hook' 'hook'"
+            "'/private/termloop hook' 'hook' '__TERMLOOP_SESSION_ID__'"
         );
         assert!(claude_json["hooks"].get("UserPromptSubmit").is_some());
         assert!(claude_json["hooks"].get("BeforeAgent").is_none());

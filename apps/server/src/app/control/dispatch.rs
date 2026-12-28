@@ -1157,6 +1157,7 @@ async fn dispatch_inner(
                     event_name: params.event_name,
                     notification_type: params.notification_type,
                     native_session_id: params.native_session_id,
+                    start_source: params.start_source,
                     provider_model_id: params.provider_model_id,
                     permission_mode: params.permission_mode,
                     reasoning_level: params.effort_level,

@@ -204,6 +204,7 @@ pub struct CoreRuntime {
     pub(crate) agent_observations: HashMap<String, AgentObservationCapability>,
     pub(crate) provider_observation_ingress:
         runtime::provider_observation_ingress::ProviderObservationIngress,
+    pub(crate) foreign_conversations: runtime::foreign_conversation::ForeignConversations,
     pub(crate) daemon_restart_handoffs: HashMap<String, AgentDaemonRestartHandoff>,
     pub(crate) mcp_authorizer: session_launch::McpAuthorizer,
     pub(crate) mcp_tool_catalog: Vec<McpToolCatalogEntry>,
@@ -737,6 +738,7 @@ impl CoreRuntime {
             agent_observations: HashMap::new(),
             provider_observation_ingress:
                 runtime::provider_observation_ingress::ProviderObservationIngress::default(),
+            foreign_conversations: Default::default(),
             daemon_restart_handoffs: HashMap::new(),
             mcp_authorizer: session_launch::McpAuthorizer::default(),
             mcp_tool_catalog: Vec::new(),
@@ -893,6 +895,15 @@ impl CoreRuntime {
             || normalized.source != AgentSignalSource::Hook
         {
             return Err(CoreError::CapabilityDenied);
+        }
+        if self.observes_foreign_conversation(&durable_session, &normalized) {
+            return Ok(RecordedProviderHookObservation {
+                status_changed: false,
+                session_changed: false,
+                provider_session_replaced: false,
+                session_started: false,
+                prompt_context: None,
+            });
         }
         // The closing `SessionStart` of a compaction is still a synchronous
         // hook response that deferred generated input waits for.
@@ -1127,6 +1138,7 @@ impl CoreRuntime {
                 event_name: signal.to_owned(),
                 notification_type: notification_type.map(str::to_owned),
                 native_session_id: None,
+                start_source: None,
                 provider_model_id: None,
                 permission_mode: None,
                 reasoning_level: None,
@@ -3622,6 +3634,7 @@ mod tests {
                         event_name: event.into(),
                         notification_type: None,
                         native_session_id: None,
+                        start_source: None,
                         provider_model_id: None,
                         permission_mode: None,
                         reasoning_level: None,
@@ -3715,6 +3728,7 @@ mod tests {
                         event_name: event.into(),
                         notification_type: None,
                         native_session_id: None,
+                        start_source: None,
                         provider_model_id: None,
                         permission_mode: None,
                         reasoning_level: None,
@@ -4269,6 +4283,7 @@ mod tests {
                     event_name: "OpenCodeSessionStart".into(),
                     notification_type: None,
                     native_session_id: Some("ses_abc123".into()),
+                    start_source: None,
                     provider_model_id: None,
                     permission_mode: None,
                     reasoning_level: None,
@@ -4306,6 +4321,7 @@ mod tests {
                     event_name: "OpenCodeSessionStart".into(),
                     notification_type: None,
                     native_session_id: Some("ses_switched".into()),
+                    start_source: None,
                     provider_model_id: None,
                     permission_mode: None,
                     reasoning_level: None,
@@ -4445,6 +4461,7 @@ mod tests {
                     event_name: "UserPromptSubmit".into(),
                     notification_type: None,
                     native_session_id: None,
+                    start_source: None,
                     provider_model_id: None,
                     permission_mode: None,
                     reasoning_level: None,
@@ -4468,6 +4485,7 @@ mod tests {
                     event_name: "BeforeAgent".into(),
                     notification_type: None,
                     native_session_id: Some(gemini_native_session_id),
+                    start_source: None,
                     provider_model_id: None,
                     permission_mode: None,
                     reasoning_level: None,
@@ -4542,6 +4560,7 @@ mod tests {
                         event_name: "BeforeAgent".into(),
                         notification_type: None,
                         native_session_id: None,
+                        start_source: None,
                         provider_model_id: None,
                         permission_mode: None,
                         reasoning_level: None,
@@ -4564,6 +4583,7 @@ mod tests {
                     event_name: "BeforeAgent".into(),
                     notification_type: None,
                     native_session_id: None,
+                    start_source: None,
                     provider_model_id: None,
                     permission_mode: None,
                     reasoning_level: None,

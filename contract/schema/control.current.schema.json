@@ -10211,6 +10211,14 @@
           "minLength": 1,
           "maxLength": 64
         },
+        "startSource": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "minLength": 1,
+          "maxLength": 64
+        },
         "transcriptPath": {
           "type": [
             "string",
