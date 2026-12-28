@@ -2291,17 +2291,21 @@ impl CoreRuntime {
         Ok(())
     }
 
-    /// Whether this Session is compacting inside a turn that is still running.
-    /// Claude closes an auto compact with the same `SessionStart` as a manual
-    /// `/compact`; only the turn watch, which outlives `PreCompact` and retires
-    /// at every turn outcome, tells the resumed turn apart from the composer.
+    /// Whether a compaction that just closed ran inside a turn that is still
+    /// running. Claude closes an auto compact with the same `SessionStart` as a
+    /// manual `/compact`; only the turn watch, which outlives `PreCompact` and
+    /// retires at every turn outcome, tells the resumed turn apart from the
+    /// composer. A summary Claude prepared in the background swaps in long after
+    /// its `PreCompact`, when tool events already returned the turn to working.
+    /// A conversation replaced by `/clear` or `/resume` fires `SessionEnd`
+    /// first, which retires the watch.
     fn compaction_runs_inside_live_turn(&self, session_id: &str) -> bool {
         self.agent_observations
             .get(session_id)
             .is_some_and(|capability| {
                 capability
                     .observation
-                    .is_some_and(|observation| observation.state == AgentState::Compacting)
+                    .is_some_and(|observation| turn_is_running(observation.state))
                     && self
                         .claude_turn_watches
                         .get(session_id)
@@ -3406,8 +3410,22 @@ mod tests {
         runtime
             .record_agent_observation("token-live", "claude-live", "PreToolUse", None, None, 8, 8)
             .unwrap();
+        // A summary prepared in the background swaps in with `SessionStart`
+        // alone, while the turn is already back to working.
+        runtime
+            .record_agent_observation(
+                "token-live",
+                "claude-live",
+                "SessionStart",
+                None,
+                None,
+                9,
+                9,
+            )
+            .unwrap();
+        assert_eq!(runtime.agent_status_list().unwrap()[0]["status"], "working");
         assert!(matches!(
-            runtime.apply_claude_interrupt_observation(&before_compact, 9, 9),
+            runtime.apply_claude_interrupt_observation(&before_compact, 10, 10),
             Err(CoreError::CapabilityDenied)
         ));
         let after_compact = runtime.plan_claude_interrupt_checks().remove(0);
