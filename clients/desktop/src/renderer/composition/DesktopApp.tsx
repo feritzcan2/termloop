@@ -52,6 +52,7 @@ import { agentForkErrorMessage, agentForkRequiresProviderHistoryRepair, controlE
 import { automaticGitHostTaskIds, isLiveSession, sessionDismissCommand, sessionLabel, taskArchiveBlockedMessage, type Session, type Task, type TaskDeleteWorktreeResult, type TaskDeleteWorktreeReview } from "../model.js";
 import { orchestrateTaskDelete } from "./task-delete-orchestration.js";
 import { taskCloseParams } from "./task-close.js";
+import { closeIdleAgents, findIdleAgents } from "./idle-agents.js";
 import { dismissSessionDescriptor } from "./session-dismiss.js";
 import { createSessionRename } from "./session-rename.js";
 import { createQuickActionImageRestore } from "./quick-action-image-restore.js";
@@ -879,6 +880,22 @@ export function DesktopApp() {
   const agentForkSettingsActions = useMemo<AgentForkSettingsActions>(() => ({
     get: (profileId) => desktopApi.source(profileId).agentForkSettingsGet(),
     set: (profileId, params) => desktopApi.source(profileId).agentForkSettingsSet(params),
+    idleAgents: {
+      find: (profileId, hours) => findIdleAgents(desktopApi.source(profileId), hours),
+      close: async (profileId, hours, sessionIds) => {
+        const api = desktopApi.source(profileId);
+        const result = await closeIdleAgents(api, hours, sessionIds, async (session) => {
+          if (dismissingSessions.has(session.id)) throw new Error("This Agent is already closing.");
+          dismissingSessions.add(session.id);
+          try { await dismissSessionDescriptor(api, session); }
+          finally { dismissingSessions.delete(session.id); }
+        });
+        // The Agents are closed even if this read fails; report that apart.
+        try { await refreshProjection(); }
+        catch (error) { projectionStore.setMessage(controlErrorMessage(error)); }
+        return result;
+      },
+    },
   }), []);
   const selectedConnectionProfileId = connectionProfileIdOf(selectedProject);
   const selectedSourceApi = desktopApi.source(selectedConnectionProfileId);

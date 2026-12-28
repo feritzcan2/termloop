@@ -43,7 +43,7 @@ const appNavItems: SettingsNavItem[] = [
 const computerNavItems: SettingsNavItem[] = [
   { page: "servers", title: "Computers", icon: "monitor", keywords: "servers remote ssh tailscale host share connection keep awake power" },
   { page: "accounts", title: "Agent accounts", icon: "agent", keywords: "claude codex account login sign in sign out switch default usage limits rate remove" },
-  { page: "agentSettings", title: "Agent settings", icon: "fork", keywords: "agent fork forks system prompt instructions source parallel claude codex" },
+  { page: "agentSettings", title: "Agent settings", icon: "fork", keywords: "agent fork forks system prompt instructions source parallel claude codex close unused idle hours sessions" },
   { page: "integrations", title: "Integrations", icon: "link", keywords: "github gh azure devops az jira pull request pr build checks ci review token pat credentials providers" },
   { page: "mobile", title: "Pair phone", icon: "phone", keywords: "mobile iphone qr pairing voice transcription" },
 ];

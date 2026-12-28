@@ -3,6 +3,7 @@ import type { AgentForkSettingsResult, AgentForkSettingsSetParams } from "@terml
 
 import type { ConnectionProfileSummary } from "../../connection-profile-types.js";
 import { connectionStatusSuffix } from "../connection-source-status.js";
+import { IdleAgentSettings, type IdleAgentActions } from "./IdleAgentSettings.js";
 import { SettingsSwitch } from "./SettingsSwitch.js";
 
 /** The fork preference lives on each daemon, so every action names the
@@ -10,6 +11,8 @@ import { SettingsSwitch } from "./SettingsSwitch.js";
 export type AgentForkSettingsActions = {
   get(profileId: string): Promise<AgentForkSettingsResult>;
   set(profileId: string, params: AgentForkSettingsSetParams): Promise<AgentForkSettingsResult>;
+  /** Closing long-unused Agents. Absent hosts simply omit the section. */
+  idleAgents?: IdleAgentActions | undefined;
 };
 
 export function AgentForkSettings({ actions, listProfiles, initialProfileId = "local" }: {
@@ -35,7 +38,7 @@ export function AgentForkSettings({ actions, listProfiles, initialProfileId = "l
     <section className="agent-fork-settings" aria-labelledby="agent-fork-settings-title">
       <div className="settings-page-header">
         <h3 id="agent-fork-settings-title">Agent settings</h3>
-        <p>Choose how TermLoop prepares the Agents it starts on this computer.</p>
+        <p>Choose how TermLoop prepares and cleans up the Agents on this computer.</p>
       </div>
       {profiles && profiles.length > 1 ? <label className="conn-field agent-server-select"><span>Computer</span>
         <select aria-label="Computer" value={profile?.id ?? ""} onChange={(event) => setSelectedProfileId(event.target.value)}>
@@ -44,7 +47,12 @@ export function AgentForkSettings({ actions, listProfiles, initialProfileId = "l
       </label> : null}
       {profilesError ? <p className="settings-error" role="alert">Could not load computers: {profilesError}</p>
         : !profiles ? <p className="settings-loading" role="status">Loading computers…</p>
-        : profile ? <AgentForkSettingsPanel key={profile.id} profileId={profile.id} actions={actions} />
+        : profile ? <>
+          <AgentForkSettingsPanel key={profile.id} profileId={profile.id} actions={actions} />
+          {actions.idleAgents ? <section key={`idle:${profile.id}`} className="notification-device-section">
+            <IdleAgentSettings profileId={profile.id} actions={actions.idleAgents} />
+          </section> : null}
+        </>
         : <p className="settings-empty">No computers are configured.</p>}
     </section>
   );
