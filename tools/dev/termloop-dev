@@ -865,6 +865,7 @@ write_launch_manifest() {
     "$checkout/contract/generated/typescript/dist/current.js"
     "$supervisor_script"
     "$bundle_stager"
+    "$checkout/tools/dev/prepare-macos-electron.py"
     "$skills_manager_fetcher"
   )
   [[ -z "$source_bootstrap_entry" ]] || artifacts+=(
@@ -1238,6 +1239,10 @@ if [[ -n "$bootstrap_entry" ]]; then
   fi
 fi
 electron_binary="$(cd "$checkout/clients/desktop" && node -e 'process.stdout.write(require("electron"))')"
+if [[ "$launcher_os" == "Darwin" ]]; then
+  electron_binary="$(python3 "$checkout/tools/dev/prepare-macos-electron.py" \
+    "$electron_binary" "$cargo_target_dir" "$profile_tag")"
+fi
 python_binary="$(command -v python3)"
 if [[ ! -x "$electron_binary" ]]; then
   echo "TermLoop Electron binary was not resolved." >&2

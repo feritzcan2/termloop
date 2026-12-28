@@ -11,6 +11,7 @@ case "$(uname -s)" in
 esac
 
 root="$(cd "$(dirname "$0")/../.." && pwd -P)"
+python3 -B "$root/tools/dev/test-macos-electron.py"
 launcher="$root/tools/dev/termloop-dev"
 supervisor="$root/tools/dev/termloop-dev-supervisor"
 bundle_stager="$root/tools/dev/stage-termloop-launch-bundle"
@@ -393,6 +394,10 @@ if [[ "$run_launch_cycle" == true ]]; then
     [[ "$(plutil -extract HardResourceLimits.NumberOfFiles raw -o - "$launch_fixture_plist")" == "4096" ]]
     launch_bundle_server="$(plutil -extract EnvironmentVariables.TERMLOOP_DEV_SERVER_BINARY raw -o - "$launch_fixture_plist")"
     launch_bundle_desktop="$(plutil -extract EnvironmentVariables.TERMLOOP_DEV_DESKTOP_CWD raw -o - "$launch_fixture_plist")"
+    launch_electron="$(plutil -extract EnvironmentVariables.TERMLOOP_DEV_ELECTRON_BINARY raw -o - "$launch_fixture_plist")"
+    launch_electron_plist="$(dirname "$(dirname "$launch_electron")")/Info.plist"
+    [[ "$(plutil -extract CFBundleDisplayName raw -o - "$launch_electron_plist")" == "TermLoop Next — $launch_fixture_tag" ]]
+    codesign --verify --deep --strict "$(dirname "$(dirname "$(dirname "$launch_electron")")")"
     [[ "$launch_bundle_server" == "$launch_fixture_profile_root/launches/current/target/debug/termloop-server" ]]
     [[ "$launch_bundle_desktop" == "$launch_fixture_profile_root/launches/current/clients/desktop" ]]
     launch_bundle_server_requirement="$(codesign -d -r- "$launch_bundle_server" 2>&1 | sed -n 's/^# //; /^designated =>/p')"
@@ -440,6 +445,14 @@ PY
   [[ "$launch_desktop_pid" =~ ^[0-9]+$ ]]
   launchd_terminal_renderer="xterm"
   if [[ "$(uname -s)" == "Darwin" ]]; then
+    launch_application_name="$(osascript -l JavaScript - "$launch_desktop_pid" <<'JXA'
+ObjC.import('AppKit');
+function run(argv) {
+  return ObjC.unwrap($.NSRunningApplication.runningApplicationWithProcessIdentifier(Number(argv[0])).localizedName);
+}
+JXA
+)"
+    [[ "$launch_application_name" == "TermLoop Next — $launch_fixture_tag" ]]
     [[ "$(ps -p "$launch_daemon_pid" -o command=)" == "$launch_bundle_server" ]]
     launch_desktop_images="$(lsof -p "$launch_desktop_pid" 2>/dev/null)"
     grep -Fq "$launch_bundle_desktop/native/ghostty-host/build/Release/libghostty.dylib" <<<"$launch_desktop_images"
@@ -465,7 +478,8 @@ PY
     restarted_bundle_desktop="$(plutil -extract EnvironmentVariables.TERMLOOP_DEV_DESKTOP_CWD raw -o - "$launch_fixture_plist")"
     [[ "$restarted_daemon_pid" =~ ^[0-9]+$ && "$restarted_daemon_pid" != "$launch_daemon_pid" ]]
     [[ "$restarted_desktop_pid" =~ ^[0-9]+$ && "$restarted_desktop_pid" != "$launch_desktop_pid" ]]
-    [[ "$restarted_bundle_server" != "$launch_bundle_server" ]]
+    # Staging replaces the contents at a stable path to retain macOS consent.
+    [[ "$restarted_bundle_server" == "$launch_bundle_server" ]]
     if [[ -n "$development_signing_identity" ]]; then
       restarted_bundle_server_requirement="$(codesign -d -r- "$restarted_bundle_server" 2>&1 | sed -n 's/^# //; /^designated =>/p')"
       [[ "$restarted_bundle_server_requirement" == "$launch_bundle_server_requirement" ]]
