@@ -169,16 +169,22 @@ impl CoreRuntime {
         }
         self.session_titles
             .prompts_since_check
-            .remove(principal.session_id());
+            .insert(principal.session_id().to_owned(), 0);
         Ok(json!({ "status": status, "title": title }))
     }
 
     /// Counts one submitted prompt and, when a check is due, returns the
     /// context that asks the Agent whether its title still fits. Only a
-    /// Session whose Agent may change the title is ever asked.
+    /// Session whose Agent may change the title is ever asked. A fork usually
+    /// starts other work than its source, so its first prompt is a check too.
     pub(crate) fn session_title_check_for_prompt(&mut self, session_id: &str) -> Option<String> {
         let session = self.running_claude_agent_session(session_id)?;
         let title = session.name.clone()?;
+        let prompts_before = if crate::session_launch::holds_fork_name(session) {
+            PROMPTS_PER_TITLE_CHECK - 1
+        } else {
+            0
+        };
         if session.naming.is_fixed()
             || self
                 .mcp_authorizer
@@ -192,7 +198,7 @@ impl CoreRuntime {
             .session_titles
             .prompts_since_check
             .entry(session_id.to_owned())
-            .or_default();
+            .or_insert(prompts_before);
         *prompts += 1;
         if *prompts < PROMPTS_PER_TITLE_CHECK {
             return None;

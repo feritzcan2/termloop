@@ -108,7 +108,6 @@ pub struct AgentLaunchPlan {
     fork_source_session_id: Option<String>,
     fork_source_ref: Option<termloop_domain::ResumeRef>,
     fork_name: Option<String>,
-    fork_naming: SessionNaming,
     fork_worktree_plan: Option<TaskWorktreeLaunchPlan>,
     /// The source's working directory when a fork starts in another Task's
     /// worktree; otherwise the fork shares the source's directory.
@@ -681,7 +680,6 @@ impl CoreRuntime {
             fork_source_session_id: None,
             fork_source_ref: None,
             fork_name: None,
-            fork_naming: SessionNaming::Fixed,
             fork_worktree_plan: None,
             fork_source_cwd: None,
             fork_worktree_observed: false,
@@ -801,13 +799,6 @@ impl CoreRuntime {
         plan.fork_name = target_worktree
             .is_none()
             .then(|| fork_session_name(&source, &agent_id));
-        // The provider titles a fork like its source, which would drop the
-        // "fork-1" that tells the two apart. Only the fork itself may retitle.
-        plan.fork_naming = if source.name_is_fixed() {
-            SessionNaming::Fixed
-        } else {
-            SessionNaming::AgentManaged
-        };
         plan.fork_system_prompt = self.store.agent_fork_preference().system_prompt_enabled;
         plan.fork_source_active = self.agent_session_may_still_act(&source);
         let worktree_plan = if let Some(worktree_plan) = target_worktree {
@@ -2388,7 +2379,10 @@ fn launch_session_naming(plan: &AgentLaunchPlan) -> SessionNaming {
         return plan.history_naming;
     }
     if plan.fork_name.is_some() {
-        return plan.fork_naming;
+        // The provider titles a fork like its source, which would drop the
+        // "fork-1" that tells the two apart. Nobody gave the fork this name,
+        // whoever named its source, so the fork itself may retitle.
+        return SessionNaming::AgentManaged;
     }
     SessionNaming::Automatic
 }
@@ -2560,8 +2554,18 @@ fn quick_action_session_name(prompt: &str) -> Option<String> {
     (!name.is_empty()).then_some(name)
 }
 
+const FORK_NAME_SUFFIX: &str = " fork-1";
+
+/// Whether a fork still shows the name it got from its source.
+pub(crate) fn holds_fork_name(session: &SessionRecord) -> bool {
+    session.fork_source_session_id.is_some()
+        && session
+            .name
+            .as_deref()
+            .is_some_and(|name| name.ends_with(FORK_NAME_SUFFIX))
+}
+
 fn fork_session_name(source: &SessionRecord, agent_id: &str) -> String {
-    const SUFFIX: &str = " fork-1";
     let fallback = match agent_id {
         "claude" => "Claude",
         "codex" => "Codex",
@@ -2573,9 +2577,9 @@ fn fork_session_name(source: &SessionRecord, agent_id: &str) -> String {
         .map(str::trim)
         .filter(|name| !name.is_empty())
         .unwrap_or(fallback);
-    let retained = SESSION_NAME_MAX_CHARS - SUFFIX.chars().count();
+    let retained = SESSION_NAME_MAX_CHARS - FORK_NAME_SUFFIX.chars().count();
     let base = base.chars().take(retained).collect::<String>();
-    format!("{base}{SUFFIX}")
+    format!("{base}{FORK_NAME_SUFFIX}")
 }
 
 fn invocation_error(error: termloop_invocation::InvocationError) -> CoreError {

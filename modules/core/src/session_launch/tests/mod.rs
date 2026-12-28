@@ -4379,7 +4379,9 @@ fn agent_fork_plan_derives_private_source_context_without_persisting_a_parent() 
     );
     assert!(plan.resume_ref.is_none());
     assert_eq!(plan.fork_name.as_deref(), Some("Source fork-1"));
-    assert_eq!(launch_session_naming(&plan), SessionNaming::Fixed);
+    // The user named the source, not the fork.
+    assert!(runtime.store.sessions()[0].name_is_fixed());
+    assert_eq!(launch_session_naming(&plan), SessionNaming::AgentManaged);
     // A fork into another Task names both the Task and its first message,
     // and the Task must have a launchable managed worktree.
     for params in [

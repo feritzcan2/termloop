@@ -15,6 +15,24 @@ struct Fixture {
 
 impl Fixture {
     fn new(name: Option<&str>, naming: SessionNaming, role: AgentMcpRole) -> Self {
+        Self::with_source(name, naming, role, None)
+    }
+
+    fn fork(name: &str) -> Self {
+        Self::with_source(
+            Some(name),
+            SessionNaming::AgentManaged,
+            AgentMcpRole::Interactive,
+            Some("source"),
+        )
+    }
+
+    fn with_source(
+        name: Option<&str>,
+        naming: SessionNaming,
+        role: AgentMcpRole,
+        fork_source: Option<&str>,
+    ) -> Self {
         let path =
             std::env::temp_dir().join(format!("termloop-title-{}.json", uuid::Uuid::new_v4()));
         let mut core = CoreRuntime::new(
@@ -45,7 +63,7 @@ impl Fixture {
                     launch_selection: Default::default(),
                     archived_at_epoch_ms: None,
                     ask_to_source_session_id: None,
-                    fork_source_session_id: None,
+                    fork_source_session_id: fork_source.map(str::to_owned),
                     run_configuration_id: None,
                     improver_target: None,
                     ask_to_continuation: None,
@@ -239,6 +257,38 @@ fn every_tenth_prompt_asks_whether_the_title_still_fits() {
     }
     fixture.core.set_session_title(TOKEN, "Login fix").unwrap();
     assert!(!ask(&mut fixture));
+}
+
+#[test]
+fn a_fork_is_asked_at_its_first_prompt_while_it_shows_its_source_name() {
+    let asked = |fixture: &mut Fixture, prompts: u32| {
+        (1..=prompts)
+            .filter(|_| {
+                fixture
+                    .core
+                    .session_title_check_for_prompt(SESSION_ID)
+                    .is_some()
+            })
+            .count()
+    };
+    let mut fork = Fixture::fork("Login fix fork-1");
+    assert_eq!(asked(&mut fork, 1), 1);
+    assert_eq!(asked(&mut fork, PROMPTS_PER_TITLE_CHECK - 1), 0);
+    assert_eq!(asked(&mut fork, 1), 1);
+
+    // Keeping the name is an answer too, so the next prompt does not ask again.
+    let mut kept = Fixture::fork("Login fix fork-1");
+    assert_eq!(asked(&mut kept, 1), 1);
+    kept.core
+        .set_session_title(TOKEN, "Login fix fork-1")
+        .unwrap();
+    assert_eq!(asked(&mut kept, PROMPTS_PER_TITLE_CHECK - 1), 0);
+
+    let mut retitled = Fixture::fork("Pasta recipes");
+    assert_eq!(asked(&mut retitled, PROMPTS_PER_TITLE_CHECK - 1), 0);
+    // The same words on a Session that is no fork are just its name.
+    let mut named = Fixture::automatic(Some("Compare fork-1"));
+    assert_eq!(asked(&mut named, PROMPTS_PER_TITLE_CHECK - 1), 0);
 }
 
 #[test]
