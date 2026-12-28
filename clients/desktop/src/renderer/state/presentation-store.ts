@@ -14,11 +14,15 @@ import {
   splitPane as splitLayoutPane,
   type LayoutDocument,
   type AgentGroupLayout,
+  type AgentPinAnchor,
+  type AgentPinEdge,
+  type AgentPinsLayout,
   type ProjectLayout,
   type SplitPlacement,
   type SplitDirection,
 } from "../../layout/model.js";
 import type { AgentStatus } from "../model.js";
+import { NO_AGENT_PINS, agentPinsEqual, filterAgentPins, pinAgent, unpinAgents, withProjectAgentPins } from "./agent-pins.js";
 import { attentionAcknowledgedByDaemon } from "./agent-review-policy.js";
 import { connectionEntityIdentity } from "../../connection-scope.js";
 
@@ -28,6 +32,7 @@ export type PresentationState = {
   sessionOrderByProject: Readonly<Record<string, readonly string[]>>;
   agentGroupsByProject: Readonly<Record<string, readonly AgentGroupLayout[]>>;
   detachedAgentRelationshipsByProject: Readonly<Record<string, readonly string[]>>;
+  agentPinsByProject: Readonly<Record<string, AgentPinsLayout>>;
   reviewReadySessionIds: ReadonlySet<string>;
   interruptedSessionObservations: ReadonlyMap<string, number>;
   acknowledgedInterruptedSessionObservations: ReadonlyMap<string, number>;
@@ -56,6 +61,8 @@ export type PresentationState = {
   renameAgentGroup(projectId: string, sessionId: string, name: string): boolean;
   ungroupAgentGroup(projectId: string, sessionId: string): boolean;
   detachAgentRelationship(projectId: string, sessionId: string): boolean;
+  pinAgentSession(projectId: string, sessionId: string, edge: AgentPinEdge, anchor?: AgentPinAnchor): boolean;
+  unpinAgentSession(projectId: string, sessionId: string): boolean;
   ensureSelection(
     projectIds: readonly string[],
     sessionsByProject: ReadonlyMap<string, readonly string[]>,
@@ -71,6 +78,7 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
   sessionOrderByProject: {},
   agentGroupsByProject: {},
   detachedAgentRelationshipsByProject: {},
+  agentPinsByProject: {},
   reviewReadySessionIds: new Set(),
   interruptedSessionObservations: new Map(),
   acknowledgedInterruptedSessionObservations: new Map(),
@@ -86,6 +94,7 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
       sessionOrderByProject: flattened.sessionOrderByProject,
       agentGroupsByProject: flattened.agentGroupsByProject,
       detachedAgentRelationshipsByProject: flattened.detachedAgentRelationshipsByProject,
+      agentPinsByProject: flattened.agentPinsByProject,
       layoutLoaded: true,
       layoutRevision: 0,
     });
@@ -95,6 +104,7 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
     get().sessionOrderByProject,
     get().agentGroupsByProject,
     get().detachedAgentRelationshipsByProject,
+    get().agentPinsByProject,
   ),
   selectProject: (selectedProjectId) => set((current) => ({
     selectedProjectId,
@@ -329,6 +339,13 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
     set({
       sessionOrderByProject: { ...current.sessionOrderByProject, [projectId]: nextOrder },
       agentGroupsByProject: { ...current.agentGroupsByProject, [projectId]: nextGroups },
+      // The destination decides whether the group is pinned, not the Agents
+      // that joined it.
+      agentPinsByProject: withProjectAgentPins(
+        current.agentPinsByProject,
+        projectId,
+        unpinAgents(current.agentPinsByProject[projectId] ?? NO_AGENT_PINS, movingSet),
+      ),
       // Persist manual placement independently of group membership so helpers
       // do not snap back to their projected sources after ungrouping or reload.
       detachedAgentRelationshipsByProject: {
@@ -383,6 +400,40 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
     });
     return true;
   },
+  pinAgentSession: (projectId, sessionId, edge, anchor) => {
+    const current = get();
+    if (!(current.sessionOrderByProject[projectId] ?? []).includes(sessionId)) return false;
+    const pins = current.agentPinsByProject[projectId] ?? NO_AGENT_PINS;
+    const groups = current.agentGroupsByProject[projectId] ?? [];
+    const detached = current.detachedAgentRelationshipsByProject[projectId] ?? [];
+    // Like any other explicit placement, a pin takes the Agent out of its peer
+    // group and out from under its source.
+    const nextGroups = removeSessionFromGroups(groups, sessionId);
+    const agentGroupsByProject = { ...current.agentGroupsByProject };
+    if (nextGroups.length > 0) agentGroupsByProject[projectId] = nextGroups;
+    else delete agentGroupsByProject[projectId];
+    set({
+      agentPinsByProject: withProjectAgentPins(current.agentPinsByProject, projectId, pinAgent(pins, sessionId, edge, anchor)),
+      agentGroupsByProject,
+      detachedAgentRelationshipsByProject: {
+        ...current.detachedAgentRelationshipsByProject,
+        [projectId]: [...new Set([...detached, sessionId])],
+      },
+      layoutRevision: current.layoutRevision + 1,
+    });
+    return true;
+  },
+  unpinAgentSession: (projectId, sessionId) => {
+    const current = get();
+    const pins = current.agentPinsByProject[projectId] ?? NO_AGENT_PINS;
+    const nextPins = unpinAgents(pins, new Set([sessionId]));
+    if (agentPinsEqual(pins, nextPins)) return false;
+    set({
+      agentPinsByProject: withProjectAgentPins(current.agentPinsByProject, projectId, nextPins),
+      layoutRevision: current.layoutRevision + 1,
+    });
+    return true;
+  },
   ensureSelection: (projectIds, sessionsByProject, preserveProfileIds = new Set()) => {
     const current = get();
     const selectedProjectId = current.selectedProjectId && projectIds.includes(current.selectedProjectId)
@@ -392,6 +443,7 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
     const sessionOrderByProject = { ...current.sessionOrderByProject };
     const agentGroupsByProject = { ...current.agentGroupsByProject };
     const detachedAgentRelationshipsByProject = { ...current.detachedAgentRelationshipsByProject };
+    let agentPinsByProject = { ...current.agentPinsByProject };
     const layoutsByProject = { ...current.layoutsByProject };
     let layoutChanged = false;
     const projectIdsSet = new Set(projectIds);
@@ -419,6 +471,12 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
     for (const projectId of Object.keys(detachedAgentRelationshipsByProject)) {
       if (!projectIdsSet.has(projectId) && !preserveMissingProject(projectId)) {
         delete detachedAgentRelationshipsByProject[projectId];
+        layoutChanged = true;
+      }
+    }
+    for (const projectId of Object.keys(agentPinsByProject)) {
+      if (!projectIdsSet.has(projectId) && !preserveMissingProject(projectId)) {
+        delete agentPinsByProject[projectId];
         layoutChanged = true;
       }
     }
@@ -462,6 +520,12 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
         else delete detachedAgentRelationshipsByProject[projectId];
         layoutChanged = true;
       }
+      const existingPins = agentPinsByProject[projectId] ?? NO_AGENT_PINS;
+      const nextPins = filterAgentPins(existingPins, (sessionId) => sessionIds.has(sessionId));
+      if (!agentPinsEqual(existingPins, nextPins)) {
+        agentPinsByProject = withProjectAgentPins(agentPinsByProject, projectId, nextPins);
+        layoutChanged = true;
+      }
     }
     set({
       selectedProjectId,
@@ -469,6 +533,7 @@ export const presentationStore = createStore<PresentationState>((set, get) => ({
       sessionOrderByProject,
       agentGroupsByProject,
       detachedAgentRelationshipsByProject,
+      agentPinsByProject,
       layoutsByProject,
       layoutRevision: layoutChanged ? current.layoutRevision + 1 : current.layoutRevision,
     });

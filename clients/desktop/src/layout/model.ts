@@ -47,7 +47,15 @@ export type ProfileLayoutDocument = {
   /// Session relationships the user chose to render as independent rows.
   /// Core still owns the relationship and any Ask-To reply routing.
   detachedAgentRelationshipsByProject?: Record<string, string[]>;
+  /// Agents the user holds at either end of the Agents rail, in shown order.
+  agentPinsByProject?: Record<string, AgentPinsLayout>;
 };
+
+export type AgentPinEdge = "top" | "bottom";
+export type AgentPinsLayout = Readonly<Record<AgentPinEdge, readonly string[]>>;
+/// Where a pin lands beside another pinned Agent. Without one, the Agent takes
+/// the outermost place of its edge.
+export type AgentPinAnchor = { sessionId: string; placement: "before" | "after" };
 
 export type AgentGroupLayout = {
   sessionIds: string[];
@@ -164,12 +172,14 @@ export function decodeLayoutDocument(value: unknown): LayoutDocument | undefined
     const sessionOrderByProject = decodeSessionOrder(candidate.sessionOrderByProject);
     const agentGroupsByProject = decodeAgentGroups(candidate.agentGroupsByProject);
     const detachedAgentRelationshipsByProject = decodeSessionOrder(candidate.detachedAgentRelationshipsByProject);
-    if (!projects || !sessionOrderByProject || !agentGroupsByProject || !detachedAgentRelationshipsByProject) return undefined;
+    const agentPinsByProject = decodeAgentPins(candidate.agentPinsByProject);
+    if (!projects || !sessionOrderByProject || !agentGroupsByProject || !detachedAgentRelationshipsByProject || !agentPinsByProject) return undefined;
     profiles[profileId] = {
       projects,
       sessionOrderByProject,
       ...(Object.keys(agentGroupsByProject).length > 0 ? { agentGroupsByProject } : {}),
       ...(Object.keys(detachedAgentRelationshipsByProject).length > 0 ? { detachedAgentRelationshipsByProject } : {}),
+      ...(Object.keys(agentPinsByProject).length > 0 ? { agentPinsByProject } : {}),
     };
   }
   return { version: LAYOUT_VERSION, profiles };
@@ -214,11 +224,13 @@ export function flattenLayoutDocument(document: LayoutDocument): {
   sessionOrderByProject: Record<string, string[]>;
   agentGroupsByProject: Record<string, AgentGroupLayout[]>;
   detachedAgentRelationshipsByProject: Record<string, string[]>;
+  agentPinsByProject: Record<string, AgentPinsLayout>;
 } {
   const projects: Record<string, ProjectLayout> = {};
   const sessionOrderByProject: Record<string, string[]> = {};
   const agentGroupsByProject: Record<string, AgentGroupLayout[]> = {};
   const detachedAgentRelationshipsByProject: Record<string, string[]> = {};
+  const agentPinsByProject: Record<string, AgentPinsLayout> = {};
   for (const [profileId, profile] of Object.entries(document.profiles)) {
     for (const [projectId, layout] of Object.entries(profile.projects)) {
       const scopedProjectId = connectionEntityKey(profileId, projectId);
@@ -240,9 +252,11 @@ export function flattenLayoutDocument(document: LayoutDocument): {
         detachedAgentRelationshipsByProject[scopedProjectId] = detachedRelationships
           .map((sessionId) => connectionEntityKey(profileId, sessionId));
       }
+      const pins = profile.agentPinsByProject?.[projectId];
+      if (pins) agentPinsByProject[scopedProjectId] = mapAgentPins(pins, (sessionId) => connectionEntityKey(profileId, sessionId));
     }
   }
-  return { projects, sessionOrderByProject, agentGroupsByProject, detachedAgentRelationshipsByProject };
+  return { projects, sessionOrderByProject, agentGroupsByProject, detachedAgentRelationshipsByProject, agentPinsByProject };
 }
 
 export function layoutDocumentFromScoped(
@@ -250,6 +264,7 @@ export function layoutDocumentFromScoped(
   sessionOrderByProject: Readonly<Record<string, readonly string[]>>,
   agentGroupsByProject: Readonly<Record<string, readonly AgentGroupLayout[]>> = {},
   detachedAgentRelationshipsByProject: Readonly<Record<string, readonly string[]>> = {},
+  agentPinsByProject: Readonly<Record<string, AgentPinsLayout>> = {},
 ): LayoutDocument {
   const profiles: Record<string, ProfileLayoutDocument> = {};
   for (const [scopedProjectId, layout] of Object.entries(projects)) {
@@ -293,6 +308,16 @@ export function layoutDocumentFromScoped(
         return identity.entityId;
       });
     }
+    const pins = agentPinsByProject[scopedProjectId];
+    if (pins) {
+      const profilePins = profile.agentPinsByProject ??= {};
+      profilePins[projectIdentity.entityId] = mapAgentPins(pins, (sessionId) => {
+        const identity = connectionEntityIdentity(sessionId)
+          ?? { profileId: "local", entityId: sessionId };
+        if (identity.profileId !== projectIdentity.profileId) throw new Error("crossConnectionLayoutSession");
+        return identity.entityId;
+      });
+    }
   }
   return { version: LAYOUT_VERSION, profiles };
 }
@@ -318,6 +343,25 @@ function decodeSessionOrder(value: unknown): Record<string, string[]> | undefine
     result[projectId] = candidate;
   }
   return result;
+}
+
+function decodeAgentPins(value: unknown): Record<string, AgentPinsLayout> | undefined {
+  if (value === undefined) return {};
+  if (!isRecord(value)) return undefined;
+  const result: Record<string, AgentPinsLayout> = {};
+  for (const [projectId, candidate] of Object.entries(value)) {
+    if (!validId(projectId) || !isRecord(candidate)) return undefined;
+    const { top, bottom } = candidate;
+    if (!Array.isArray(top) || !Array.isArray(bottom)) return undefined;
+    const sessionIds = [...top, ...bottom];
+    if (sessionIds.length > 1_024 || !sessionIds.every(validId) || new Set(sessionIds).size !== sessionIds.length) return undefined;
+    if (sessionIds.length > 0) result[projectId] = { top, bottom };
+  }
+  return result;
+}
+
+function mapAgentPins(pins: AgentPinsLayout, transform: (sessionId: string) => string): AgentPinsLayout {
+  return { top: pins.top.map(transform), bottom: pins.bottom.map(transform) };
 }
 
 function decodeAgentGroups(value: unknown): Record<string, AgentGroupLayout[]> | undefined {

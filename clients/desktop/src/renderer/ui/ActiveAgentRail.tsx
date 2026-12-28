@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { useDraggable, useDroppable } from "@dnd-kit/core";
-import type { AgentGroupLayout } from "../../layout/model.js";
+import type { AgentGroupLayout, AgentPinEdge, AgentPinsLayout } from "../../layout/model.js";
 import type { AgentStatus, GitHostProjection, Session } from "../model.js";
 import { pullRequestChip } from "../task-card-copy.js";
 import { basename, isLiveSession, sessionIsPlaybookEvaluator, sessionLabel } from "../model.js";
@@ -10,7 +10,8 @@ import { Icon } from "./Icon.js";
 import { SessionRowButton, SessionRowClose, sessionRelationshipLabel } from "./SessionRow.js";
 import { taskChangeLabel } from "../task-presentation.js";
 import { AgentGroupFrame, agentSessionClusterMembers, agentSessionClusters, type AgentSessionCluster } from "./AgentGroup.js";
-import { useOptionalSidebarSessionDnd } from "./SidebarSessionDnd.js";
+import { useOptionalSidebarSessionDnd, type AgentRowPin } from "./SidebarSessionDnd.js";
+import { AgentPinZone } from "./AgentPinZone.js";
 import { activeAgentWorkflowAction, workflowAgentRuns, type ActiveAgentWorkflow, type WorkflowAgentGroup, type WorkflowAgentRun } from "./active-agent-workflows.js";
 import { WorkflowAgentGroupFrame } from "./WorkflowAgentGroup.js";
 
@@ -28,6 +29,9 @@ export type ActiveAgentSections = {
 };
 
 type ActiveAgentGroupSections = {
+  /// Held at either end by the user, in the user's order, whatever their state.
+  pinnedTop: readonly AgentSessionCluster[];
+  pinnedBottom: readonly AgentSessionCluster[];
   actionNeeded: readonly AgentSessionCluster[];
   interrupted: readonly AgentSessionCluster[];
   inProgress: readonly AgentSessionCluster[];
@@ -145,6 +149,17 @@ export function activeAgentSections(
   return { actionNeeded, interrupted, inProgress, resting, older, stopped };
 }
 
+/// One pinned member holds its whole cluster, so helpers stay with their source.
+function clusterPin(cluster: AgentSessionCluster, pins: AgentPinsLayout | undefined): (AgentRowPin & { index: number }) | undefined {
+  if (!pins) return undefined;
+  const members = new Set(agentSessionClusterMembers(cluster).map((session) => session.id));
+  for (const edge of ["top", "bottom"] as const satisfies readonly AgentPinEdge[]) {
+    const index = pins[edge].findIndex((sessionId) => members.has(sessionId));
+    if (index >= 0) return { edge, index, sessionId: pins[edge][index]! };
+  }
+  return undefined;
+}
+
 function activeAgentGroupSections(
   sessions: readonly Session[],
   statusesById: ReadonlyMap<string, AgentStatus>,
@@ -154,6 +169,7 @@ function activeAgentGroupSections(
   manualGroups: readonly AgentGroupLayout[] = [],
   detachedRelationshipSessionIds: ReadonlySet<string> = new Set(),
   rememberedActivityBySessionId: ReadonlyMap<string, number> = new Map(),
+  pins?: AgentPinsLayout,
 ): ActiveAgentGroupSections {
   /// Every ordinary Project Agent, running or not. Clustering stays over the
   /// whole set so an Ask-To helper keeps its exact projected source even when
@@ -169,7 +185,14 @@ function activeAgentGroupSections(
   const older: AgentSessionCluster[] = [];
   const stopped: AgentSessionCluster[] = [];
 
+  const pinnedClusters: { cluster: AgentSessionCluster; edge: AgentPinEdge; index: number }[] = [];
+
   for (const group of agentSessionClusters(projectAgents, manualGroups, detachedRelationshipSessionIds)) {
+    const pin = clusterPin(group, pins);
+    if (pin) {
+      pinnedClusters.push({ cluster: group, edge: pin.edge, index: pin.index });
+      continue;
+    }
     const members = agentSessionClusterMembers(group);
     /// A cluster is ranked by the members that can still be doing something.
     /// It is stopped only when none of them is live; a stopped member never
@@ -187,6 +210,12 @@ function activeAgentGroupSections(
     else if (priority >= 4 && liveMembers.every((session) => agentActivityIsOlder(session, statusesById.get(session.id), nowEpochMs, rememberedActivityBySessionId.get(session.id)))) older.push(group);
     else resting.push(group);
   }
+
+  const pinnedAt = (edge: AgentPinEdge) => pinnedClusters
+    .filter((pinned) => pinned.edge === edge)
+    .sort((left, right) => left.index - right.index)
+    .map(({ cluster }) => cluster);
+  const pinned = { pinnedTop: pinnedAt("top"), pinnedBottom: pinnedAt("bottom") };
 
   const latestObservation = (group: AgentSessionCluster) => Math.max(
     ...agentSessionClusterMembers(group).map(
@@ -225,7 +254,7 @@ function activeAgentGroupSections(
     );
     return recoveryOrder(left) - recoveryOrder(right) || latestObservation(right) - latestObservation(left);
   });
-  return { actionNeeded, interrupted, inProgress, resting, older, stopped };
+  return { ...pinned, actionNeeded, interrupted, inProgress, resting, older, stopped };
 }
 
 /// Search matches the label, worktree folder and unfinished workflow context.
@@ -246,6 +275,8 @@ function filterActiveAgentGroupSections(sections: ActiveAgentGroupSections, quer
     (group) => agentSessionClusterMembers(group).some((session) => activeAgentQueryMatches(session, normalized, workflows?.get(session.id), labels?.get(session.id))),
   );
   return {
+    pinnedTop: matching(sections.pinnedTop),
+    pinnedBottom: matching(sections.pinnedBottom),
     actionNeeded: matching(sections.actionNeeded),
     interrupted: matching(sections.interrupted),
     inProgress: matching(sections.inProgress),
@@ -280,9 +311,16 @@ function workflowRunMatches(run: WorkflowAgentRun, query: string, workflows?: Re
     || run.sessions.some((session) => activeAgentQueryMatches(session, normalized, workflows?.get(session.id), labels?.get(session.id)));
 }
 
-function flattenGroupSections(sections: ActiveAgentGroupSections): Session[] {
-  return [...sections.actionNeeded, ...sections.interrupted, ...sections.inProgress, ...sections.resting, ...sections.older, ...sections.stopped]
-    .flatMap(agentSessionClusterMembers);
+/// Every row in shown order: pinned to top, workflow runs, state buckets,
+/// pinned to bottom.
+function flattenRail(runs: readonly { run: WorkflowAgentRun }[], sections: ActiveAgentGroupSections): Session[] {
+  const members = (clusters: readonly AgentSessionCluster[]) => clusters.flatMap(agentSessionClusterMembers);
+  return [
+    ...members(sections.pinnedTop),
+    ...runs.flatMap(({ run }) => run.sessions),
+    ...members([...sections.actionNeeded, ...sections.interrupted, ...sections.inProgress, ...sections.resting, ...sections.older, ...sections.stopped]),
+    ...members(sections.pinnedBottom),
+  ];
 }
 
 export type ActiveAgentRailProps = {
@@ -309,6 +347,8 @@ export type ActiveAgentRailProps = {
   workflowActionsDisabled?: boolean | undefined;
   agentGroups?: readonly AgentGroupLayout[] | undefined;
   detachedRelationshipSessionIds?: ReadonlySet<string> | undefined;
+  /// Absent where the surface offers no pinning.
+  agentPins?: AgentPinsLayout | undefined;
   detachRelationship?: ((sessionId: string) => void) | undefined;
   renameAgentGroup?: ((sessionId: string, name: string) => void) | undefined;
   ungroupAgentGroup?: ((sessionId: string) => void) | undefined;
@@ -378,15 +418,20 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
     return members.size ? rowSessions.filter((session) => !members.has(session.id)) : rowSessions;
   }, [rowSessions, workflowRuns]);
   const naturalSections = useMemo(
-    () => activeAgentGroupSections(bucketSessions, props.statusesById, props.reviewReadySessionIds, props.favoriteSessionIds, nowEpochMs, props.agentGroups, props.detachedRelationshipSessionIds, props.rememberedActivityBySessionId),
-    [bucketSessions, nowEpochMs, props.agentGroups, props.detachedRelationshipSessionIds, props.favoriteSessionIds, props.rememberedActivityBySessionId, props.reviewReadySessionIds, props.statusesById],
+    () => activeAgentGroupSections(bucketSessions, props.statusesById, props.reviewReadySessionIds, props.favoriteSessionIds, nowEpochMs, props.agentGroups, props.detachedRelationshipSessionIds, props.rememberedActivityBySessionId, props.agentPins),
+    [bucketSessions, nowEpochMs, props.agentGroups, props.agentPins, props.detachedRelationshipSessionIds, props.favoriteSessionIds, props.rememberedActivityBySessionId, props.reviewReadySessionIds, props.statusesById],
   );
   /// The selected row follows the current state immediately. Focus and the
   /// terminal stage remain stable; keeping a row under a stale section label
   /// would make the rail contradict the status it renders.
   const sections = naturalSections;
+  /// A workflow member stays inside its run's entry, so it has no place to pin.
+  const pinnableSessionIds = useMemo(
+    () => new Set(props.agentPins ? bucketSessions.filter((session) => session.kind === "Agent").map((session) => session.id) : []),
+    [bucketSessions, props.agentPins],
+  );
   const allOrdered = useMemo(
-    () => [...workflowRuns.flatMap(({ run }) => run.sessions), ...flattenGroupSections(sections)],
+    () => flattenRail(workflowRuns, sections),
     [sections, workflowRuns],
   );
   const visibleSections = useMemo(
@@ -399,7 +444,7 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
     [filtering, query, workflowRuns, props.workflowsBySessionId, props.workflowAgentLabelsBySessionId],
   );
   const ordered = useMemo(
-    () => (filtering ? [...visibleWorkflowRuns.flatMap(({ run }) => run.sessions), ...flattenGroupSections(visibleSections)] : allOrdered),
+    () => (filtering ? flattenRail(visibleWorkflowRuns, visibleSections) : allOrdered),
     [allOrdered, filtering, visibleSections, visibleWorkflowRuns],
   );
   const sessionsById = useMemo(
@@ -488,6 +533,10 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
           <p className="agent-empty-hint">Tap Shift twice anywhere in TermLoop to open Quick Action, pick an agent, and write its first prompt.</p>
         </div>
       ) : <>
+        <AgentPinZone edge="top" pinnableSessionIds={pinnableSessionIds} />
+        {visibleSections.pinnedTop.length > 0 ? (
+          <ActiveAgentSection label="Pinned" sessions={visibleSections.pinnedTop} props={props} sessionsById={sessionsById} />
+        ) : null}
         {visibleWorkflowRuns.length > 0 ? (
           <section className="active-agent-section" aria-label="Workflows" data-active-agent-section="Workflows">
             <div className="rail-subhead"><span>Workflows</span><span>{visibleWorkflowRuns.length}</span></div>
@@ -525,6 +574,10 @@ export function ActiveAgentRail(props: ActiveAgentRailProps) {
         {visibleSections.stopped.length > 0 ? (
           <ActiveAgentSection label="Stopped" sessions={visibleSections.stopped} props={props} sessionsById={sessionsById} />
         ) : null}
+        {visibleSections.pinnedBottom.length > 0 ? (
+          <ActiveAgentSection label="Pinned to bottom" sessions={visibleSections.pinnedBottom} props={props} sessionsById={sessionsById} />
+        ) : null}
+        <AgentPinZone edge="bottom" pinnableSessionIds={pinnableSessionIds} />
       </>}
     </nav>
   );
@@ -568,6 +621,7 @@ function ActiveAgentSection({ label, sessions, props, sessionsById, empty = fals
                   worktreeChanges={props.worktreeChangesBySessionId.get(session.id)
                     ?? (projectedSource ? props.worktreeChangesBySessionId.get(projectedSource.id) : undefined)}
                   compactWorkflow={false}
+                  pin={props.agentPins ? clusterPin(cluster, props.agentPins) ?? null : undefined}
                   sharedCheckout={false}
                   sharedChanges={false}
                   props={props}
@@ -637,13 +691,14 @@ function WorkflowRunEntry({ run, attention, props }: {
   </WorkflowAgentGroupFrame>;
 }
 
-function ActiveAgentRow({ session, source, depth = 0, projectedSource, worktreeChanges, compactWorkflow, sharedCheckout, sharedChanges, props }: {
+function ActiveAgentRow({ session, source, depth = 0, projectedSource, worktreeChanges, compactWorkflow, pin, sharedCheckout, sharedChanges, props }: {
   session: Session;
   source?: Session | undefined;
   depth?: number;
   projectedSource: Session | undefined;
   worktreeChanges: ActiveAgentWorktreeChanges | undefined;
   compactWorkflow: boolean;
+  pin?: AgentRowPin | null | undefined;
   sharedCheckout: boolean;
   sharedChanges: boolean;
   props: ActiveAgentRailProps;
@@ -655,7 +710,7 @@ function ActiveAgentRow({ session, source, depth = 0, projectedSource, worktreeC
   const sidebarDnd = useOptionalSidebarSessionDnd();
   const droppable = useDroppable({
     id: `active-agent-target:${session.id}`,
-    data: { kind: "session", sessionId: session.id },
+    data: { kind: "session", sessionId: session.id, pin },
     disabled: !sidebarDnd,
   });
   const setNodeRef = useCallback((node: HTMLDivElement | null) => {

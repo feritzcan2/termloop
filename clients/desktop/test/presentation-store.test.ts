@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { panes } from "../src/layout/model.js";
+import { decodeLayoutDocument, panes } from "../src/layout/model.js";
 import { connectionEntityKey } from "../src/connection-scope.js";
 import { presentationStore } from "../src/renderer/state/presentation-store.js";
 
@@ -11,6 +11,7 @@ describe("presentation store", () => {
       sessionOrderByProject: {},
       agentGroupsByProject: {},
       detachedAgentRelationshipsByProject: {},
+      agentPinsByProject: {},
       reviewReadySessionIds: new Set(),
       interruptedSessionObservations: new Map(),
       acknowledgedInterruptedSessionObservations: new Map(),
@@ -348,6 +349,45 @@ describe("presentation store", () => {
     expect(presentationStore.getState().sessionOrderByProject["project-a"]).toEqual(["source", "helper", "peer"]);
     expect(presentationStore.getState().selectedSessionByProject).toBe(selection);
     expect(presentationStore.getState().reorderSession("project-a", "helper", "peer", "before")).toBe(false);
+  });
+
+  it("pins Agents at either end in the dropped order and keeps them across a reload", () => {
+    const store = presentationStore.getState();
+    store.ensureSelection(["project-a"], new Map([["project-a", ["a", "b", "c", "d"]]]));
+    const pins = () => presentationStore.getState().agentPinsByProject["project-a"];
+    expect(store.pinAgentSession("project-a", "a", "bottom")).toBe(true);
+    expect(store.pinAgentSession("project-a", "b", "bottom")).toBe(true);
+    // One place above the very bottom.
+    store.pinAgentSession("project-a", "c", "bottom", { sessionId: "b", placement: "before" });
+    expect(pins()).toEqual({ top: [], bottom: ["a", "c", "b"] });
+    store.pinAgentSession("project-a", "c", "bottom", { sessionId: "c", placement: "after" });
+    expect(pins()).toEqual({ top: [], bottom: ["a", "c", "b"] });
+    store.pinAgentSession("project-a", "a", "top");
+    store.pinAgentSession("project-a", "d", "top");
+    expect(pins()).toEqual({ top: ["d", "a"], bottom: ["c", "b"] });
+    expect(store.pinAgentSession("project-a", "missing", "top")).toBe(false);
+
+    const saved = store.layoutDocument();
+    expect(decodeLayoutDocument(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+    store.hydrateLayouts(saved);
+    const key = (id: string) => connectionEntityKey("local", id);
+    expect(presentationStore.getState().agentPinsByProject[key("project-a")])
+      .toEqual({ top: [key("d"), key("a")], bottom: [key("c"), key("b")] });
+  });
+
+  it("drops the pin of an unpinned, regrouped, or closed Agent", () => {
+    const store = presentationStore.getState();
+    store.ensureSelection(["project-a"], new Map([["project-a", ["a", "b", "c", "d"]]]));
+    for (const id of ["a", "b", "c"]) store.pinAgentSession("project-a", id, "bottom");
+    expect(store.unpinAgentSession("project-a", "a")).toBe(true);
+    expect(store.unpinAgentSession("project-a", "a")).toBe(false);
+    store.groupAgentSessions("project-a", "b", "d");
+    expect(presentationStore.getState().agentPinsByProject["project-a"]).toEqual({ top: [], bottom: ["c"] });
+    // Pinning is an explicit placement, so it takes the Agent out of its group.
+    store.pinAgentSession("project-a", "b", "top");
+    expect(presentationStore.getState().agentGroupsByProject).not.toHaveProperty("project-a");
+    store.ensureSelection(["project-a"], new Map([["project-a", ["a", "d"]]]));
+    expect(presentationStore.getState().agentPinsByProject).toEqual({});
   });
 
   it("does not detach Agents for invalid or self drops", () => {

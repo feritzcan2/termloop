@@ -2989,6 +2989,13 @@ button.folder-crumb:hover { background: light-dark(rgba(15,23,42,.07), rgba(255,
 .agent-empty-hint { margin: 0; color: var(--sidebar-dimmer); font: 9.5px/1.5 var(--font-ui); }
 .active-agent-section .rail-subhead { justify-content: space-between; padding-top: 7px; }
 .active-agent-section .rail-subhead::after { display: none; }
+/* Drop zones for pinning. The top one covers the first section label instead of
+   pushing the rows down under the pointer. */
+.agent-pin-zone { position: sticky; z-index: 5; display: grid; place-items: center; box-sizing: border-box; height: 22px; margin: 0 7px; border: 1px dashed rgba(102,179,255,.5); border-radius: 6px; background: var(--bg-sidebar); color: var(--sidebar-dim); font: 600 10px/1 var(--font-ui); }
+.agent-pin-zone.top { top: 0; margin-bottom: -22px; }
+/* Takes the rail's bottom padding, so it stays at the very edge at full scroll. */
+.agent-pin-zone.bottom { bottom: 0; margin-top: 4px; margin-bottom: -12px; }
+.agent-pin-zone.over { border-style: solid; border-color: var(--accent); background: linear-gradient(rgba(102,179,255,.2), rgba(102,179,255,.2)), var(--bg-sidebar); color: var(--sidebar-text); }
 .active-agent-list { display: grid; grid-template-columns: minmax(0,1fr); gap: 1px; padding: 0 7px; }
 .workflow-agent-group { --workflow-group-tone: var(--accent-strong); min-width: 0; margin: 0; border-radius: 5px; }
 .workflow-agent-group.status-completed:not(.needs-attention):not(.members-need-attention):not(.expanded) { opacity: .7; }

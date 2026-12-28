@@ -1,6 +1,6 @@
 import { useDraggable, useDroppable, type DraggableAttributes, type DraggableSyntheticListeners } from "@dnd-kit/core";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type Ref } from "react";
-import type { SplitDirection } from "../../layout/model.js";
+import type { AgentPinEdge, SplitDirection } from "../../layout/model.js";
 import type { AgentStatus, Session } from "../model.js";
 import { sessionDismissCommand, sessionLabel, sessionResumeActionLabel } from "../model.js";
 import {
@@ -552,7 +552,13 @@ export type SessionAgentActions = {
   handoverTo(sessionId: string): void;
 };
 
-export function SessionContextMenu({ state, session, visible, canSplit, closeMenu, openHere, openInSplit, focus, closePane, rename, forkSession, repairProviderHistory, refreshAgent, agentActions, runDevServer, relocateSession, relocateToProject, copySessionId, dismissSession }: {
+export type SessionPinActions = {
+  pinned: boolean;
+  pin(edge: AgentPinEdge): void;
+  unpin(): void;
+};
+
+export function SessionContextMenu({ state, session, visible, canSplit, closeMenu, openHere, openInSplit, focus, closePane, rename, forkSession, repairProviderHistory, refreshAgent, agentActions, runDevServer, relocateSession, relocateToProject, pinActions, copySessionId, dismissSession }: {
   state: SessionMenuState;
   session: Session;
   visible: boolean;
@@ -570,6 +576,7 @@ export function SessionContextMenu({ state, session, visible, canSplit, closeMen
   runDevServer?: SessionRunDevServer | undefined;
   relocateSession?: (() => void) | undefined;
   relocateToProject?: (() => void) | undefined;
+  pinActions?: SessionPinActions | undefined;
   copySessionId(): void;
   dismissSession(): void;
 }) {
@@ -727,6 +734,11 @@ export function SessionContextMenu({ state, session, visible, canSplit, closeMen
         </div> : null}
         {relocateSession ? <MenuButton icon="task" label="Continue in Task worktree…" detail="Replace this process inside the Task worktree" action={() => run(relocateSession)} /> : null}
         {relocateToProject ? <MenuButton icon="agent" label="Move to Project checkout…" detail="Resume this conversation in the Project checkout" action={() => run(relocateToProject)} /> : null}
+        {pinActions?.pinned ? <MenuButton icon="pin" label="Unpin" detail="Sort by activity again" action={() => run(pinActions.unpin)} /> : null}
+        {pinActions && !pinActions.pinned ? <>
+          <MenuButton icon="pin" label="Pin to top" action={() => run(() => pinActions.pin("top"))} />
+          <MenuButton icon="pin" label="Pin to bottom" action={() => run(() => pinActions.pin("bottom"))} />
+        </> : null}
         <MenuButton icon="edit" label="Rename…" action={() => run(rename)} />
         {session.kind === "Agent" ? <MenuButton icon="copy" label="Copy Session ID" action={() => run(copySessionId)} /> : null}
         {dismissalMenuItem(session, () => run(dismissSession))}

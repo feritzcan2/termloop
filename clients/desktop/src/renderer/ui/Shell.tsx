@@ -22,7 +22,7 @@ import { AgentsRail } from "./AgentsRail.js";
 import { AgentProfilePanel } from "./AgentProfilePanel.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { useDroppable } from "@dnd-kit/core";
-import { MAX_LAYOUT_PANES, panes, type AgentGroupLayout, type LayoutNode, type ProjectLayout, type SplitDirection, type SplitNode, type SplitPlacement } from "../../layout/model.js";
+import { MAX_LAYOUT_PANES, panes, type AgentGroupLayout, type AgentPinAnchor, type AgentPinEdge, type AgentPinsLayout, type LayoutNode, type ProjectLayout, type SplitDirection, type SplitNode, type SplitPlacement } from "../../layout/model.js";
 import type { AgentStatus, BranchCommitSummary, ConnectionState, GitHostProjection, Project, ProjectWorktreeSummary, RunConfiguration, RunRuntime, Session, Task, TaskDeleteWorktreeResult, TaskDeleteWorktreeReview, WorkflowConfiguration, WorkflowExecution } from "../model.js";
 import { agentName, basename, isLiveSession, sessionDismissCommand, sessionIsImprover, sessionKeepsTerminalSurface, sessionLabel, sessionResumeActionLabel, taskJiraIssueKey } from "../model.js";
 import { newestPullRequests, taskCardTitle } from "../task-card-copy.js";
@@ -440,6 +440,9 @@ export type ShellProps = {
   agentGroups: readonly AgentGroupLayout[];
   detachedRelationshipSessionIds?: ReadonlySet<string> | undefined;
   groupAgentSessions(sessionId: string, targetSessionId: string): boolean;
+  agentPins: AgentPinsLayout;
+  pinAgentSession(sessionId: string, edge: AgentPinEdge, anchor?: AgentPinAnchor): boolean;
+  unpinAgentSession(sessionId: string): boolean;
   renameAgentGroup(sessionId: string, name: string): boolean;
   ungroupAgentGroup(sessionId: string): boolean;
   detachAgentRelationship?(sessionId: string): boolean;
@@ -989,6 +992,11 @@ export function Shell(props: ShellProps) {
       && sourceScope === agentGroupScopeBySessionId.get(targetSessionId)
       && props.groupAgentSessions(sessionId, targetSessionId);
   }, [agentGroupScopeBySessionId, props.groupAgentSessions]);
+  /// A workflow member is listed inside its run, where a pin would not show.
+  const pinAgentSession = useCallback<ShellProps["pinAgentSession"]>(
+    (sessionId, edge, anchor) => !workflowGroupsBySessionId.has(sessionId) && props.pinAgentSession(sessionId, edge, anchor),
+    [props.pinAgentSession, workflowGroupsBySessionId],
+  );
   const openSessionMenu = useCallback(
     (sessionId: string, x: number, y: number, invoker: HTMLElement) => setSessionMenu({ sessionId, x, y, invoker }),
     [],
@@ -1830,6 +1838,8 @@ export function Shell(props: ShellProps) {
         sessions={props.projectSessions.filter((session) => !isAssistantSession(session))}
         reorderSession={props.reorderSession}
         groupAgentSessions={groupAgentSessionsWithinScope}
+        pinAgentSession={pinAgentSession}
+        unpinAgentSession={props.unpinAgentSession}
         requestTaskRelocation={(sessionId, taskId) => {
           const targetTask = props.projectTasks.find((task) => task.id === taskId);
           if (!sessionsById.has(sessionId) || !targetTask) return false;
@@ -2059,6 +2069,7 @@ export function Shell(props: ShellProps) {
             setSearchOpen={setAgentSearchOpen}
             searchFocusRequest={agentSearchFocusRequest}
             agentGroups={scopedAgentGroups}
+            agentPins={props.agentPins}
             detachedRelationshipSessionIds={props.detachedRelationshipSessionIds}
             detachRelationship={props.detachAgentRelationship}
             renameAgentGroup={props.renameAgentGroup}
@@ -2825,6 +2836,13 @@ export function Shell(props: ShellProps) {
             && attachedSessionIds.has(menuSession.id)
             && !isAssistantSession(menuSession)
             ? () => setProjectRelocationSessionId(menuSession.id)
+            : undefined}
+          pinActions={workspaceView === "agents" && menuSession.kind === "Agent" && !workflowGroupsBySessionId.has(menuSession.id)
+            ? {
+              pinned: props.agentPins.top.includes(menuSession.id) || props.agentPins.bottom.includes(menuSession.id),
+              pin: (edge) => { pinAgentSession(menuSession.id, edge); },
+              unpin: () => { props.unpinAgentSession(menuSession.id); },
+            }
             : undefined}
           copySessionId={() => void props.copySessionId(menuSession.id)}
           dismissSession={() => void props.dismissSession(menuSession.id)}

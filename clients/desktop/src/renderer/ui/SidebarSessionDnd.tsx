@@ -15,7 +15,7 @@ import {
 } from "@dnd-kit/core";
 import { sortableKeyboardCoordinates } from "@dnd-kit/sortable";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { SplitDirection, SplitPlacement } from "../../layout/model.js";
+import type { AgentPinAnchor, AgentPinEdge, SplitDirection, SplitPlacement } from "../../layout/model.js";
 import type { Session } from "../model.js";
 import { sessionLabel } from "../model.js";
 import { Icon } from "./Icon.js";
@@ -26,14 +26,31 @@ export type SessionDropTarget = {
   sessionId: string;
   placement: SessionDropPlacement;
   surface?: "row" | "group";
+  /// Set only by the Agents rail: the pinned Agent this row stands for, or null
+  /// for a row in the part of the rail that orders itself.
+  pin?: AgentRowPin | null | undefined;
 };
+export type AgentRowPin = { edge: AgentPinEdge; sessionId: string };
+type PinZoneDropTarget = { kind: "agentPinZone"; edge: AgentPinEdge };
 export type TaskDropTarget = { kind: "task"; taskId: string };
 export type ProjectDropTarget = { kind: "project" };
 export type SplitDropTarget = { kind: "split"; paneId: string; direction: SplitDirection; placement: SplitPlacement };
-type SidebarDropTarget = SessionDropTarget | TaskDropTarget | ProjectDropTarget | SplitDropTarget;
+type SidebarDropTarget = SessionDropTarget | TaskDropTarget | ProjectDropTarget | SplitDropTarget | PinZoneDropTarget;
 
 const sidebarPointerWithin: CollisionDetection = (args) => {
-  const collisions = pointerWithin(args);
+  /// A pin zone lies over the rail's own content, so it wins where they meet.
+  /// It sticks to the rail's edge while dnd-kit shifts its measured rect with
+  /// the scroll, so only its live position says whether the pointer is on it.
+  const pinZones = args.droppableContainers.filter((container) => container.data.current?.kind === "agentPinZone");
+  const pointer = args.pointerCoordinates;
+  const pinZone = pointer && pinZones.find((container) => {
+    const rect = container.node.current?.getBoundingClientRect();
+    return rect && pointer.x >= rect.left && pointer.x <= rect.right && pointer.y >= rect.top && pointer.y <= rect.bottom;
+  });
+  if (pinZone) return [{ id: pinZone.id }];
+  const collisions = pointerWithin(pinZones.length > 0
+    ? { ...args, droppableContainers: args.droppableContainers.filter((container) => !pinZones.includes(container)) }
+    : args);
   const sessionIndex = collisions.findIndex((collision) =>
     ["session", "agentGroup"].includes(
       args.droppableContainers.find((container) => container.id === collision.id)?.data.current?.kind,
@@ -53,6 +70,7 @@ type SidebarSessionDndState = {
   sessionDropTarget: SessionDropTarget | undefined;
   taskDropTargetId: string | undefined;
   projectDropTarget: boolean;
+  pinDropEdge: AgentPinEdge | undefined;
   splitDropTarget: SplitDropTarget | undefined;
   dropNotice: string | undefined;
 };
@@ -93,10 +111,12 @@ function matchesRelocatableAgent(agentId: string | null): boolean {
   return agentId === "claude" || agentId === "codex";
 }
 
-export function SidebarSessionDndProvider({ sessions, reorderSession, groupAgentSessions, requestTaskRelocation, requestProjectRelocation, requestSplit, draggingChanged, children }: {
+export function SidebarSessionDndProvider({ sessions, reorderSession, groupAgentSessions, pinAgentSession, unpinAgentSession, requestTaskRelocation, requestProjectRelocation, requestSplit, draggingChanged, children }: {
   sessions: readonly Session[];
   reorderSession(sessionId: string, targetSessionId: string, placement: "before" | "after"): boolean;
   groupAgentSessions?: ((sessionId: string, targetSessionId: string) => boolean) | undefined;
+  pinAgentSession?: ((sessionId: string, edge: AgentPinEdge, anchor?: AgentPinAnchor) => boolean) | undefined;
+  unpinAgentSession?: ((sessionId: string) => boolean) | undefined;
   requestTaskRelocation?: ((sessionId: string, taskId: string) => boolean) | undefined;
   requestProjectRelocation?: ((sessionId: string) => boolean) | undefined;
   requestSplit?: ((sessionId: string, paneId: string, direction: SplitDirection, placement: SplitPlacement) => boolean) | undefined;
@@ -171,6 +191,10 @@ export function SidebarSessionDndProvider({ sessions, reorderSession, groupAgent
       if (!requestSplit?.(source.id, target.paneId, target.direction, target.placement)) {
         showNotice("That Session could not be opened in a split pane.");
       }
+    } else if (source && target?.kind === "agentPinZone") {
+      if (source.kind !== "Agent" || !pinAgentSession?.(source.id, target.edge)) {
+        showNotice("That Session cannot be pinned.");
+      }
     } else if (source && target?.kind === "session") {
       const targetSession = sessionsById.get(target.sessionId);
       if (targetSession && source.id !== targetSession.id) {
@@ -182,8 +206,14 @@ export function SidebarSessionDndProvider({ sessions, reorderSession, groupAgent
           }
         } else if (source.kind !== targetSession.kind) {
           showNotice("Reorder stays inside its Session section.");
-        } else if (!reorderSession(source.id, targetSession.id, target.placement)) {
-          showNotice("That Session could not be reordered.");
+        } else if (target.pin) {
+          if (!pinAgentSession?.(source.id, target.pin.edge, { sessionId: target.pin.sessionId, placement: target.placement })) {
+            showNotice("That Agent cannot be pinned.");
+          }
+        } else {
+          const unpinned = target.pin === null && Boolean(unpinAgentSession?.(source.id));
+          const reordered = reorderSession(source.id, targetSession.id, target.placement);
+          if (!unpinned && !reordered) showNotice("That Session could not be reordered.");
         }
       }
     }
@@ -194,6 +224,7 @@ export function SidebarSessionDndProvider({ sessions, reorderSession, groupAgent
     sessionDropTarget: dropTarget?.kind === "session" ? dropTarget : undefined,
     taskDropTargetId: dropTarget?.kind === "task" ? dropTarget.taskId : undefined,
     projectDropTarget: dropTarget?.kind === "project",
+    pinDropEdge: dropTarget?.kind === "agentPinZone" ? dropTarget.edge : undefined,
     splitDropTarget: dropTarget?.kind === "split" ? dropTarget : undefined,
     dropNotice,
   }), [draggedSession, dropNotice, dropTarget]);
@@ -230,6 +261,9 @@ function resolveDropTarget(
 ): SidebarDropTarget | undefined {
   if (!event.over || event.active.id === event.over.id) return undefined;
   if (event.over.data.current?.kind === "project") return { kind: "project" };
+  if (event.over.data.current?.kind === "agentPinZone") {
+    return { kind: "agentPinZone", edge: event.over.data.current.edge === "top" ? "top" : "bottom" };
+  }
   if (event.over.data.current?.kind === "task") {
     const taskId = event.over.data.current.taskId;
     return typeof taskId === "string" ? { kind: "task", taskId } : undefined;
@@ -249,6 +283,7 @@ function resolveDropTarget(
   const sessionId = typeof event.over.data.current?.sessionId === "string"
     ? event.over.data.current.sessionId
     : String(event.over.id);
+  const pin = event.over.data.current?.pin as AgentRowPin | null | undefined;
   if (keyboard) {
     const sourceId = typeof event.active.data.current?.sessionId === "string"
       ? event.active.data.current.sessionId
@@ -256,7 +291,7 @@ function resolveDropTarget(
     const sourceIndex = sessions.findIndex((session) => session.id === sourceId);
     const targetIndex = sessions.findIndex((session) => session.id === sessionId);
     if (sourceIndex < 0 || targetIndex < 0) return undefined;
-    return { kind: "session", sessionId, placement: sourceIndex < targetIndex ? "after" : "before" };
+    return { kind: "session", sessionId, placement: sourceIndex < targetIndex ? "after" : "before", pin };
   }
   const translated = event.active.rect.current.translated;
   if (!translated) return undefined;
@@ -266,6 +301,7 @@ function resolveDropTarget(
     kind: "session",
     sessionId,
     placement: relative < 0.28 ? "before" : relative > 0.72 ? "after" : "on",
+    pin,
   };
 }
 

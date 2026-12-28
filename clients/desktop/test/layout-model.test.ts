@@ -82,6 +82,15 @@ describe("client-local layout model", () => {
         detachedAgentRelationshipsByProject: { project: ["helper", "helper"] },
       } },
     })).toBeUndefined();
+    // One Agent cannot be held at both ends.
+    expect(decodeLayoutDocument({
+      version: 2,
+      profiles: { local: {
+        projects: {},
+        sessionOrderByProject: {},
+        agentPinsByProject: { project: { top: ["one"], bottom: ["one"] } },
+      } },
+    })).toBeUndefined();
     expect(decodeLayoutDocument({
       version: 2,
       profiles: { local: {

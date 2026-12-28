@@ -350,6 +350,22 @@ describe("Active Agent rail", () => {
     expect(markup).not.toContain("active-agent-heading");
   });
 
+  it("holds pinned agents at both ends in the user's order whatever their state", () => {
+    const sessions = ["waiting", "idle", "working", "stopped", "low", "lowest"].map((id) => agent(id));
+    sessions[3] = agent("stopped", { lifecycle_state: "exited" });
+    const helper = agent("helper", { ask_to_source_session_id: "idle" });
+    const railProps = props([...sessions, helper], [
+      status("waiting", "awaitingInput"), status("idle", "idle"), status("working", "working"),
+      status("low", "working"), status("lowest", "awaitingInput"), status("helper", "idle"),
+    ], new Set());
+    railProps.agentPins = { top: ["idle"], bottom: ["low", "lowest"] };
+    const markup = renderToStaticMarkup(createElement(ActiveAgentRail, railProps));
+
+    expect([...markup.matchAll(/data-session-id="([^"]+)"/gu)].map((match) => match[1]))
+      .toEqual(["idle", "helper", "waiting", "working", "stopped", "low", "lowest"]);
+    expect(markup).not.toContain("agent-pin-zone");
+  });
+
   it("renders interrupted agents above in-progress and resting agents", () => {
     const working = agent("working");
     const interrupted = agent("interrupted");

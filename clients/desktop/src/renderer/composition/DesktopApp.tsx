@@ -7,7 +7,7 @@ import type { WorkflowCreatorActions } from "../ui/WorkflowCreator.js";
 import { useAgentLibrary } from "./use-agent-library.js";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { SourceControlApi } from "../source-control-status.js";
-import { emptyLayoutDocument, panes, type LayoutDocument, type SplitDirection, type SplitPlacement } from "../../layout/model.js";
+import { emptyLayoutDocument, panes, type AgentPinAnchor, type AgentPinEdge, type LayoutDocument, type SplitDirection, type SplitPlacement } from "../../layout/model.js";
 import { desktopApi, type SourceDesktopApi } from "../transport/desktop-api.js";
 import { taskBindBranchFailureMessage } from "../transport/task-branch-binding.js";
 import { provisionTaskWorktree as submitTaskWorktreeProvisioning, taskProvisionWorktreeFailureMessage } from "../transport/task-worktree-provisioning.js";
@@ -36,6 +36,7 @@ import {
   type AgentAttentionPresentation,
 } from "../state/agent-review-policy.js";
 import { presentationStore } from "../state/presentation-store.js";
+import { NO_AGENT_PINS } from "../state/agent-pins.js";
 import { TerminalPool } from "../terminal/terminal-pool.js";
 import { XtermSurface } from "@termloop/terminal-surface/xterm";
 import { xtermRendererMetrics } from "@termloop/terminal-surface/xterm";
@@ -2324,6 +2325,14 @@ export function DesktopApp() {
     if (!selectedProject) return false;
     return presentationStore.getState().groupAgentSessions(selectedProject.id, sessionId, targetSessionId);
   }, [selectedProject]);
+  const pinAgentSession = useCallback((sessionId: string, edge: AgentPinEdge, anchor?: AgentPinAnchor) => {
+    if (!selectedProject) return false;
+    return presentationStore.getState().pinAgentSession(selectedProject.id, sessionId, edge, anchor);
+  }, [selectedProject]);
+  const unpinAgentSession = useCallback((sessionId: string) => {
+    if (!selectedProject) return false;
+    return presentationStore.getState().unpinAgentSession(selectedProject.id, sessionId);
+  }, [selectedProject]);
   const renameAgentGroup = useCallback((sessionId: string, name: string) => {
     if (!selectedProject) return false;
     return presentationStore.getState().renameAgentGroup(selectedProject.id, sessionId, name);
@@ -2858,6 +2867,9 @@ export function DesktopApp() {
       agentGroups={selectedProject ? presentation.agentGroupsByProject[selectedProject.id] ?? [] : []}
       detachedRelationshipSessionIds={detachedRelationshipSessionIds}
       groupAgentSessions={groupAgentSessions}
+      agentPins={selectedProject ? presentation.agentPinsByProject[selectedProject.id] ?? NO_AGENT_PINS : NO_AGENT_PINS}
+      pinAgentSession={pinAgentSession}
+      unpinAgentSession={unpinAgentSession}
       renameAgentGroup={renameAgentGroup}
       ungroupAgentGroup={ungroupAgentGroup}
       detachAgentRelationship={detachAgentRelationship}

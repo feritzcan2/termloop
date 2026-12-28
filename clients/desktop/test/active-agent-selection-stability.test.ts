@@ -358,6 +358,90 @@ describe("Active Agent selection stability", () => {
     expect(grouped).toEqual([[third.id, first.id]]);
   });
 
+  it.each([
+    ["the bottom zone", 210, ["free", "bottom"]],
+    ["the top zone", 5, ["free", "top"]],
+    ["just above the last pinned Agent", 138, ["free", "bottom", { sessionId: "low", placement: "before" }]],
+    ["the bottom zone after the rail scrolled under it", 310, ["free", "bottom"], 100],
+  ] as const)("pins an Agent dropped on %s", async (_label, y, expected, zoneShift: number = 0) => {
+    const sessions = [agent("free"), agent("low")];
+    const pinned: unknown[][] = [];
+    let shift = 0;
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    HTMLElement.prototype.scrollIntoView = () => {};
+    const originalBoundingRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      const sessionId = this.getAttribute("data-session-drop-target");
+      if (sessionId === "free") return domRect(50, 40);
+      if (sessionId === "low") return domRect(130, 40);
+      const zone = this.getAttribute("data-agent-pin-zone");
+      if (zone) return domRect(zone === "top" ? 0 : 200 + shift, 22);
+      return originalBoundingRect.call(this);
+    };
+    restoreBoundingRect = () => { HTMLElement.prototype.getBoundingClientRect = originalBoundingRect; };
+    await act(async () => root!.render(createElement(SidebarSessionDndProvider, {
+      sessions,
+      reorderSession: () => false,
+      pinAgentSession: (...args) => { pinned.push(args); return true; },
+      children: createElement(ActiveAgentRail, {
+        ...props(sessions, sessions.map((session) => status(session.id, "working"))),
+        agentPins: { top: [], bottom: ["low"] },
+      }),
+    })));
+    expect(container.querySelector("[data-agent-pin-zone]")).toBeNull();
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await act(async () => {
+      container!.querySelector<HTMLElement>('[data-session-id="free"]')!.dispatchEvent(pointerEvent("pointerdown", 10, 70));
+      document.dispatchEvent(pointerEvent("pointermove", 10, 76));
+    });
+    expect(container.querySelectorAll("[data-agent-pin-zone]")).toHaveLength(2);
+    // Moves the zone away from where dnd-kit measured it.
+    await act(async () => { await frame(); shift = zoneShift; document.dispatchEvent(pointerEvent("pointermove", 10, y)); await frame(); });
+    await act(async () => { document.dispatchEvent(pointerEvent("pointerup", 10, y)); });
+
+    expect(pinned).toEqual([[...expected]]);
+    expect(container.querySelector("[data-agent-pin-zone]")).toBeNull();
+  });
+
+  it("unpins an Agent dropped among the rows that sort themselves", async () => {
+    const sessions = [agent("free"), agent("low")];
+    const unpinned: string[] = [];
+    container = document.createElement("div");
+    document.body.append(container);
+    root = createRoot(container);
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    HTMLElement.prototype.scrollIntoView = () => {};
+    const originalBoundingRect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function getBoundingClientRect() {
+      const sessionId = this.getAttribute("data-session-drop-target");
+      if (sessionId === "free") return domRect(50, 40);
+      if (sessionId === "low") return domRect(130, 40);
+      return originalBoundingRect.call(this);
+    };
+    restoreBoundingRect = () => { HTMLElement.prototype.getBoundingClientRect = originalBoundingRect; };
+    await act(async () => root!.render(createElement(SidebarSessionDndProvider, {
+      sessions,
+      reorderSession: () => false,
+      unpinAgentSession: (sessionId) => { unpinned.push(sessionId); return true; },
+      children: createElement(ActiveAgentRail, {
+        ...props(sessions, sessions.map((session) => status(session.id, "working"))),
+        agentPins: { top: [], bottom: ["low"] },
+      }),
+    })));
+    const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+    await act(async () => {
+      container!.querySelector<HTMLElement>('[data-session-id="low"]')!.dispatchEvent(pointerEvent("pointerdown", 10, 150));
+      document.dispatchEvent(pointerEvent("pointermove", 10, 144));
+    });
+    await act(async () => { await frame(); document.dispatchEvent(pointerEvent("pointermove", 10, 55)); await frame(); });
+    await act(async () => { document.dispatchEvent(pointerEvent("pointerup", 10, 55)); });
+
+    expect(unpinned).toEqual(["low"]);
+    expect(container.querySelector(".drop-notice")).toBeNull();
+  });
 });
 
 function domRect(top: number, height: number): DOMRect {
