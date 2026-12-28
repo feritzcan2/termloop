@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { SessionDto, WorkflowCreatorDraftGetResult } from "@termloop/contract/current";
 import { openWorkflowCreator } from "../src/renderer/composition/workflow-creator.js";
 import type { SourceDesktopApi } from "../src/renderer/transport/desktop-api.js";
-import { WorkflowCreator, workflowCreatorSession } from "../src/renderer/ui/WorkflowCreator.js";
+import { WorkflowCreator, workflowCreatorSession, workflowCreatorUnavailableReason } from "../src/renderer/ui/WorkflowCreator.js";
 import { WorkflowEditorPanel } from "../src/renderer/ui/WorkflowEditorPanel.js";
 import { workflowConfiguration } from "./workflow-fixture.js";
 import { fullAgentCapability } from "./agent-capability-fixture.js";
@@ -61,6 +61,20 @@ describe("workflow creator orchestration", () => {
     expect(retire).toHaveBeenCalledWith(session.id);
     expect(retire.mock.invocationCallOrder[0]).toBeLessThan(client.workflowCreatorPreview.mock.invocationCallOrder[0]!);
   });
+  it("starts from scratch after the creator was closed", async () => {
+    const client = { ...api(), sessionRestoreDeleted: vi.fn() };
+    client.sessionListDeleted.mockResolvedValue([{ session, deleted_at_epoch_ms: 1, restore_blocker: null }]);
+    await openWorkflowCreator(client as unknown as SourceDesktopApi, [], projectId, target, selection, vi.fn());
+    expect(client.workflowCreatorLaunch).toHaveBeenCalledTimes(1);
+    expect(client.sessionRestoreDeleted).not.toHaveBeenCalled();
+    expect(client.sessionResumeAgent).not.toHaveBeenCalled();
+  });
+  it("needs a connection and an available Claude or Codex", () => {
+    const codex = fullAgentCapability("codex");
+    expect(workflowCreatorUnavailableReason(true, [codex])).toBeUndefined();
+    expect(workflowCreatorUnavailableReason(false, [codex])).toContain("Reconnect");
+    expect(workflowCreatorUnavailableReason(true, [{ ...codex, available: false }])).toContain("Connect Claude or Codex");
+  });
   it("never launches after preview failure", async () => {
     const client = api(); client.workflowCreatorPreview.mockRejectedValue(new Error("Stale draft"));
     await expect(openWorkflowCreator(client as unknown as SourceDesktopApi, [], projectId, target, selection, vi.fn())).rejects.toThrow("Stale draft");
@@ -94,6 +108,11 @@ describe("workflow proposal UX", () => {
     await click("Review AI draft"); expect(host.textContent).toContain("One focused implementation step");
     expect(host.textContent).toContain("Nothing starts automatically");
     await click("Use AI draft"); expect(props.useDraft).toHaveBeenCalledWith(proposal.proposal);
+  });
+  it("shows the proposal at once when opened for review, still without applying it", async () => {
+    const props = controls({ reviewDraft: true }); await mount(createElement(WorkflowCreator, props));
+    expect(host.textContent).toContain("One focused implementation step");
+    expect(props.useDraft).not.toHaveBeenCalled();
   });
   it("requires confirmation before replacing manual edits and pins it to the reviewed version", async () => {
     const read = vi.fn().mockResolvedValue(proposal); const props = controls({ dirty: true, session, actions: { start: vi.fn(), read } });

@@ -88,7 +88,7 @@ export function WorkflowLaunchers(props: WorkflowLaunchScope & {
     aria-label="Workflow"
     aria-haspopup={props.configurations.length || (props.project && execution) ? "menu" : undefined}
     aria-expanded={templatesOpen}
-    title={props.configurations.length ? "Run or edit a workflow" : "Create a workflow template"}
+    title={props.configurations.length ? "Run or edit a workflow" : "Create a workflow with an agent"}
     onClick={(event) => props.configurations.length || (props.project && execution) ? setTemplateTrigger(event.currentTarget) : props.edit(undefined)}
   ><Icon name="add" />Workflow</button>;
 

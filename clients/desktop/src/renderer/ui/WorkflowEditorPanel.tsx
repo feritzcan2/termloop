@@ -52,7 +52,7 @@ export function WorkflowEditorPanel(props: {
   agentProfiles: readonly AgentLibraryEntry[];
   initialDraft?: WorkflowEditorDraft | undefined;
   draftChanged?(draft: WorkflowEditorDraft | undefined): void;
-  creator?: { actions: WorkflowCreatorActions; session: SessionDto | undefined; unavailableReason: string | undefined;
+  creator?: { actions: WorkflowCreatorActions; session: SessionDto | undefined; unavailableReason: string | undefined; reviewDraft?: boolean;
     setup(draft: WorkflowDraft | null): void; continue(): Promise<string | undefined> } | undefined;
   close(): void;
   save(params: WorkflowConfigurationCreateParams | WorkflowConfigurationUpdateParams): Promise<WorkflowConfigurationDto | string>;
@@ -271,7 +271,7 @@ export function WorkflowEditorPanel(props: {
       {props.creator ? <WorkflowCreator
         projectId={props.projectId} workflowId={props.configuration?.id ?? null} generation={generation}
         actions={props.creator.actions} session={props.creator.session}
-        busy={busy} dirty={dirty} unavailableReason={props.creator.unavailableReason}
+        busy={busy} dirty={dirty} unavailableReason={props.creator.unavailableReason} reviewDraft={props.creator.reviewDraft ?? false}
         start={() => props.creator?.setup(draft.steps.length ? { ...draft, name: draft.name.trim() || "Untitled workflow" } : null)}
         continue={() => { if (busy) return; setBusy(true); setError(undefined);
           void props.creator?.continue().then((failure) => { if (failure) setError(failure); })

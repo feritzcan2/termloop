@@ -18,7 +18,7 @@ fn workflow_creator_has_one_visible_draft_only_prompt_for_both_providers() {
         )
         .unwrap();
         assert_eq!(launch.provenance().template_ref, "builtin.builder.workflow");
-        assert_eq!(launch.provenance().template_version, 2);
+        assert_eq!(launch.provenance().template_version, 3);
         let delivered = launch.delivered_prompt().unwrap();
         for text in [
             "Türkçe görev; preserve {{context}} literally",
@@ -71,6 +71,8 @@ fn workflow_creator_onboards_before_asking_and_preserves_contextual_guidance() {
                 "Quick implementation:",
                 "Implementation + independent review:",
                 "Discuss first:",
+                "describe the flow they want in one everyday sentence",
+                "Then it discusses the plan once with Codex",
                 "Nothing runs automatically",
                 "Do not expose JSON, internal IDs, MCP tools, or the raw context",
                 "End with one easy next step",

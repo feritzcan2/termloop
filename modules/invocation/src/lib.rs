@@ -130,7 +130,7 @@ const AGENT_CREATOR_TEMPLATE: PromptTemplate = PromptTemplate {
 
 const WORKFLOW_CREATOR_TEMPLATE: PromptTemplate = PromptTemplate {
     id: "builtin.builder.workflow",
-    version: 2,
+    version: 3,
     authored_body: include_str!("../../../resources/prompts/builtin.builder.workflow.md"),
 };
 

@@ -3756,7 +3756,7 @@ button.history-row-main { cursor: pointer; }
 .workflow-creator-preview ol { display: grid; gap: 10px; padding-left: 24px; }
 .workflow-creator-preview p { margin: 8px 0; }
 .workflow-creator-return { padding: 10px 16px; border-bottom: 1px solid var(--border); flex: 0 0 auto; }
-.workflow-creator-return > span { flex: 1 1 240px; }
+.workflow-creator-return > span { flex: 0 1 auto; min-width: 0; }
 .workflow-creator-return small { color: var(--text-secondary); }
 .terminal-stage:has(> .workflow-creator-return) { flex-direction: column; }
 .workflow-creator .secondary-button:focus-visible, .workflow-creator .primary-button:focus-visible,
@@ -3807,6 +3807,11 @@ button.history-row-main { cursor: pointer; }
 .task-group.focused .task-session .row-title { flex: 0 1 auto; font-size: 12px; font-weight: 500; }
 .task-group.focused .task-session .session-state-line { flex: 1 1 0; }
 .task-group.focused .task-session :is(.row-agent, .row-subtitle) { display: none; }
+.agent-fork-settings > .notification-device-section + .notification-device-section { margin-top: 24px; }
+.idle-agent-controls { display: flex; flex: none; align-items: flex-end; gap: 8px; }
+.idle-agent-controls button { height: 34px; }
+.idle-agent-confirm ul { max-height: 200px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; color: var(--text); font: 12px/1.7 var(--font-ui); }
+.idle-agent-confirm li small { display: inline; margin-left: 6px; }
 .agent-fork-prompt { display: grid; gap: 8px; margin: 0; }
 .agent-fork-prompt figcaption { color: var(--text-secondary); font: 12px/1.5 var(--font-ui); }
 .agent-fork-prompt pre { margin: 0; max-height: 320px; overflow: auto; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); color: var(--text); font: 12px/1.55 var(--font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }

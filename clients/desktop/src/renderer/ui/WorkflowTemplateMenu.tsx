@@ -76,7 +76,7 @@ export function WorkflowTemplateMenu(props: {
       </div>
       {props.configurations.length ? <div className="context-menu-divider" role="separator" /> : null}
       <button type="button" role="menuitem" aria-label="New workflow template" disabled={props.configurations.length >= 16}
-        title={props.configurations.length >= 16 ? "This project has reached its limit of 16 templates" : "Create a reusable workflow template"}
+        title={props.configurations.length >= 16 ? "This project has reached its limit of 16 templates" : "Create a reusable workflow with an agent"}
         onClick={() => props.edit(undefined)}><Icon name="add" /><span><strong>New template</strong></span></button>
     </section>
   </div>;

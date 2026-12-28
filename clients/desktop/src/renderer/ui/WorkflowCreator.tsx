@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { SessionDto, WorkflowCreatorDraftGetResult, WorkflowProposal, WorkflowTemplateDraft } from "@termloop/contract/current";
+import type { AgentCapabilityDto, SessionDto, WorkflowCreatorDraftGetResult, WorkflowProposal, WorkflowTemplateDraft } from "@termloop/contract/current";
 import type { QuickActionAgentSelection } from "../quick-action-memory.js";
 import { Icon } from "./Icon.js";
 import { agentLabel, stepKindLabel, workflowLaunchSummary } from "./workflow-presentation.js";
@@ -16,6 +16,12 @@ export function workflowCreatorSession(sessions: readonly SessionDto[], projectI
     && session.improver_target.targetId === workflowId);
 }
 
+export function workflowCreatorUnavailableReason(connected: boolean, capabilities: readonly AgentCapabilityDto[]): string | undefined {
+  if (!connected) return "Reconnect to use Workflow Creator. Your editor draft stays here.";
+  return capabilities.some((agent) => agent.available && agent.tracked_helpers_supported && ["claude", "codex"].includes(agent.agent_id))
+    ? undefined : "Connect Claude or Codex to use Workflow Creator.";
+}
+
 export function WorkflowCreator(props: {
   projectId: string;
   workflowId: string | null;
@@ -25,13 +31,15 @@ export function WorkflowCreator(props: {
   busy: boolean;
   unavailableReason: string | undefined;
   dirty: boolean;
+  /// Opened to review: the proposal is shown without another click.
+  reviewDraft?: boolean;
   start(): void;
   continue(): void;
   useDraft(proposal: WorkflowProposal): void;
 }) {
   const [result, setResult] = useState<WorkflowCreatorDraftGetResult>();
   const [error, setError] = useState<string>();
-  const [expanded, setExpanded] = useState(false);
+  const [expanded, setExpanded] = useState(props.reviewDraft ?? false);
   const [confirmVersion, setConfirmVersion] = useState<string>();
   const [usedVersion, setUsedVersion] = useState<string>();
   const actions = useRef(props.actions);

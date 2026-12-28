@@ -107,7 +107,7 @@ import {
 import { SessionTabStrip } from "./SessionTabStrip.js";
 import { TaskSourcesPanel, type TaskSourceActions } from "./TaskSourcesPanel.js";
 import { WorkflowEditorPanel, type WorkflowEditorDraft } from "./WorkflowEditorPanel.js";
-import { workflowCreatorSession, type WorkflowCreatorActions, type WorkflowCreatorTarget } from "./WorkflowCreator.js";
+import { workflowCreatorSession, workflowCreatorUnavailableReason, type WorkflowCreatorActions, type WorkflowCreatorTarget } from "./WorkflowCreator.js";
 import { WorkflowLaunchers } from "./TaskWorkflows.js";
 import type { TaskCreateOutcome } from "./task-dialogs/task-editor.js";
 import type { ErrorLogEntry } from "../state/projection-store.js";
@@ -517,7 +517,7 @@ export type StagePage =
   | { kind: "mcpTool"; id: string }
   | { kind: "prompt"; id: string }
   | { kind: "taskSettings" }
-  | { kind: "workflow"; id: string | null; taskId?: string };
+  | { kind: "workflow"; id: string | null; taskId?: string; reviewDraft?: true };
 
 export function stagePageAfterProjectChange(page: StagePage | undefined): StagePage | undefined {
   return page?.kind === "skill" || page?.kind === "contextFile" || page?.kind === "taskSettings" || page?.kind === "workflow" || (page?.kind === "prompt" && page.id.startsWith("runtime."))
@@ -1159,6 +1159,28 @@ export function Shell(props: ShellProps) {
     },
     [dismissChanges],
   );
+  const creatorUnavailableReason = workflowCreatorUnavailableReason(props.connection === "connected", props.agentCapabilities);
+  const creatingWorkflow = useRef(false);
+  /// A new workflow starts in the creator's conversation. The editor opens
+  /// instead when it holds unsaved work or no creator can run.
+  const createWorkflow = (taskId?: string) => {
+    const project = props.selectedProject;
+    if (!project || creatingWorkflow.current) return;
+    if (!props.workflowCreator || creatorUnavailableReason
+      || workflowDrafts.current.has(`${project.connectionProfileId}:${project.id}:new`)) {
+      openStagePage({ kind: "workflow", id: null, ...(taskId ? { taskId } : {}) });
+      return;
+    }
+    const context = workflowEditorContext.current;
+    creatingWorkflow.current = true;
+    void props.workflowCreator.start(project.id, { workflowId: null, taskId: taskId ?? null, draft: null })
+      .then((failure) => {
+        if (failure || workflowEditorContext.current.key !== context.key || workflowEditorContext.current.page !== context.page) return;
+        dismissChanges();
+        dismissStagePages();
+      })
+      .finally(() => { creatingWorkflow.current = false; });
+  };
   const detailSessions = useMemo(
     () => detailTask ? taskSessions(detailTask, sessionsById, attachedSessionIds) : [],
     [detailTask, sessionsById, attachedSessionIds],
@@ -1911,7 +1933,7 @@ export function Shell(props: ShellProps) {
               renderLaunchers={(button) => button}
               overlayContainer={props.overlayContainer}
               overlayVisibilityChanged={setProjectWorkflowOverlayOpen}
-              edit={(configuration) => openStagePage({ kind: "workflow", id: configuration?.id ?? null })}
+              edit={(configuration) => configuration ? openStagePage({ kind: "workflow", id: configuration.id }) : createWorkflow()}
               launch={props.launchProjectWorkflow}
               cancel={props.cancelWorkflowExecution}
               openSession={selectSession}
@@ -2010,7 +2032,7 @@ export function Shell(props: ShellProps) {
             launchTaskTerminal={props.launchTaskTerminal}
             launchTaskAgent={props.launchTaskAgent}
             launchTaskWorkflow={props.launchTaskWorkflow}
-            openWorkflowEditor={(workflowId, taskId) => openStagePage({ kind: "workflow", id: workflowId ?? null, ...(taskId ? { taskId } : {}) })}
+            openWorkflowEditor={(workflowId, taskId) => workflowId ? openStagePage({ kind: "workflow", id: workflowId, ...(taskId ? { taskId } : {}) }) : createWorkflow(taskId)}
             runImprovement={props.runImprovement}
             setupRunImprovement={openRunImproverSetup}
             saveRunConfiguration={props.saveRunConfiguration}
@@ -2273,8 +2295,8 @@ export function Shell(props: ShellProps) {
               creator={props.workflowCreator ? {
                 actions: props.workflowCreator,
                 session: workflowCreatorSession(props.projectSessions, props.selectedProject.id, stagePage.id),
-                unavailableReason: props.connection !== "connected" ? "Reconnect to use Workflow Creator. Your editor draft stays here."
-                  : !props.agentCapabilities.some((agent) => agent.available && agent.tracked_helpers_supported && ["claude", "codex"].includes(agent.agent_id)) ? "Connect Claude or Codex to use Workflow Creator." : undefined,
+                unavailableReason: creatorUnavailableReason,
+                reviewDraft: stagePage.reviewDraft ?? false,
                 setup: (draft) => setImproverSetup({ kind: "workflowCreator", projectId: props.selectedProject!.id, scopeKey: workflowDraftKey,
                   target: { workflowId: stagePage.id, taskId: stagePage.taskId ?? null, draft } }),
                 continue: async () => {
@@ -2366,7 +2388,7 @@ export function Shell(props: ShellProps) {
             {props.selectedSession?.improver_target?.targetKind === "workflowDraft"
               && props.selectedSession.project_id === props.selectedProject?.id ? <div className="workflow-creator-return">
               <span><Icon name="sparkles" /><strong>Workflow Creator</strong><small>Proposals stay separate until you save them.</small></span>
-              <button type="button" className="secondary-button" onClick={() => openStagePage({ kind: "workflow", id: props.selectedSession!.improver_target!.targetId })}>Review AI draft</button>
+              <button type="button" className="primary-button" onClick={() => openStagePage({ kind: "workflow", id: props.selectedSession!.improver_target!.targetId, reviewDraft: true })}>Review AI draft</button>
             </div> : null}
             {props.layout ? (
               <PaneTree
