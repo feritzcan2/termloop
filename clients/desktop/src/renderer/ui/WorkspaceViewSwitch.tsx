@@ -31,12 +31,12 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
   /// whole offer in words because nothing on screen has taught the icon yet.
   setupDevServer?: (() => void) | undefined;
   /// Replaces that offer once the dev server exists: the same slot, now a bare
-  /// RUN button that starts it in the Project's own checkout. A Project has one
-  /// dev server, so the slot itself identifies it and the name it runs lives in
-  /// the tooltip and the accessible label instead of spending rail width.
-  /// `edit` opens its settings — the only Project-level route to them, and to
-  /// Improve with agent.
-  runDevServer?: { name: string; running: boolean; start(): void; edit(): void } | undefined;
+  /// RUN button that starts every dev server in the Project's own checkout. The
+  /// names it would start live in the tooltip and the accessible label instead
+  /// of spending rail width. `running` means none is left to start. `edit` opens
+  /// the settings, or with `several` the choice of which one to edit — the only
+  /// Project-level route to them, and to Improve with agent.
+  runDevServer?: { name: string; several?: boolean; running: boolean; start(): void; edit(anchor: HTMLElement): void } | undefined;
   /// Live agents waiting on the user. Every tab marks waiting work with the
   /// same dot rather than a number: the count is for assistive technology,
   /// the glance only needs to know that someone is waiting.
@@ -118,24 +118,27 @@ export function WorkspaceViewSwitch({ view, viewActive = true, disabled, agents 
                 type="button"
                 className={`setup-dev-server run-dev-server${runDevServer.running ? " running" : ""}`}
                 title={runDevServer.running
-                  ? `${runDevServer.name} is already running in this Project's checkout — opens its terminal`
+                  ? runDevServer.several
+                    ? `${runDevServer.name} are already running in this Project's checkout — opens one of their terminals`
+                    : `${runDevServer.name} is already running in this Project's checkout — opens its terminal`
                   : `Start ${runDevServer.name} in this Project's own checkout`}
                 aria-label={runDevServer.running
                   ? `Open the running ${runDevServer.name}`
                   : `Run ${runDevServer.name} in this Project's own checkout`}
                 disabled={disabled}
                 onClick={runDevServer.start}
-                onContextMenu={(event) => { event.preventDefault(); runDevServer.edit(); }}
+                onContextMenu={(event) => { event.preventDefault(); runDevServer.edit(event.currentTarget); }}
               >{runDevServer.running
                 ? <span className="run-dev-server-dot" aria-hidden="true" />
                 : <Icon name="play" />}<span className="run-dev-server-label">RUN</span></button>
               <button
                 type="button"
                 className="run-dev-server-edit"
-                title={`Edit ${runDevServer.name}`}
-                aria-label={`Edit run configuration ${runDevServer.name}`}
+                title={runDevServer.several ? "Choose a dev server to edit" : `Edit ${runDevServer.name}`}
+                aria-label={runDevServer.several ? "Choose a dev server to edit" : `Edit run configuration ${runDevServer.name}`}
+                aria-haspopup={runDevServer.several ? "menu" : undefined}
                 disabled={disabled}
-                onClick={runDevServer.edit}
+                onClick={(event) => runDevServer.edit(event.currentTarget)}
               ><Icon name="edit" /></button>
             </span>
           ) : null}

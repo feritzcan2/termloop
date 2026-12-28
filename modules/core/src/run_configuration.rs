@@ -377,8 +377,9 @@ impl CoreRuntime {
         }
     }
 
-    /// One configuration per kind at Project level: the launcher bar finds a
-    /// dev server by kind, so a second one would be unreachable.
+    /// A Project may have several dev servers, because each runnable
+    /// application is its own and the launcher bar starts them all. Every other
+    /// kind is still set up once per Project.
     fn refuse_duplicate_kind(
         &self,
         project_id: &str,
@@ -387,9 +388,11 @@ impl CoreRuntime {
         if !self.project_exists(project_id) {
             return Err(CoreError::NotFound);
         }
-        if self.store.run_configurations().iter().any(|configuration| {
-            configuration.project_id == project_id && configuration.kind == kind
-        }) {
+        if kind != RunConfigurationKind::DevServer
+            && self.store.run_configurations().iter().any(|configuration| {
+                configuration.project_id == project_id && configuration.kind == kind
+            })
+        {
             return Err(CoreError::InvalidParams("newKind".into()));
         }
         Ok(())
