@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { AgentStatus, Session, WorkflowExecution } from "../src/renderer/model.js";
+import type { AgentStatus, Session, Task, WorkflowExecution } from "../src/renderer/model.js";
 import { closeIdleAgents, findIdleAgents, selectIdleAgents } from "../src/renderer/composition/idle-agents.js";
 import { IdleAgentSettings, type IdleAgentActions } from "../src/renderer/ui/IdleAgentSettings.js";
 
@@ -21,8 +21,8 @@ function status(sessionId: string, hoursAgo: number | null, overrides: Partial<A
   return { sessionId, status: "idle", source: "hook", observedAtEpochMs: NOW,
     lastActivityAtEpochMs: hoursAgo === null ? null : NOW - hoursAgo * HOUR, ...overrides } as AgentStatus;
 }
-const select = (sessions: Session[], statuses: AgentStatus[], executions: WorkflowExecution[] = []) =>
-  selectIdleAgents(sessions, statuses, executions, 5 * HOUR, NOW).map((session) => session.id);
+const select = (sessions: Session[], statuses: AgentStatus[], executions: WorkflowExecution[] = [], tasks: Task[] = []) =>
+  selectIdleAgents(sessions, statuses, tasks, executions, 5 * HOUR, NOW).map((session) => session.id);
 
 describe("idle Agent selection", () => {
   it("takes Agents of every project unused for at least the given time", () => {
@@ -55,11 +55,24 @@ describe("idle Agent selection", () => {
     const helper = agent("helper", { ask_to_source_session_id: "source" });
     expect(select([agent("source"), helper], [status("source", 9), status("helper", 9, { status: "working" })])).toEqual([]);
     expect(select([agent("source"), helper], [status("source", 9), status("helper", 9)])).toEqual(["source", "helper"]);
-    const run = { status: "paused", coordinatorSessionId: "lead", participants: [{ stepId: "s", sessionId: "member" }] } as unknown as WorkflowExecution;
+    const run = { status: "paused", taskId: null, coordinatorSessionId: "lead", participants: [{ stepId: "s", sessionId: "member" }] } as unknown as WorkflowExecution;
     const pair = [agent("lead"), agent("member")];
     const old = [status("lead", 9), status("member", 9)];
     expect(select(pair, old, [run])).toEqual([]);
     expect(select(pair, old, [{ ...run, status: "completed" }])).toEqual(["lead", "member"]);
+    expect(select(pair, old, [{ ...run, status: "completed", taskId: "t1" }])).toEqual([]);
+  });
+
+  it("keeps every Agent inside a Task, and the helpers it asked", () => {
+    const at = (cwd: string) => ({ process: { ...agent("x").process, cwd } });
+    const task = { id: "t1", worktree: { path: "/wt/one" },
+      worktree_presence: { attached_sessions: [{ session_id: "present" }] } } as unknown as Task;
+    const sessions = [
+      agent("present"), agent("root", { ...at("/wt/one"), lifecycle_state: "exited", closable: true }),
+      agent("below", at("/wt/one/src")), agent("helper", { ask_to_source_session_id: "root" }),
+      agent("sibling", at("/wt/one-more")), agent("project"),
+    ];
+    expect(select(sessions, sessions.map((session) => status(session.id, 9)), [], [task])).toEqual(["sibling", "project"]);
   });
 });
 
@@ -72,6 +85,7 @@ describe("closing idle Agents", () => {
       projectList: vi.fn(async () => [{ id: "p1", name: "Shop" }] as never),
       sessionList: vi.fn(async () => [agent("a"), agent("b"), agent("c")]),
       agentStatusList: vi.fn(async () => statuses),
+      taskList: vi.fn(async (): Promise<Task[]> => []),
       workflowConfigurationList: vi.fn(async () => ({ configurations: [], executions: [], stateRevision: 1 })),
     };
     return { api, statuses };
@@ -88,6 +102,15 @@ describe("closing idle Agents", () => {
     });
     expect(await closeIdleAgents(api, 5, ["a", "b"], dismiss)).toEqual({ closed: 0, skipped: 1, failures: ["a: refused"] });
     expect(dismiss.mock.calls.map(([session]) => session.id)).toEqual(["a"]);
+  });
+
+  it("skips a confirmed Agent whose Task is found in the fresh reading", async () => {
+    const { api } = fixture();
+    api.taskList.mockResolvedValue([{ id: "t1", worktree: { path: "/repo" } } as unknown as Task]);
+    const dismiss = vi.fn(async () => {});
+    expect(await closeIdleAgents(api, 5, ["a"], dismiss)).toEqual({ closed: 0, skipped: 1, failures: [] });
+    expect(dismiss).not.toHaveBeenCalled();
+    expect(api.taskList).toHaveBeenCalledWith("p1", undefined, "all");
   });
 
   it("stops when the current state cannot be read", async () => {

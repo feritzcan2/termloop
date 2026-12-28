@@ -55,7 +55,7 @@ export function IdleAgentSettings({ actions, profileId }: { actions: IdleAgentAc
         <form className="settings-row" onSubmit={(event) => { event.preventDefault(); if (valid) void find(); }}>
           <div>
             <strong>Close unused Agents</strong>
-            <small>Agents that are working, waiting on background work, or part of an unfinished workflow stay open. So do the Steward and Routines.</small>
+            <small>Agents in a Task always stay open. So do the Steward, Routines, and Agents that are working, waiting on background work, or part of an unfinished workflow.</small>
           </div>
           <div className="idle-agent-controls">
             <label className="conn-field port"><span>Hours unused</span>

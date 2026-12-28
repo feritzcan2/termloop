@@ -1,11 +1,12 @@
-import type { AgentStatus, Session, WorkflowExecution } from "../model.js";
+import type { AgentStatus, Session, Task, WorkflowExecution } from "../model.js";
 import { isLiveSession, sessionDismissCommand, sessionIsPlaybookEvaluator, sessionLabel } from "../model.js";
 import { agentIsWaitingOnPendingWakes } from "../session-presentation.js";
 import { controlErrorMessage, sessionDismissErrorMessage } from "../control-error.js";
 import type { DesktopApi } from "../transport/desktop-api.js";
+import { askToHelpersForSources, taskAttachedSessionIds } from "../ui/TaskRail.js";
 import type { IdleAgent, IdleAgentCloseResult } from "../ui/IdleAgentSettings.js";
 
-type IdleAgentApi = Pick<DesktopApi, "projectList" | "sessionList" | "agentStatusList" | "workflowConfigurationList">;
+type IdleAgentApi = Pick<DesktopApi, "projectList" | "sessionList" | "agentStatusList" | "taskList" | "workflowConfigurationList">;
 
 const HOUR_MS = 60 * 60 * 1_000;
 
@@ -20,19 +21,37 @@ function mayStillAct(status: AgentStatus): boolean {
     || agentIsWaitingOnPendingWakes(status) || (status.subagents?.length ?? 0) > 0;
 }
 
-/// Agents last used at least `idleMs` ago. One with no recorded activity stays:
+/// Every Session a Task shows, helpers included. The projection lists only some
+/// live Sessions and matches stopped ones by the exact worktree root, so any
+/// Session started below a Task's worktree counts too.
+function taskSessionIds(sessions: readonly Session[], tasks: readonly Task[]): ReadonlySet<string> {
+  const sessionsById = new Map(sessions.map((session) => [session.id, session]));
+  const attached = new Set(taskAttachedSessionIds(tasks, sessionsById));
+  for (const task of tasks) {
+    const root = task.worktree?.path;
+    if (!root) continue;
+    for (const session of sessions) {
+      const cwd = session.process.cwd;
+      if (cwd.startsWith(`${root}/`) || cwd.startsWith(`${root}\\`)) attached.add(session.id);
+    }
+  }
+  return new Set([...attached, ...askToHelpersForSources(attached, sessionsById)]);
+}
+
+/// Agents outside every Task last used at least `idleMs` ago. One with no recorded activity stays:
 /// nothing proves how long it has been unused.
 export function selectIdleAgents(
   sessions: readonly Session[],
   statuses: readonly AgentStatus[],
+  tasks: readonly Task[],
   executions: readonly WorkflowExecution[],
   idleMs: number,
   nowEpochMs: number,
 ): Session[] {
   const statusById = new Map(statuses.map((status) => [status.sessionId, status]));
-  const kept = new Set(executions
-    .filter((execution) => execution.status !== "completed")
-    .flatMap((execution) => [execution.coordinatorSessionId, ...execution.participants.map((member) => member.sessionId)]));
+  const kept = new Set([...taskSessionIds(sessions, tasks), ...executions
+    .filter((execution) => execution.status !== "completed" || execution.taskId !== null)
+    .flatMap((execution) => [execution.coordinatorSessionId, ...execution.participants.map((member) => member.sessionId)])]);
   const idle = sessions.filter((session) => {
     if (session.kind !== "Agent" || session.archived_at_epoch_ms !== null || !sessionDismissCommand(session)) return false;
     if (session.lifecycle_state === "resuming" || kept.has(session.id)) return false;
@@ -54,17 +73,19 @@ export function selectIdleAgents(
   return idle.filter((session) => idleIds.has(session.id));
 }
 
-/// With `onlyId`, answers for that one Agent and reads no other Project's workflows.
+/// With `onlyId`, answers for that one Agent and reads no other Project's Tasks or workflows.
 async function readIdle(api: IdleAgentApi, hours: number, now: number, onlyId?: string): Promise<Session[]> {
   const [sessions, statuses] = await Promise.all([api.sessionList(), api.agentStatusList()]);
-  const wanted = (executions: readonly WorkflowExecution[]) => selectIdleAgents(sessions, statuses, executions, hours * HOUR_MS, now)
-    .filter((session) => onlyId === undefined || session.id === onlyId);
+  const tasks: Task[] = [];
   const executions: WorkflowExecution[] = [];
+  const wanted = () => selectIdleAgents(sessions, statuses, tasks, executions, hours * HOUR_MS, now)
+    .filter((session) => onlyId === undefined || session.id === onlyId);
   // One at a time: the control connection refuses too many requests at once.
-  for (const projectId of new Set(wanted([]).map((session) => session.project_id))) {
+  for (const projectId of new Set(wanted().map((session) => session.project_id))) {
+    tasks.push(...await api.taskList(projectId, undefined, "all"));
     executions.push(...(await api.workflowConfigurationList({ projectId })).executions);
   }
-  return wanted(executions);
+  return wanted();
 }
 
 export async function findIdleAgents(api: IdleAgentApi, hours: number, now = Date.now()): Promise<IdleAgent[]> {
