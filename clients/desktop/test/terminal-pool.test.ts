@@ -302,6 +302,83 @@ describe("TerminalPool", () => {
     unsubscribe();
   });
 
+  const typingPool = (attachment: FakeAttachment) => {
+    let type!: (data: string | Uint8Array) => void;
+    const pool = new TerminalPool((onInput) => { type = onInput; return new FakeSurface(); }, async () => attachment);
+    return { pool, type: (data: string | Uint8Array) => type(data) };
+  };
+
+  it("takes the size back from another client before delivering what the user types", async () => {
+    const attachment = new FakeAttachment();
+    const { pool, type } = typingPool(attachment);
+    pool.reconcile([session("typed")]);
+    await pool.mount("typed", {} as HTMLElement);
+    const input = vi.spyOn(attachment, "input").mockImplementation(() => { attachment.operations.push("input"); return true; });
+    type("a");
+    expect(attachment.focuses).toBe(0);
+    attachment.emit({ type: "resizeOwnership", active: false });
+    attachment.operations = [];
+    type(new TextEncoder().encode("b"));
+    type("\x1b[200~pasted\x1b[201~");
+    expect(attachment.operations).toEqual(["focus", "input", "focus", "input"]);
+    attachment.emit({ type: "resizeOwnership", active: true });
+    type("c");
+    expect(attachment.focuses).toBe(2);
+    expect(input).toHaveBeenCalledTimes(4);
+    pool.dispose();
+  });
+
+  it("does not take the size for replies and reports the terminal sends by itself", async () => {
+    const attachment = new FakeAttachment();
+    const { pool, type } = typingPool(attachment);
+    pool.reconcile([session("replies")]);
+    await pool.mount("replies", {} as HTMLElement);
+    attachment.emit({ type: "resizeOwnership", active: false });
+    const replies = ["\x1b[12;1R", "\x1b[?62;22c", "\x1b]11;rgb:28/2c/34\x07", "\x1b[I", "\x1b[<35;4;5M"];
+    for (const reply of replies) { type(reply); type(new TextEncoder().encode(reply)); }
+    type("");
+    expect(attachment.focuses).toBe(0);
+    expect(attachment.inputs).toHaveLength(replies.length * 2 + 1);
+    pool.dispose();
+  });
+
+  it("takes the size of every shown pane, the focused one last, when its window becomes active", async () => {
+    const claims: string[] = [];
+    const attachments = new Map<string, FakeAttachment>();
+    const pool = new TerminalPool(() => new FakeSurface(), async (value) => {
+      const attachment = new FakeAttachment();
+      attachment.focus = () => { claims.push(value.id); };
+      attachments.set(value.id, attachment);
+      return attachment;
+    });
+    const ids = ["focused", "split", "owned", "hidden"];
+    pool.reconcile(ids.map((id) => session(id)));
+    for (const id of ids) await pool.mount(id, {} as HTMLElement);
+    pool.focus("focused");
+    pool.unmount("hidden");
+    for (const id of ids) attachments.get(id)!.emit({ type: "resizeOwnership", active: id === "owned" });
+    claims.length = 0;
+
+    pool.setWindowActive(true);
+    expect(claims).toEqual(["split", "focused"]);
+    pool.setWindowActive(true);
+    pool.setWindowActive(false);
+    expect(claims).toEqual(["split", "focused"]);
+    pool.dispose();
+  });
+
+  it("takes the size of a pane opened in the active window only", async () => {
+    const active = new FakeAttachment(), background = new FakeAttachment();
+    const pool = new TerminalPool(() => new FakeSurface(), async (value) => value.id === "active" ? active : background);
+    pool.reconcile([session("background"), session("active")]);
+    await pool.mount("background", {} as HTMLElement);
+    pool.setWindowActive(true);
+    await pool.mount("active", {} as HTMLElement);
+    expect(background.focuses).toBe(0);
+    expect(active.focuses).toBe(1);
+    pool.dispose();
+  });
+
   it("binds an image paste intent to the exact mounted Session", async () => {
     const value = agentSession("013e4567-e89b-42d3-a456-426614174001");
     const pasted: string[] = [];

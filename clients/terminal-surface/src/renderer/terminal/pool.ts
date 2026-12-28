@@ -60,6 +60,16 @@ type Entry<S> = {
 };
 
 const decoder = new TextDecoder();
+const BRACKETED_PASTE_START = "\x1b[200~";
+
+/// Whether input came from the user typing or pasting. Replies to program queries,
+/// focus reports and mouse reports are input too and all open with ESC; counting
+/// them would let two clients that answer the same query keep taking the size from
+/// each other.
+function isTypedInput(data: string | Uint8Array): boolean {
+  const start = typeof data === "string" ? data : decoder.decode(data.subarray(0, BRACKETED_PASTE_START.length));
+  return start !== "" && (!start.startsWith("\x1b") || start.startsWith(BRACKETED_PASTE_START));
+}
 
 /// The daemon refuses an attach whose Session is no longer running. When that
 /// happens moments after a launch, the process simply exited first.
@@ -125,6 +135,7 @@ export class TerminalPool<S extends TerminalSession> {
   #resizeOwnershipRevision = 0;
   #focusedSessionId: string | undefined;
   #visible = true;
+  #windowActive = false;
   #appearanceTheme: AppearanceTheme = "dark";
 
   constructor(
@@ -201,7 +212,12 @@ export class TerminalPool<S extends TerminalSession> {
     if (!entry) throw new Error("session is not in terminal pool");
     if (!entry.surface) {
       entry.surface = this.surfaceFactory(
-        (data) => entry.attachment?.input(data),
+        (data) => {
+          // A native surface keeps clicks and keys away from the DOM, so in a window
+          // that was already active only the typed bytes show that the user is here.
+          if (isTypedInput(data)) this.#claimSize(entry);
+          entry.attachment?.input(data);
+        },
         (rows, cols) => {
           entry.dimensions = { rows, cols };
           entry.attachment?.resize(rows, cols);
@@ -264,6 +280,9 @@ export class TerminalPool<S extends TerminalSession> {
     entry.surface.setVisible?.(this.#visible && !entry.covered && entry.presentation.reading === undefined);
     if (this.policy.canAttach(entry.session)) {
       await this.#ensureAttachment(entry);
+      // The ownership report may still be on its way; claiming a size this client
+      // already owns changes nothing.
+      if (this.#windowActive && entry.mountToken === mountToken) entry.attachment?.focus();
     }
   }
 
@@ -295,6 +314,25 @@ export class TerminalPool<S extends TerminalSession> {
 
   resizeOwnership(sessionId: string): boolean | undefined {
     return this.#entries.get(sessionId)?.resizeOwner;
+  }
+
+  /// Tells the pool whether the user is working in this window. A Session has one
+  /// PTY size, and a pane narrower than it shows mis-wrapped, overlapping rows, so
+  /// the window the user turns to takes the size of every pane it shows.
+  setWindowActive(active: boolean): void {
+    if (this.#windowActive === active) return;
+    this.#windowActive = active;
+    if (!active) return;
+    const focused = this.#focusedSessionId === undefined ? undefined : this.#entries.get(this.#focusedSessionId);
+    for (const entry of this.#entries.values()) {
+      if (entry.mounted && entry !== focused) this.#claimSize(entry);
+    }
+    // The gateway reclaims the last claimed Session first after a reconnect.
+    if (focused?.mounted) this.#claimSize(focused);
+  }
+
+  #claimSize(entry: Entry<S>): void {
+    if (entry.resizeOwner === false) entry.attachment?.focus();
   }
 
   setVisible(visible: boolean): void {

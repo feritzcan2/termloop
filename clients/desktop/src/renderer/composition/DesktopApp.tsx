@@ -21,6 +21,7 @@ import { onUpdateStatus } from "../transport/update-events.js";
 import type { UpdateSnapshot } from "../../update-status.js";
 import { useSettingsComputers } from "./use-settings-computers.js";
 import { onAgentAttentionActivated } from "../transport/agent-attention.js";
+import { onWindowActiveChanged } from "../transport/window-activity.js";
 import {
   layoutPreservationProfileIds,
   projectionStore,
@@ -170,6 +171,9 @@ const terminalPool = new TerminalPool(
   (sessionId, paths) => { void pasteDroppedFilesToSession(sessionId, paths); },
 );
 terminalPool.setAppearanceTheme(appearanceTheme());
+// The window can already be active before this page starts listening.
+terminalPool.setWindowActive(document.hasFocus());
+onWindowActiveChanged((active) => terminalPool.setWindowActive(active));
 const terminalPresentation = withTerminalReconnect(
   terminalPool.presentationPort,
   (id) => projectionStore.getSnapshot().sessions.find((session) => session.id === id),

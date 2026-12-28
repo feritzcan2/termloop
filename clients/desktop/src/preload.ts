@@ -58,6 +58,7 @@ for (const [channel, type] of [
   ["termloop:connection-status", "connection-status"],
   ["termloop:agent-attention-activated", "agent-attention-activated"],
   ["termloop:update-status", "update-status"],
+  ["termloop:window-active", "window-active"],
 ] as const) {
   ipcRenderer.on(channel, (_event, payload: unknown) => {
     window.postMessage({ source: "termloop", type, payload }, "*");

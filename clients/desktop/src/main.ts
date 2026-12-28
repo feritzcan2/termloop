@@ -1768,6 +1768,14 @@ if (ownsSingleInstance) void app.whenReady().then(async () => {
       }
     });
   }
+  // The renderer cannot see this itself: a native terminal view, not the web
+  // contents, usually takes keyboard focus when the window is activated.
+  const reportWindowActive = (active: boolean) => {
+    if (window.isDestroyed() || window.webContents.isDestroyed()) return;
+    window.webContents.send("termloop:window-active", active);
+  };
+  window.on("focus", () => reportWindowActive(true));
+  window.on("blur", () => reportWindowActive(false));
   // Windows emits neither before-quit nor will-quit when the OS session ends,
   // and the managed daemon is killed with this process. Request its graceful
   // shutdown as soon as session end is queried, before provider exits caused
