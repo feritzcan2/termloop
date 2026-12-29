@@ -139,9 +139,22 @@ describe("project overview sectioning", () => {
     expect(model.tasks[0]?.attention).toMatchObject({ sessionId: "session-claude", tone: "review" });
   });
 
-  it("gives every attachable quiet agent an explicit Active label", () => {
+  it.each([
+    ["idle", "Idle"],
+    ["working", "Working"],
+    ["unknown", "Status unavailable"],
+  ] as const)("presents %s without confusing availability with activity", (agentStatus, label) => {
+    const overview: MobileOverview = {
+      ...baseOverview,
+      sessions: [session({ id: "session-claude", lifecycle_state: "running" })],
+      agentStatuses: [status({ sessionId: "session-claude", status: agentStatus })],
+    };
+    expect(buildProjectOverview(overview, "project-termloop-next").agents[0]?.stateLabel).toBe(label);
+  });
+
+  it("does not claim activity or idleness when the agent status is missing", () => {
     const quiet: MobileOverview = { ...baseOverview, agentStatuses: [] };
-    expect(buildProjectOverview(quiet, "project-termloop-next").agents[0]?.stateLabel).toBe("Active");
+    expect(buildProjectOverview(quiet, "project-termloop-next").agents[0]?.stateLabel).toBe("Status unavailable");
   });
 
   it("orders agents loudest first, then by most recent observation", () => {

@@ -194,7 +194,7 @@ function buildAgentRow(options: {
     title: sessionLabel(session),
     agentId: session.process.agent_id,
     state,
-    stateLabel: state.label ?? (attachable ? "Active" : state.summary),
+    stateLabel: state.label ?? (state.id === "idle" ? "Idle" : "Status unavailable"),
     tone: state.tone,
     runner: provenance.runner,
     folder: provenance.folder,
