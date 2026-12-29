@@ -55,7 +55,8 @@ pub use runtime::generated_input_delivery::{
 pub use runtime::playbook_evaluation::EVALUATION_REPORT_GUIDANCE_PREFIX;
 pub use runtime::steward_change::{CommittedStewardChange, StewardConfigurationCommit};
 pub use runtime::{
-    AgentAccountSwitchPlan, AgentActivityBackfillPlan, ClaudeTitleCheck, ObservedAgentActivity,
+    AgentAccountSwitchPlan, AgentActivityBackfillPlan, ClaudeAnswerCheck, ClaudeTitleCheck,
+    ObservedAgentActivity,
 };
 pub use session_launch::archive::SessionArchiveRetirementPlan;
 pub use session_launch::{
@@ -173,6 +174,15 @@ pub fn claude_turn_withdrawn(
     now_epoch_ms: u64,
 ) -> bool {
     termloop_agents::claude_turn_withdrawn(statuses, turn_started_at_epoch_ms, now_epoch_ms)
+}
+
+/// Whether Claude's own live status proves the user answered an open prompt;
+/// see `termloop_agents::claude_prompt_answered`.
+pub fn claude_prompt_answered(
+    statuses: impl IntoIterator<Item = termloop_agents::ClaudeLiveStatus>,
+    awaiting_since_epoch_ms: u64,
+) -> bool {
+    termloop_agents::claude_prompt_answered(statuses, awaiting_since_epoch_ms)
 }
 
 /// Claude fires no hook for a user interrupt either, so the daemon asks the
@@ -309,6 +319,9 @@ pub(crate) struct ClaudeTurnWatch {
     /// When the daemon observed the watched turn's `UserPromptSubmit`; a
     /// provider live status older than this describes an earlier turn.
     pub started_at_epoch_ms: u64,
+    /// When the turn first blocked on the prompt that is still open. A repeated
+    /// notice for the same prompt does not move it.
+    pub awaiting_since_epoch_ms: Option<u64>,
 }
 
 /// One bounded transcript question, planned under the core lock and answered
@@ -1007,6 +1020,12 @@ impl CoreRuntime {
         // and fires no new `UserPromptSubmit` to re-arm the watch.
         if !turn_is_running(next.state) && next.state != AgentState::AwaitingInput {
             self.claude_turn_watches.remove(session_id);
+        } else if let Some(watch) = self.claude_turn_watches.get_mut(session_id) {
+            watch.awaiting_since_epoch_ms = (next.state == AgentState::AwaitingInput).then(|| {
+                watch
+                    .awaiting_since_epoch_ms
+                    .unwrap_or(observed_at_epoch_ms)
+            });
         }
         if (session_started
             || (agent_id == "opencode"
@@ -2298,6 +2317,7 @@ impl CoreRuntime {
                 transcript_path: path,
                 prompt_id: prompt_id.to_owned(),
                 started_at_epoch_ms,
+                awaiting_since_epoch_ms: None,
             },
         );
         Ok(())
@@ -2373,6 +2393,23 @@ impl CoreRuntime {
         sequence: u64,
         observed_at_epoch_ms: u64,
     ) -> Result<bool, CoreError> {
+        let changed = self.apply_claude_turn_signal(
+            check,
+            termloop_agents::AgentSignal::Interrupted,
+            sequence,
+            observed_at_epoch_ms,
+        )?;
+        self.claude_turn_watches.remove(&check.session_id);
+        Ok(changed)
+    }
+
+    pub(crate) fn apply_claude_turn_signal(
+        &mut self,
+        check: &ClaudeInterruptCheck,
+        signal: termloop_agents::AgentSignal,
+        sequence: u64,
+        observed_at_epoch_ms: u64,
+    ) -> Result<bool, CoreError> {
         let watch = self
             .claude_turn_watches
             .get(&check.session_id)
@@ -2408,19 +2445,14 @@ impl CoreRuntime {
         }
         let next = termloop_agents::reduce_observation(
             previous,
-            termloop_agents::AgentSignal::Interrupted,
+            signal,
             AgentSignalSource::Transcript,
             sequence,
             observed_at_epoch_ms,
         );
         capability.observation = Some(next);
-        self.claude_turn_watches.remove(&check.session_id);
-        let activity_changed = self.record_agent_activity(
-            &check.session_id,
-            previous,
-            termloop_agents::AgentSignal::Interrupted,
-            next,
-        )?;
+        let activity_changed =
+            self.record_agent_activity(&check.session_id, previous, signal, next)?;
         Ok(activity_changed || observation_projection_changed(previous, next))
     }
 

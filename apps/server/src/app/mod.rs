@@ -583,6 +583,7 @@ pub(crate) async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let terminal_exit_reconciler = tokio::spawn(reconcile_terminal_exits(state.clone()));
     tokio::spawn(reconcile_terminal_activity(state.clone()));
     tokio::spawn(reconcile_claude_interrupts(state.clone()));
+    tokio::spawn(reconcile_claude_answers(state.clone()));
     tokio::spawn(reconcile_claude_titles(state.clone()));
     tokio::spawn(keep_awake::supervise(state.clone()));
     tokio::spawn(tracker_runtime::run_tracker_deadlines(state.clone()));
@@ -1061,30 +1062,69 @@ async fn reconcile_claude_interrupts(state: AppState) {
                 }
                 termloop_core::ClaudeTurnOutcome::Interrupted => {}
             }
-            let (changed, state_revision, observation_sequence) = {
-                let mut core = state.core.lock().await;
-                let Ok(observation_sequence) = core.next_observation_sequence() else {
-                    continue;
-                };
-                let changed = core
-                    .apply_claude_interrupt_observation(
-                        &check,
-                        observation_sequence,
-                        current_epoch_ms(),
-                    )
-                    .unwrap_or(false);
-                (changed, core.state_revision(), observation_sequence)
-            };
-            state
-                .observation_sequence
-                .fetch_max(observation_sequence, Ordering::Relaxed);
-            if changed {
-                let _ = state.invalidation_requests.try_send(InvalidationRequest {
-                    topics: vec![ProjectionTopic::AgentStatus],
-                    state_revision,
-                    observation_sequence,
-                });
-            }
+            apply_claude_observation(&state, |core, sequence, at| {
+                core.apply_claude_interrupt_observation(&check, sequence, at)
+            })
+            .await;
+        }
+    }
+}
+
+/// Applies one polled Claude fact and publishes the status it changed. The
+/// Session may have moved on during the read, which core refuses.
+async fn apply_claude_observation(
+    state: &AppState,
+    apply: impl FnOnce(&mut termloop_core::CoreRuntime, u64, u64) -> Result<bool, CoreError>,
+) {
+    let (changed, state_revision, observation_sequence) = {
+        let mut core = state.core.lock().await;
+        let Ok(observation_sequence) = core.next_observation_sequence() else {
+            return;
+        };
+        let changed = apply(&mut core, observation_sequence, current_epoch_ms()).unwrap_or(false);
+        (changed, core.state_revision(), observation_sequence)
+    };
+    state
+        .observation_sequence
+        .fetch_max(observation_sequence, Ordering::Relaxed);
+    if changed {
+        let _ = state.invalidation_requests.try_send(InvalidationRequest {
+            topics: vec![ProjectionTopic::AgentStatus],
+            state_revision,
+            observation_sequence,
+        });
+    }
+}
+
+/// Claude fires no hook when the user answers a permission prompt; the next one
+/// comes when the approved tool ends. Only Sessions blocked on the user are
+/// read, so a short cadence stays cheap.
+const CLAUDE_ANSWER_POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+async fn reconcile_claude_answers(state: AppState) {
+    let mut ticker = tokio::time::interval(CLAUDE_ANSWER_POLL_INTERVAL);
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    loop {
+        ticker.tick().await;
+        let checks = state.core.lock().await.plan_claude_answer_checks();
+        if checks.is_empty() {
+            continue;
+        }
+        let Ok(answered) = tokio::task::spawn_blocking(move || {
+            checks
+                .into_iter()
+                .filter(crate::hook::claude_prompt_answered)
+                .collect::<Vec<_>>()
+        })
+        .await
+        else {
+            continue;
+        };
+        for check in answered {
+            apply_claude_observation(&state, |core, sequence, at| {
+                core.apply_claude_answer_observation(&check, sequence, at)
+            })
+            .await;
         }
     }
 }

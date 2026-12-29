@@ -103,6 +103,7 @@ fn claude_hook_settings(command: &str) -> Result<ProviderHookSettings, serde_jso
         "PreToolUse",
         "PermissionRequest",
         "PostToolUse",
+        "PostToolUseFailure",
         "SubagentStart",
         "SubagentStop",
         "TaskCreated",
@@ -258,6 +259,7 @@ mod tests {
             "'/private/termloop hook' 'hook' '__TERMLOOP_SESSION_ID__'"
         );
         assert!(claude_json["hooks"].get("UserPromptSubmit").is_some());
+        assert!(claude_json["hooks"].get("PostToolUseFailure").is_some());
         assert!(claude_json["hooks"].get("BeforeAgent").is_none());
         assert_eq!(
             claude_json["hooks"]["SessionStart"][0]["hooks"][0]["timeout"],

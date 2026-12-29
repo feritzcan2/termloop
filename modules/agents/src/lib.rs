@@ -40,8 +40,8 @@ pub use catalog::{
     supports_generated_input_coordination, supports_tracked_helpers,
 };
 pub use claude_live_status::{
-    CLAUDE_TURN_WITHDRAWAL_SETTLE_MS, ClaudeLiveStatus, ClaudeLiveTitle, claude_turn_withdrawn,
-    parse_claude_live_status, parse_claude_live_title,
+    CLAUDE_TURN_WITHDRAWAL_SETTLE_MS, ClaudeLiveStatus, ClaudeLiveTitle, claude_prompt_answered,
+    claude_turn_withdrawn, parse_claude_live_status, parse_claude_live_title,
 };
 pub use claude_transcript::{
     ClaudeObservedModel, ClaudeTurnOutcome, claude_observed_model, claude_observed_permission,
@@ -135,9 +135,9 @@ pub enum AgentSignal {
 pub enum AgentSignalSource {
     Hook,
     DaemonBridge,
-    /// A provider-authored transcript record, read because the provider has no
-    /// signal for the fact. Claude's user interrupt is the only such fact
-    /// today; it is structured provider state, never terminal text.
+    /// A provider-authored transcript or live status record, read because the
+    /// provider has no signal for the fact: Claude's user interrupt and its
+    /// answered prompt. It is structured provider state, never terminal text.
     Transcript,
     Process,
     None,
@@ -440,7 +440,9 @@ pub fn normalize_hook_event(value: &str, notification_type: Option<&str>) -> Opt
         "SessionStart" => Some(AgentSignal::SessionStarted),
         "UserPromptSubmit" => Some(AgentSignal::PromptSubmitted),
         "PreToolUse" => Some(AgentSignal::ToolStarted),
-        "PostToolUse" | "TaskCreated" | "TaskCompleted" => Some(AgentSignal::ToolFinished),
+        "PostToolUse" | "PostToolUseFailure" | "TaskCreated" | "TaskCompleted" => {
+            Some(AgentSignal::ToolFinished)
+        }
         // A child's lifecycle says nothing about the lead turn; it only feeds
         // the subagent roster.
         "SubagentStart" | "SubagentStop" => Some(AgentSignal::AmbientNotification),

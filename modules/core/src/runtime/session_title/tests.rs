@@ -126,6 +126,61 @@ impl Drop for Fixture {
 }
 
 #[test]
+fn an_answered_claude_prompt_returns_the_turn_to_work_before_its_tool_ends() {
+    let mut fixture = Fixture::automatic(None);
+    fixture
+        .core
+        .configure_agent_observations(
+            crate::test_agent_observation_transport(std::env::temp_dir()),
+        );
+    fixture.submit_prompt(1);
+    let observe = |core: &mut CoreRuntime, event: &str, kind: Option<&str>, at: u64| {
+        core.record_agent_observation("observation-token", SESSION_ID, event, kind, None, at, at)
+            .unwrap();
+    };
+    let status = |core: &CoreRuntime| core.agent_status_list().unwrap()[0]["status"].clone();
+    observe(&mut fixture.core, "UserPromptSubmit", None, 1);
+    observe(&mut fixture.core, "PreToolUse", None, 2);
+    assert!(fixture.core.plan_claude_answer_checks().is_empty());
+
+    observe(&mut fixture.core, "PermissionRequest", None, 3);
+    let superseded = fixture.core.plan_claude_answer_checks().remove(0);
+    // Claude repeats an unanswered prompt as a notice; it is the same prompt.
+    observe(
+        &mut fixture.core,
+        "Notification",
+        Some("permission_prompt"),
+        4,
+    );
+    assert!(matches!(
+        fixture
+            .core
+            .apply_claude_answer_observation(&superseded, 5, 5),
+        Err(CoreError::CapabilityDenied)
+    ));
+    assert_eq!(status(&fixture.core), "awaitingInput");
+    let check = fixture.core.plan_claude_answer_checks().remove(0);
+    assert_eq!(check.awaiting_since_epoch_ms, 3);
+    assert!(
+        fixture
+            .core
+            .apply_claude_answer_observation(&check, 5, 5)
+            .unwrap()
+    );
+    assert_eq!(status(&fixture.core), "working");
+    assert!(fixture.core.plan_claude_answer_checks().is_empty());
+    // The resumed turn can still be interrupted, or ask again.
+    assert_eq!(fixture.core.plan_claude_interrupt_checks().len(), 1);
+    observe(&mut fixture.core, "PermissionRequest", None, 6);
+    assert_eq!(
+        fixture.core.plan_claude_answer_checks()[0].awaiting_since_epoch_ms,
+        6
+    );
+    observe(&mut fixture.core, "PostToolUseFailure", None, 7);
+    assert_eq!(status(&fixture.core), "working");
+}
+
+#[test]
 fn claude_title_replaces_the_prompt_and_follows_a_later_change() {
     for first_name in [Some("sidebar isimleri niye alakasız oluyor"), None] {
         let mut fixture = Fixture::automatic(first_name);

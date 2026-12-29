@@ -72,6 +72,18 @@ pub(crate) fn claude_turn_outcome(
     outcome
 }
 
+/// Whether the user answered the prompt one planned check waits on. Blocking,
+/// and beside the interrupt check for the same reason.
+pub(crate) fn claude_prompt_answered(check: &termloop_core::ClaudeAnswerCheck) -> bool {
+    termloop_core::claude_prompt_answered(
+        hook_forwarder::claude_live_statuses(
+            &check.turn.transcript_path,
+            &check.turn.native_session_id,
+        ),
+        check.awaiting_since_epoch_ms,
+    )
+}
+
 /// Reads the title Claude generated for one planned check. Blocking, and
 /// beside the interrupt check for the same reason.
 pub(crate) fn claude_title(check: &termloop_core::ClaudeTitleCheck) -> Option<String> {

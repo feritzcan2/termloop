@@ -235,3 +235,26 @@ fn a_hook_only_reports_for_the_session_its_command_was_written_for() {
     assert!(!config.belongs_to(Some("4a31c107-f799-4ed2-9a38-8812da9209de")));
     assert!(!config.belongs_to(Some("__TERMLOOP_SESSION_ID__")));
 }
+
+#[tokio::test]
+async fn a_tool_failed_by_the_user_interrupt_is_not_reported_as_work() {
+    let forward = |interrupt: bool| async move {
+        // Nothing listens on this port, so only a forwarded event fails.
+        let config = HookClientConfig::new(
+            "http://127.0.0.1:1/agent-observation".into(),
+            "a".repeat(64),
+            "80a68d16-5029-4a05-850c-e10ee1a683be".into(),
+            "claude".into(),
+        )
+        .unwrap();
+        let payload = serde_json::json!({
+            "hook_event_name": "PostToolUseFailure",
+            "is_interrupt": interrupt,
+        });
+        forward_hook(payload.to_string().as_bytes(), config, &EngineHookProtocol)
+            .await
+            .is_ok()
+    };
+    assert!(forward(true).await);
+    assert!(!forward(false).await);
+}

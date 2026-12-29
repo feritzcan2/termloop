@@ -15,6 +15,7 @@ const TURN_START_TOLERANCE_MS: u64 = 2_000;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClaudeLiveStatus {
     idle: bool,
+    busy: bool,
     updated_at_epoch_ms: u64,
 }
 
@@ -38,6 +39,7 @@ pub fn parse_claude_live_status(record: &str, native_session_id: &str) -> Option
     }
     Some(ClaudeLiveStatus {
         idle: record.status.as_deref() == Some("idle"),
+        busy: record.status.as_deref() == Some("busy"),
         updated_at_epoch_ms: record.status_updated_at?,
     })
 }
@@ -110,6 +112,24 @@ pub fn claude_turn_withdrawn(
         })
 }
 
+/// Whether the user answered the prompt the Session was blocked on. Claude
+/// fires a hook when it asks but none when it is answered; the next one is the
+/// tool's own end, which can be many minutes later. Its live status moves to
+/// `waiting` for the prompt and back to `busy` with the answer.
+///
+/// The newest record decides. A `busy` written before the prompt describes the
+/// work leading up to it, so it never clears a prompt that is still open, also
+/// for a Claude version that does not report `waiting`.
+pub fn claude_prompt_answered(
+    statuses: impl IntoIterator<Item = ClaudeLiveStatus>,
+    awaiting_since_epoch_ms: u64,
+) -> bool {
+    statuses
+        .into_iter()
+        .max_by_key(|status| status.updated_at_epoch_ms)
+        .is_some_and(|newest| newest.busy && newest.updated_at_epoch_ms > awaiting_since_epoch_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -132,6 +152,7 @@ mod tests {
             parse_claude_live_status(&record(SESSION, "idle", 7), SESSION),
             Some(ClaudeLiveStatus {
                 idle: true,
+                busy: false,
                 updated_at_epoch_ms: 7
             })
         );
@@ -184,6 +205,24 @@ mod tests {
             later
         ));
         assert!(!claude_turn_withdrawn([], started, later));
+    }
+
+    #[test]
+    fn only_work_resumed_after_the_prompt_proves_an_answer() {
+        let asked = 1_000_000;
+        assert!(claude_prompt_answered([status("busy", asked + 1)], asked));
+        assert!(!claude_prompt_answered([status("busy", asked)], asked));
+        assert!(!claude_prompt_answered(
+            [status("waiting", asked + 1)],
+            asked
+        ));
+        assert!(!claude_prompt_answered([status("idle", asked + 1)], asked));
+        assert!(!claude_prompt_answered([], asked));
+        // A second prompt opened right after the first answer.
+        assert!(!claude_prompt_answered(
+            [status("busy", asked + 1), status("waiting", asked + 2)],
+            asked
+        ));
     }
 
     #[test]

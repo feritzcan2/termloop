@@ -117,6 +117,16 @@ where
         .or_else(|| payload.get("hookEventName"))
         .and_then(serde_json::Value::as_str)
         .ok_or("hook payload has no event name")?;
+    // `Esc` fails the running tool too. That ends the turn, so it must not
+    // report the turn as working again.
+    if signal == "PostToolUseFailure"
+        && payload
+            .get("is_interrupt")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+    {
+        return Ok(());
+    }
     // Claude routes every desktop notice through one Notification event, so the
     // type is the only thing separating "blocked on you" from "idle nudge".
     let notification_type = field_str(&payload, "notification_type", "notificationType")
