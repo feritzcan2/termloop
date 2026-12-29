@@ -32,6 +32,20 @@ describe("app update diagnostics", () => {
     });
   });
 
+  it("keeps downloaded and running update identities separate for the same phone", () => {
+    const downloaded = mobileAppUpdateDiagnostic("download_completed", identity, {
+      deviceRef: "phone-example", downloadedUpdateId: "next-update",
+    });
+    expect(downloaded.attributes).toMatchObject({
+      deviceRef: "phone-example", "expo.update": identity.updateId, downloadedUpdateId: "next-update",
+    });
+    const running = mobileAppUpdateDiagnostic("runtime_initialized", { ...identity, updateId: "next-update" }, {
+      deviceRef: "phone-example",
+    });
+    expect(running.attributes).toMatchObject({ deviceRef: "phone-example", "expo.update": "next-update" });
+    expect(running.attributes).not.toHaveProperty("downloadedUpdateId");
+  });
+
   it("identifies failures without logging their messages", () => {
     const diagnostic = mobileAppUpdateDiagnostic(
       "check_failed",

@@ -2,6 +2,7 @@ import type { AppUpdateResult } from "./app-update";
 
 export type AppUpdateDiagnosticEvent =
   | "runtime_initialized"
+  | "download_completed"
   | "check_started"
   | "check_finished"
   | "check_failed";
@@ -17,6 +18,8 @@ export interface AppUpdateIdentity {
 
 export interface AppUpdateDiagnosticDetails {
   readonly requestedGroup?: string;
+  readonly deviceRef?: string;
+  readonly downloadedUpdateId?: string;
   readonly result?: AppUpdateResult;
   readonly cause?: unknown;
 }
@@ -46,6 +49,9 @@ export function mobileAppUpdateDiagnostic(
     "app.version": identity.appVersion ?? "unknown",
     "app.build": identity.appBuild ?? "unknown",
   };
+
+  if (details.deviceRef !== undefined) attributes.deviceRef = details.deviceRef;
+  if (details.downloadedUpdateId !== undefined) attributes.downloadedUpdateId = details.downloadedUpdateId;
 
   if (details.requestedGroup !== undefined) {
     attributes.requestedUpdateGroup = details.requestedGroup;

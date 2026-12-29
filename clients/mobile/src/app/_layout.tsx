@@ -1,3 +1,4 @@
+import { AppUpdateReceipts } from "@/platform/app-update-receipts";
 import { useTheme } from "@/theme/context";
 import { ThemeProvider } from "@/theme/provider";
 import { appearancePreferences } from "@/platform/appearance-preferences";
@@ -39,6 +40,7 @@ function ThemedRootLayout() {
           <ConnectionProvider>
             <OverviewProvider>
               <TerminalPreferencesProvider storage={terminalPreferencesStorage}>
+                <AppUpdateReceipts />
                 <NotificationCoordinator />
                 <WatchSyncCoordinator />
                 <StatusBar style={mode === "dark" ? "light" : "dark"} />

@@ -1,3 +1,4 @@
+import { readUpdateDeviceRef } from "./native-update-device-ref";
 import * as Sentry from "@sentry/react-native";
 import * as Application from "expo-application";
 import { File, Paths } from "expo-file-system";
@@ -17,10 +18,10 @@ const SENTRY_DSN = "https://f947d94551545970dcb7e607aa06e13a@o4511248981164032.i
 const enabled = !__DEV__;
 const environment = mobileSentryEnvironment(() => new File(Paths.bundle, "embedded.mobileprovision").exists);
 
-export function logMobileAppUpdate(
+export async function logMobileAppUpdate(
   event: AppUpdateDiagnosticEvent,
   details: AppUpdateDiagnosticDetails = {},
-): void {
+): Promise<void> {
   if (!enabled) return;
 
   const diagnostic = mobileAppUpdateDiagnostic(event, {
@@ -31,7 +32,12 @@ export function logMobileAppUpdate(
     appVersion: Application.nativeApplicationVersion,
     appBuild: Application.nativeBuildVersion,
   }, details);
-  Sentry.logger[diagnostic.level](diagnostic.message, diagnostic.attributes);
+  await readUpdateDeviceRef().then((deviceRef) => {
+    Sentry.logger[diagnostic.level](diagnostic.message, { ...diagnostic.attributes, deviceRef });
+  }).catch(() => {
+    // Storage failure must not block startup or claim a different device identity.
+    Sentry.logger[diagnostic.level](diagnostic.message, diagnostic.attributes);
+  });
 }
 
 Sentry.init({

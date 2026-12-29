@@ -1,3 +1,4 @@
+import { readUpdateDeviceRef } from "@/platform/native-update-device-ref";
 import { useTheme, createThemedStyles } from "@/theme/context";
 import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "expo-router";
@@ -26,6 +27,15 @@ export default function SettingsRoute() {
   const projects = overview.overview?.projects ?? [];
   const [targetProjectId, setTargetProjectId] = useState<string | null | undefined>(undefined);
   const [savingProjectId, setSavingProjectId] = useState<string | undefined>(undefined);
+  const [deviceRef, setDeviceRef] = useState("Loading…");
+  useEffect(() => {
+    let active = true;
+    void readUpdateDeviceRef().then(
+      (value) => { if (active) setDeviceRef(value); },
+      () => { if (active) setDeviceRef("Unavailable"); },
+    );
+    return () => { active = false; };
+  }, []);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   const [error, setError] = useState<string | undefined>(undefined);
 
@@ -76,6 +86,8 @@ export default function SettingsRoute() {
         <View style={styles.section}>
           <SectionHeader label="This phone" />
           <Card>
+            <Row tone="quiet" title="Update device code" detail={deviceRef} accessibleName={`Update device code: ${deviceRef}`} />
+            <CardDivider />
             <Row
               tone="quiet"
               title="Terminal"
