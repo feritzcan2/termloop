@@ -3818,8 +3818,24 @@ button.history-row-main { cursor: pointer; }
 .agent-fork-settings > .notification-device-section + .notification-device-section { margin-top: 24px; }
 .idle-agent-controls { display: flex; flex: none; align-items: flex-end; gap: 8px; }
 .idle-agent-controls button { height: 34px; }
-.idle-agent-confirm ul { max-height: 200px; margin: 8px 0 0; padding: 0; overflow: auto; list-style: none; color: var(--text); font: 12px/1.7 var(--font-ui); }
-.idle-agent-confirm li small { display: inline; margin-left: 6px; }
+.idle-agent-confirm { display: grid; min-width: 0; gap: 12px; padding: 16px 0; border-top: 1px solid var(--rule); }
+.idle-agent-confirm-heading strong { display: block; color: var(--text); font: 500 13px/1.35 var(--font-ui); }
+.idle-agent-confirm-heading small { display: block; margin-top: 4px; color: var(--text-secondary); font: 12px/1.5 var(--font-ui); }
+.idle-agent-list { min-width: 0; max-height: 340px; overflow: hidden auto; padding: 0 6px 6px; border: 1px solid var(--border); border-radius: 9px; background: var(--bg-app); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
+.idle-agent-list h5 { position: sticky; z-index: 1; top: 0; display: flex; align-items: center; gap: 7px; margin: 0; padding: 11px 6px 6px; background: var(--bg-app); color: var(--text-secondary); font: 600 11px/1.3 var(--font-ui); }
+.idle-agent-list h5 span { color: var(--text-muted); font-weight: 500; }
+.idle-agent-list ul { margin: 0; padding: 0; list-style: none; }
+.idle-agent-list li { display: grid; grid-template-columns: 22px minmax(0,1fr) auto; align-items: center; gap: 7px; height: 30px; padding: 0 8px 0 3px; border-radius: 6px; color: var(--text); font: 12.5px/1.4 var(--font-ui); }
+.idle-agent-list li:hover { background: var(--bg-hover); }
+.idle-agent-list li > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.idle-agent-list li time { color: var(--text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.idle-agent-list li button { display: grid; width: 22px; height: 22px; padding: 0; place-items: center; border: 0; border-radius: 5px; background: transparent; color: var(--text-muted); cursor: pointer; }
+.idle-agent-list li button:hover:not(:disabled) { background: var(--border); color: var(--text); }
+.idle-agent-list li button:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--accent); }
+.idle-agent-list li button:disabled { opacity: .4; cursor: default; }
+.idle-agent-list li button svg { width: 11px; height: 11px; }
+.idle-agent-confirm-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.idle-agent-confirm-actions button { height: 32px; padding: 0 13px; font-size: 12px; }
 .agent-fork-prompt { display: grid; gap: 8px; margin: 0; }
 .agent-fork-prompt figcaption { color: var(--text-secondary); font: 12px/1.5 var(--font-ui); }
 .agent-fork-prompt pre { margin: 0; max-height: 320px; overflow: auto; padding: 14px 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg-raised); color: var(--text); font: 12px/1.55 var(--font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }

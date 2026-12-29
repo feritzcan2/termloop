@@ -92,7 +92,7 @@ describe("closing idle Agents", () => {
   }
 
   it("names each Agent with its project", async () => {
-    expect((await findIdleAgents(fixture().api, 5))[0]).toEqual({ id: "a", name: "a", projectName: "Shop" });
+    expect((await findIdleAgents(fixture().api, 5))[0]).toEqual({ id: "a", name: "a", projectName: "Shop", lastActivityAtEpochMs: NOW - 9 * HOUR });
   });
 
   it("closes only confirmed Agents, skips one used meanwhile and reports failures", async () => {
@@ -143,7 +143,7 @@ describe("idle Agent settings", () => {
 
   it("closes nothing until the listed Agents are confirmed", async () => {
     const actions: IdleAgentActions = {
-      find: vi.fn(async () => [{ id: "a", name: "Fix login", projectName: "Shop" }]),
+      find: vi.fn(async () => [{ id: "a", name: "Fix login", projectName: "Shop", lastActivityAtEpochMs: Date.now() - 50 * HOUR }]),
       close: vi.fn(async () => ({ closed: 1, skipped: 0, failures: [] })),
     };
     await act(async () => root.render(<IdleAgentSettings actions={actions} profileId="local" />));
@@ -153,9 +153,31 @@ describe("idle Agent settings", () => {
     await act(async () => submit().click());
     expect(actions.find).toHaveBeenCalledWith("local", 6);
     expect(actions.close).not.toHaveBeenCalled();
-    expect(host.querySelector("li")?.textContent).toBe("Fix login Shop");
+    expect(host.querySelector("h5")?.textContent).toBe("Shop1");
+    expect(host.querySelector("li")?.textContent).toBe("Fix login2d");
     await act(async () => host.querySelector<HTMLButtonElement>(".danger-button")!.click());
     expect(actions.close).toHaveBeenCalledWith("local", 6, ["a"]);
     expect(host.querySelector('[role="status"]')?.textContent).toBe("Closed 1 Agent.");
+  });
+
+  it("keeps Agents removed from the list open", async () => {
+    const found = ["a", "b"].map((id, index) => ({ id, name: `Agent ${id}`, projectName: "Shop", lastActivityAtEpochMs: index + 1 }));
+    const actions: IdleAgentActions = {
+      find: vi.fn(async () => found), close: vi.fn(async () => ({ closed: 1, skipped: 0, failures: [] })),
+    };
+    await act(async () => root.render(<IdleAgentSettings actions={actions} profileId="local" />));
+    const remove = (name: string) => act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="Keep ${name} open"]`)!.click());
+    await act(async () => submit().click());
+    await remove("Agent a");
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("Keep Agent b open");
+    expect(host.querySelector(".danger-button")?.textContent).toBe("Close 1 Agent");
+    await act(async () => host.querySelector<HTMLButtonElement>(".danger-button")!.click());
+    expect(actions.close).toHaveBeenCalledWith("local", 24, ["b"]);
+
+    await act(async () => submit().click());
+    await remove("Agent a");
+    await remove("Agent b");
+    expect(host.querySelector(".danger-button")).toBeNull();
+    expect(actions.close).toHaveBeenCalledTimes(1);
   });
 });

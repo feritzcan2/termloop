@@ -74,7 +74,7 @@ export function selectIdleAgents(
 }
 
 /// With `onlyId`, answers for that one Agent and reads no other Project's Tasks or workflows.
-async function readIdle(api: IdleAgentApi, hours: number, now: number, onlyId?: string): Promise<Session[]> {
+async function readIdle(api: IdleAgentApi, hours: number, now: number, onlyId?: string) {
   const [sessions, statuses] = await Promise.all([api.sessionList(), api.agentStatusList()]);
   const tasks: Task[] = [];
   const executions: WorkflowExecution[] = [];
@@ -85,14 +85,16 @@ async function readIdle(api: IdleAgentApi, hours: number, now: number, onlyId?: 
     tasks.push(...await api.taskList(projectId, undefined, "all"));
     executions.push(...(await api.workflowConfigurationList({ projectId })).executions);
   }
-  return wanted();
+  return { sessions: wanted(), statuses };
 }
 
 export async function findIdleAgents(api: IdleAgentApi, hours: number, now = Date.now()): Promise<IdleAgent[]> {
-  const [projects, sessions] = await Promise.all([api.projectList(), readIdle(api, hours, now)]);
+  const [projects, { sessions, statuses }] = await Promise.all([api.projectList(), readIdle(api, hours, now)]);
   const names = new Map(projects.map((project) => [project.id, project.name]));
+  const lastActivity = new Map(statuses.map((status) => [status.sessionId, status.lastActivityAtEpochMs ?? 0]));
   return sessions.map((session) => ({
     id: session.id, name: sessionLabel(session), projectName: names.get(session.project_id) ?? "Unknown project",
+    lastActivityAtEpochMs: lastActivity.get(session.id) ?? 0,
   }));
 }
 
@@ -108,7 +110,7 @@ export async function closeIdleAgents(
   for (const id of confirmedIds) {
     let session: Session | undefined;
     try {
-      session = (await readIdle(api, hours, Date.now(), id))[0];
+      session = (await readIdle(api, hours, Date.now(), id)).sessions[0];
     } catch (error) {
       // Without a fresh reading nothing more may be closed.
       result.failures.push(`Stopped before closing the rest: ${controlErrorMessage(error)}`);
