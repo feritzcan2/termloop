@@ -215,6 +215,7 @@ kbd { padding: 2px 5px; border: 1px solid light-dark(rgba(15,23,42,.07), rgba(25
 .project-source-refresh svg { width: 13px; height: 13px; }
 .project-source-refresh.refreshing svg { animation: loading-spin .7s linear infinite; }
 .project-avatar { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; background: linear-gradient(145deg, #1468a8, #6fa3d8); color: #fff; font: 700 9px/1 var(--font-mono); box-shadow: inset 0 1px light-dark(rgba(15,23,42,.17), rgba(255,255,255,.17)); }
+.project-avatar.project-character { display: block; flex: none; background: none; box-shadow: none; }
 .project-menu-backdrop { position: fixed; z-index: 39; inset: 0; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: default; }
 .project-menu { position: absolute; z-index: 40; top: calc(100% - 4px); right: 10px; left: 10px; padding: 5px; border: 1px solid light-dark(#c4ced9, #434749); border-radius: 9px; background: light-dark(rgba(255,255,255,.985), rgba(46,51,53,.985)); box-shadow: var(--shadow-menu); backdrop-filter: blur(14px); }
 .project-menu-list { max-height: min(260px, 45vh); overflow-y: auto; }

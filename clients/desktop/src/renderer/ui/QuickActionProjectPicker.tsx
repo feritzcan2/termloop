@@ -1,3 +1,4 @@
+import { ProjectAvatar } from "./ProjectAvatar.js";
 import type { Ref } from "react";
 import type { KeyboardPlatform } from "../command-surface.js";
 import type { Project } from "../model.js";
@@ -50,7 +51,7 @@ export function QuickActionProjectPicker({ projects, projectId, location, select
       title={[location, confirm ? `Check the Project this runs in (${shortcut})` : `Change Project (${shortcut})`].filter(Boolean).join("\n")}
       data-quick-action-project-confirm={confirm ? "true" : undefined}
     >
-      <span className="project-avatar" aria-hidden="true">{project?.name.slice(0, 1).toUpperCase() ?? "–"}</span>
+      <ProjectAvatar name={project?.name} />
       <strong>{project?.name ?? "No Project"}</strong>
       <b aria-hidden="true"><svg viewBox="0 0 12 12"><path d="M2.5 4.5 6 8l3.5-3.5" /></svg></b>
       <select

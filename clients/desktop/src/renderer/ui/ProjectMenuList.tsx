@@ -1,3 +1,4 @@
+import { ProjectAvatar } from "./ProjectAvatar.js";
 import { DndContext, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
 import { SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
@@ -75,7 +76,7 @@ function SortableProjectMenuItem(props: {
     title="Drag to reorder · Alt+↑/↓ moves"
     onClick={props.select}
   >
-    <span className="project-avatar" aria-hidden="true">{project.name.slice(0, 1).toUpperCase()}</span>
+    <ProjectAvatar name={project.name} />
     <span className="project-menu-project-copy">
       <strong>{project.name}</strong>
       {props.showConnectionProfile

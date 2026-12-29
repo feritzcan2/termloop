@@ -106,7 +106,8 @@ describe("Quick Action run target", () => {
     expect(chip.querySelector("strong")?.textContent).toBe(NUCLEUS.name);
     expect(chip.dataset.quickActionProjectConfirm).toBe("true");
     // Only the name: no folder, connection, or shortcut text competing for its width.
-    expect(chip.textContent).toBe(`${NUCLEUS.name.slice(0, 1)}${NUCLEUS.name}${NUCLEUS.name}${TERMLOOP.name}`);
+    expect(chip.querySelector("svg.project-avatar path")).not.toBeNull();
+    expect(chip.textContent).toBe(`${NUCLEUS.name}${NUCLEUS.name}${TERMLOOP.name}`);
 
     const select = container.querySelector<HTMLSelectElement>('select[aria-label="Run in Project"]')!;
     await act(async () => {

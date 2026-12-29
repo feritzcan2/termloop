@@ -1,3 +1,4 @@
+import { ProjectAvatar } from "./ProjectAvatar.js";
 import { FileEditorOverlay } from "./FileEditorOverlay.js";
 import { useOverlayLeaseCount } from "./overlay-lease.js";
 import { FilesSidebar, FilesSidebarResizeHandle } from "./FilesSidebar.js";
@@ -1894,7 +1895,7 @@ export function Shell(props: ShellProps) {
                 }}
               >
                 {allProjectsScope ? <AllProjectsTriggerCopy summary={allProjectsSummary} /> : <>
-                  <span className="project-avatar" aria-hidden="true">{props.selectedProject?.name.slice(0, 1).toUpperCase() ?? "–"}</span>
+                  <ProjectAvatar name={props.selectedProject?.name} />
                   <span className="project-trigger-copy">
                     <strong id="project-title">{props.selectedProject?.name ?? "No Project"}</strong>
                     {showSettingsScope
