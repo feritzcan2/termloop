@@ -57,6 +57,25 @@ describe("Agent group controls", () => {
       .toEqual(["source", "sibling", "fork", "nested"]);
   });
 
+  it("keeps nested Ask-To helpers under their immediate source among many siblings", () => {
+    const source = agent("source");
+    const helpers = Array.from({ length: 32 }, (_, index) => ({
+      ...agent(`helper-${index}`), ask_to_source_session_id: source.id,
+    }));
+    const nested = { ...agent("nested"), ask_to_source_session_id: helpers[0]!.id };
+    const clusters = agentSessionClusters([nested, ...helpers, source]);
+
+    expect(clusters).toHaveLength(1);
+    expect(clusters[0]!.groups[0]!.helpers.map(({ session, source: parent, depth }) => [session.id, parent.id, depth]))
+      .toEqual([
+        [helpers[0]!.id, source.id, 1],
+        [nested.id, helpers[0]!.id, 2],
+        ...helpers.slice(1).map((helper) => [helper.id, source.id, 1]),
+      ]);
+    expect(agentSessionClusterMembers(clusters[0]!).map((session) => session.id))
+      .toEqual([source.id, helpers[0]!.id, nested.id, ...helpers.slice(1).map((helper) => helper.id)]);
+  });
+
   it("shows malformed cyclic forks once each", () => {
     const first = { ...agent("first"), fork_source_session_id: "second" };
     const second = { ...agent("second"), fork_source_session_id: "first" };

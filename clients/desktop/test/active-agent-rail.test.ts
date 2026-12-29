@@ -245,6 +245,27 @@ describe("Active Agent rail", () => {
     expect(sections.stopped).toEqual([favorite, other]);
   });
 
+  it("renders many concurrent helpers and keeps nested attention with their source", () => {
+    const source = agent("source");
+    const helpers = Array.from({ length: 32 }, (_, index) => agent(`helper-${index}`, {
+      ask_to_source_session_id: source.id,
+    }));
+    const nested = agent("nested-helper", { ask_to_source_session_id: helpers[0]!.id });
+    const sessions = [nested, ...helpers, source];
+    const markup = renderToStaticMarkup(createElement(ActiveAgentRail, props(
+      sessions, [status(nested.id, "awaitingInput")], new Set(),
+    )));
+
+    expect(markup).toContain('data-active-agent-section="Action needed"');
+    expect(markup).not.toContain('data-active-agent-section="Idle / paused"');
+    expect(markup.match(/class="ask-to-helper compact active-agent-helper"/g)).toHaveLength(33);
+    for (const session of sessions) {
+      expect(markup.split(`data-session-id="${session.id}"`)).toHaveLength(2);
+    }
+    expect(markup.indexOf('data-session-id="source"')).toBeLessThan(markup.indexOf('data-session-id="helper-0"'));
+    expect(markup.indexOf('data-session-id="helper-0"')).toBeLessThan(markup.indexOf('data-session-id="nested-helper"'));
+  });
+
   it("keeps a group whose source stopped in the live bucket of its running helper", () => {
     const source = agent("stopped-source", { lifecycle_state: "exited" });
     const helper = agent("live-helper", { ask_to_source_session_id: source.id });

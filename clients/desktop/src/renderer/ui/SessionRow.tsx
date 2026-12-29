@@ -54,7 +54,7 @@ export function askToSessionGroups(
       && source?.kind === "Agent"
       && source.id !== session.id
       && (session.fork_source_session_id === source.id
-        || (session.ask_to_source_session_id === source.id && source.ask_to_source_session_id === null));
+        || session.ask_to_source_session_id === source.id);
     if (validRelationship && source) parentById.set(session.id, source.id);
   }
 
