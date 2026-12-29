@@ -11,9 +11,6 @@ use crate::{CoreError, CoreRuntime, store_error};
 
 use super::{AgentLaunchPlan, AgentMcpRole, TaskLaunchGuard};
 
-const PROJECT_LIVE_HELPER_LIMIT: usize = 4;
-const DAEMON_LIVE_HELPER_LIMIT: usize = 16;
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AskToStatus {
     Pending,
@@ -39,7 +36,6 @@ pub(crate) struct AskToRequest {
     pub(crate) source_session_id: String,
     source_runtime_epoch: u64,
     pub(crate) helper_session_id: String,
-    project_id: String,
     idempotency_key: Option<String>,
     status: AskToStatus,
     reply_delivered: bool,
@@ -479,15 +475,6 @@ impl CoreRuntime {
                 params,
             );
         }
-        let (daemon_helper_count, project_helper_count) =
-            self.live_helper_counts(&source.project_id);
-        if daemon_helper_count >= DAEMON_LIVE_HELPER_LIMIT {
-            return Err(CoreError::HelperCapacityExhausted);
-        }
-        if project_helper_count >= PROJECT_LIVE_HELPER_LIMIT {
-            return Err(CoreError::HelperCapacityExhausted);
-        }
-
         let target = params.target;
         selection.permission = source.launch_selection.permission.clone();
         let launch_selection = params.launch_selection.clone().unwrap_or(selection);
@@ -599,7 +586,6 @@ impl CoreRuntime {
                 source_session_id: source_session_id.clone(),
                 source_runtime_epoch: principal.runtime_epoch,
                 helper_session_id: helper_session_id.clone(),
-                project_id: source.project_id.clone(),
                 idempotency_key: params.idempotency_key,
                 status: AskToStatus::Pending,
                 reply_delivered: false,
@@ -694,7 +680,6 @@ impl CoreRuntime {
                 source_session_id: source.id.clone(),
                 source_runtime_epoch,
                 helper_session_id: helper.id.clone(),
-                project_id: source.project_id.clone(),
                 idempotency_key: params.idempotency_key,
                 status: AskToStatus::Pending,
                 reply_delivered: false,
@@ -1081,31 +1066,6 @@ impl CoreRuntime {
                 && session.process.template_ref.as_deref() == Some("builtin.agent.ask-to-helper")
         })
     }
-
-    fn live_helper_counts(&self, project_id: &str) -> (usize, usize) {
-        let live_sessions = self.store.sessions().iter().filter(|session| {
-            session.lifecycle_state == "running"
-                && session.process.template_ref.as_deref() == Some("builtin.agent.ask-to-helper")
-        });
-        let mut daemon = 0;
-        let mut project = 0;
-        for session in live_sessions {
-            daemon += 1;
-            project += usize::from(session.project_id == project_id);
-        }
-        for request in self.ask_to_requests.values().filter(|request| {
-            request.status == AskToStatus::Pending
-                && !self
-                    .store
-                    .sessions()
-                    .iter()
-                    .any(|session| session.id == request.helper_session_id)
-        }) {
-            daemon += 1;
-            project += usize::from(request.project_id == project_id);
-        }
-        (daemon, project)
-    }
 }
 
 fn request_value(request: &AskToRequest) -> Value {
@@ -1169,7 +1129,6 @@ pub(crate) fn restore_ask_to_maps(
                 source_session_id: source.id.clone(),
                 source_runtime_epoch: source.runtime_epoch,
                 helper_session_id: helper.id.clone(),
-                project_id: helper.project_id.clone(),
                 idempotency_key: None,
                 status: AskToStatus::Pending,
                 reply_delivered: false,
@@ -1426,23 +1385,6 @@ mod tests {
                 },
             )
             .unwrap();
-    }
-
-    fn reserve_pending_helper(runtime: &mut CoreRuntime, id: &str, project_id: &str) {
-        runtime.ask_to_requests.insert(
-            id.into(),
-            AskToRequest {
-                request_id: id.into(),
-                conversation_id: format!("conversation-{id}"),
-                source_session_id: format!("source-{id}"),
-                source_runtime_epoch: 7,
-                helper_session_id: format!("helper-{id}"),
-                project_id: project_id.into(),
-                idempotency_key: None,
-                status: AskToStatus::Pending,
-                reply_delivered: false,
-            },
-        );
     }
 
     #[test]
@@ -2552,37 +2494,26 @@ mod tests {
     }
 
     #[test]
-    fn project_helper_capacity_fails_before_a_process_plan_is_created() {
-        let (mut runtime, token, root) = runtime_with_asker();
-        let project_id = runtime.store.sessions()[0].project_id.clone();
-        for index in 0..PROJECT_LIVE_HELPER_LIMIT {
-            reserve_pending_helper(&mut runtime, &index.to_string(), &project_id);
+    fn concurrent_helpers_can_exceed_former_project_and_daemon_limits() {
+        for running in [false, true] {
+            let (mut runtime, token, root) = runtime_with_asker();
+            let project_id = runtime.store.sessions()[0].project_id.clone();
+            // Previously capped at four helpers per Project and sixteen per daemon.
+            for index in 0..32 {
+                let AskToPlanOutcome::Launch(plan) = runtime
+                    .plan_ask_to(&token, input(Some(&format!("request-{index}"))))
+                    .unwrap()
+                else {
+                    panic!("each concurrent request must allow a new launch")
+                };
+                if running {
+                    insert_running_helper(&mut runtime, plan.session_id(), &project_id);
+                }
+            }
+            assert_eq!(runtime.ask_to_requests.len(), 32);
+            assert_eq!(runtime.ask_to_by_source["asker"].len(), 32);
+            let _ = std::fs::remove_dir_all(root);
         }
-        assert!(matches!(
-            runtime.plan_ask_to(&token, input(None)),
-            Err(CoreError::HelperCapacityExhausted)
-        ));
-        assert_eq!(runtime.ask_to_requests.len(), PROJECT_LIVE_HELPER_LIMIT);
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn failed_pre_session_launch_releases_derived_helper_capacity() {
-        let (mut runtime, token, root) = runtime_with_asker();
-        let project_id = runtime.store.sessions()[0].project_id.clone();
-        let AskToPlanOutcome::Launch(plan) = runtime.plan_ask_to(&token, input(None)).unwrap()
-        else {
-            panic!("first call must reserve one helper")
-        };
-        runtime.fail_ask_to_launch(plan.ask_to_request_id().unwrap());
-        for index in 0..(PROJECT_LIVE_HELPER_LIMIT - 1) {
-            reserve_pending_helper(&mut runtime, &index.to_string(), &project_id);
-        }
-        assert!(matches!(
-            runtime.plan_ask_to(&token, input(Some("after-failure"))),
-            Ok(AskToPlanOutcome::Launch(_))
-        ));
-        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]
@@ -2597,24 +2528,6 @@ mod tests {
             };
             runtime.fail_ask_to_launch(plan.ask_to_request_id().unwrap());
         }
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    #[test]
-    fn daemon_helper_capacity_fails_before_a_process_plan_is_created() {
-        let (mut runtime, token, root) = runtime_with_asker();
-        for index in 0..DAEMON_LIVE_HELPER_LIMIT {
-            reserve_pending_helper(
-                &mut runtime,
-                &index.to_string(),
-                &format!("other-project-{index}"),
-            );
-        }
-        assert!(matches!(
-            runtime.plan_ask_to(&token, input(None)),
-            Err(CoreError::HelperCapacityExhausted)
-        ));
-        assert_eq!(runtime.ask_to_requests.len(), DAEMON_LIVE_HELPER_LIMIT);
         let _ = std::fs::remove_dir_all(root);
     }
 }
